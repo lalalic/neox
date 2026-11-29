@@ -8,7 +8,10 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
             .standardizedFileURL
     }
     static var configurationURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        if let override = ProcessInfo.processInfo.environment["NEO_WORKSPACE_CONFIG"] {
+            return URL(fileURLWithPath: override)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/neo/workspace.json")
     }
 
@@ -27,7 +30,15 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
 
     private static func usesSharedConfiguration(_ file: URL?) throws -> Bool {
         guard file == nil else { return false }
-        let url = try sharedConfigurationURL()
+        return try canonicalConfigurationExists(at: sharedConfigurationURL())
+    }
+
+    static func canonicalConfigurationExists(at url: URL) throws -> Bool {
+        // A dangling symbolic link is an invalid canonical configuration,
+        // not permission to fall back to a stale legacy file.
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
+            return true
+        }
         do {
             _ = try FileManager.default.attributesOfItem(atPath: url.path)
             return true

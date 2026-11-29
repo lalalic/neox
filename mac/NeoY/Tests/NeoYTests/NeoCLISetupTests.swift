@@ -55,6 +55,22 @@ final class NeoCLISetupTests: XCTestCase {
         XCTAssertTrue(NeoCLISetup.wantsProjectsToolkit(defaults: defaults))
     }
 
+    func testCanonicalWorkspacePathDoesNotFallBackForDanglingLink() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = try NeoWorkspaceConfiguration.sharedConfigurationURL(
+            environment: ["NEO_HOME": directory.path], home: directory)
+        XCTAssertEqual(config.path, directory.appendingPathComponent("config.toml").path)
+        XCTAssertFalse(try NeoWorkspaceConfiguration.canonicalConfigurationExists(at: config))
+        try FileManager.default.createSymbolicLink(at: config,
+            withDestinationURL: directory.appendingPathComponent("missing.toml"))
+        XCTAssertTrue(try NeoWorkspaceConfiguration.canonicalConfigurationExists(at: config))
+        XCTAssertThrowsError(try NeoWorkspaceConfiguration.sharedConfigurationURL(
+            environment: ["NEO_HOME": "relative"], home: directory))
+    }
+
     func testWorkspaceConfigurationDefaultsIndependentProjectRoot() {
         let root = NeoWorkspaceConfiguration.defaultNeoRoot.path
         XCTAssertEqual(NeoWorkspaceConfiguration(schemaVersion: 1, neoRoot: root).neoRoot, root)
