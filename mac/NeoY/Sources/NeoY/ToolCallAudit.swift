@@ -84,12 +84,11 @@ public final class ToolCallAudit: @unchecked Sendable {
         }
     }
 
-    public static let defaultURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/NeoY", isDirectory: true)
+    public static let defaultURL = NeoYPaths.logsDirectory
         .appendingPathComponent("tool-calls.jsonl", isDirectory: false)
 
     // Retain at most ~104 MiB of active+rotated audit data by default.
-    // Manually archived historical files under `archive/` are not managed here.
+    // Owner archives with names outside the timestamp/UUID pattern are not managed.
     public static let defaultMaxFileBytes = 8 * 1024 * 1024
     public static let defaultMaxArchives = 12
     public static let defaultMaxAge: TimeInterval = 7 * 24 * 60 * 60
@@ -182,7 +181,7 @@ public final class ToolCallAudit: @unchecked Sendable {
     }
 
     private static func rotatedDirectory(for url: URL) -> URL {
-        url.deletingLastPathComponent().appendingPathComponent("audit-rotated", isDirectory: true)
+        url.deletingLastPathComponent()
     }
 
     private static func rotatedPrefix(for url: URL) -> String {
@@ -195,7 +194,13 @@ public final class ToolCallAudit: @unchecked Sendable {
         return (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ))?.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "jsonl" } ?? []
+        ))?.filter { file in
+            guard file.lastPathComponent.hasPrefix(prefix), file.pathExtension == "jsonl",
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]).isRegularFile) == true,
+                  (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { return false }
+            let stem = file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count)
+            guard let separator = stem.firstIndex(of: "-"), Int(stem[..<separator]) != nil else { return false }
+            return UUID(uuidString: String(stem[stem.index(after: separator)...])) != nil } ?? []
     }
 
     /// Runs on the serial audit queue. Prune only machine-managed rotations,

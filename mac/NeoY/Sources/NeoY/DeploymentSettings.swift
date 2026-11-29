@@ -100,8 +100,7 @@ struct NeoYDeploymentSettings: Codable, Equatable {
 }
 
 enum NeoYDeploymentSettingsStore {
-    static let directory = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/NeoY", isDirectory: true)
+    static let directory = NeoYPaths.supportDirectory
     static let file = directory.appendingPathComponent("deployment.json")
     static let publicURLFile = directory.appendingPathComponent("public-url")
 

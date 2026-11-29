@@ -6,7 +6,7 @@ Neo.app supervises *selected* local Neo Projects using the project-owned executa
 
 - **Native necessity:** Reconciliation at application startup and while the menu-bar host is running belongs to NeoY's device-local lifecycle. Domain behavior and durable project state remain in the project.
 - **Existing owner:** The project's `neo-project` script owns setup, PM2/service startup, shutdown and health. NeoY only resolves the canonical project and invokes its advertised lifecycle verbs.
-- **Intent / trust boundary:** A local owner-controlled `~/Library/Application Support/NeoY/projects.json` file is the desired-enabled list. Project names are validated; paths must resolve inside the user's Workspace and end in an executable `neo-project`. No additional public MCP method, port or authentication surface is created.
+- **Intent / trust boundary:** A local owner-controlled `$NEO_HOME/data/app/projects.json` file after migration (legacy Application Support/NeoY) is the desired-enabled list. Project names are validated; paths must resolve inside the user's Workspace and end in an executable `neo-project`. No additional public MCP method, port or authentication surface is created.
 - **Lifecycle semantics:** `status.running`, `start` and `health` are service readiness, not proof that a phone submission has been processed or a Vlog created. The project's own inbox and Relay receipts supply downstream evidence.
 - **Deployment:** NeoY invokes project verbs, never embeds PM2 internals or copies project package launchers into native code. Failure of one optional project is logged and does not block the gateway.
 

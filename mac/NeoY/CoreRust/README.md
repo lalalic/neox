@@ -34,7 +34,8 @@ belongs to Browser Workspace, not Core.
 
 `mac/NeoY/install-local.sh` builds and tests this crate, codesigns the binary
 inside `Neo.app`, and installs the native app through its guarded watchdog.
-On launch, NeoY seeds `~/Library/Application Support/NeoY/core/rust/versions/`
+On launch, NeoY seeds `$NEO_HOME/data/app/core/rust/versions/` after migration
+(legacy `~/Library/Application Support/NeoY/core/rust/versions/`)
 from the signed bundle, then activates an immutable version with an atomic
 `current` symlink. The active and candidate executables must pass actual MCP
 `initialize` and `tools/list` against a scratch data directory. Startup

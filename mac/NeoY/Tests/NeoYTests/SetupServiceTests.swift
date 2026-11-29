@@ -483,8 +483,8 @@ final class SetupServiceTests: XCTestCase {
     }
 
     func testBundledCoreEnvironmentUsesNeoYOwnedPaths() {
-        XCTAssertTrue(NeoYBundledRuntime.coreEnvironment["NEO_CORE_DATA_DIR"]?.contains("Application Support/NeoY/core") == true)
-        XCTAssertTrue(NeoYBundledRuntime.coreEnvironment["NEO_CORE_LOG_DIR"]?.contains("Library/Logs/NeoY/Core") == true)
+        XCTAssertEqual(NeoYBundledRuntime.coreEnvironment["NEO_CORE_DATA_DIR"], NeoYPaths.supportDirectory.appendingPathComponent("core").path)
+        XCTAssertEqual(NeoYBundledRuntime.coreEnvironment["NEO_CORE_LOG_DIR"], NeoYPaths.logsDirectory.path)
         XCTAssertFalse(NeoYBundledRuntime.coreEnvironment.keys.contains { $0.hasPrefix("MAC_DEV_BRIDGE_") })
         XCTAssertEqual(NeoYBundledRuntime.coreEnvironment["NEO_CORE_FULL_ACCESS_ACK"], "I_UNDERSTAND_THIS_GRANTS_FULL_ACCESS")
         // Only the individually signed Rust seed in the app bundle can

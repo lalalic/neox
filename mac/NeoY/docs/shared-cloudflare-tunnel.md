@@ -8,7 +8,7 @@ Cloudflare tunnel is `neoy`. Services remain independently supervised; the
 connector only routes requests. No separate Neo tunnel service is needed.
 
 **Live editable configuration:**
-`~/Library/Application Support/NeoY/cloudflared.yml` (private 0600 file).
+`$NEO_HOME/data/app/cloudflared.yml` after migration (private 0600 file; legacy Application Support/NeoY alias retained).
 Neo.app creates it if missing, then leaves edits untouched. Neo.app watches
 its contents every second (including atomic file replacements), validates each
 revision using `cloudflared tunnel ingress validate`, and automatically restarts

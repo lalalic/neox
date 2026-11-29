@@ -1,9 +1,21 @@
 #!/usr/bin/env node
 // NeoY read-only filesystem mounts. Changes are picked up by the HTTP server per request.
-import {readFileSync,writeFileSync,mkdirSync,realpathSync,statSync,renameSync} from "node:fs";
-import {join,resolve,relative,sep,dirname} from "node:path";
+import {readFileSync,writeFileSync,mkdirSync,realpathSync,statSync,renameSync,lstatSync} from "node:fs";
+import {join,resolve,relative,sep,dirname,isAbsolute} from "node:path";
 import {homedir} from "node:os";
-const support=join(homedir(),"Library","Application Support","NeoY");
+const neoHome=process.env.NEO_HOME??join(homedir(),".neo");
+if(!isAbsolute(neoHome))throw Error("NEO_HOME must be absolute");
+let migrated=false;
+try{
+  const marker=join(neoHome,"layout-v1"), info=lstatSync(marker);
+  if(!info.isFile()||info.size!==2||readFileSync(marker,"utf8")!=="1\n")throw Error("Invalid Neo layout marker");
+  migrated=true;
+}catch(e){if(e.code!=="ENOENT")throw e;}
+if(!migrated){
+  try{lstatSync(join(neoHome,"state","layout-migration.json"));throw Error("Neo path migration is pending");}
+  catch(e){if(e.code!=="ENOENT")throw e;}
+}
+const support=migrated?join(neoHome,"data","app"):join(homedir(),"Library","Application Support","NeoY");
 const config=join(support,"file-mounts.json");
 const args=process.argv.slice(2);
 let mounts={};

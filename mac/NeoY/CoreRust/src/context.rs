@@ -37,9 +37,36 @@ impl Context {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or_else(|| "HOME is required".to_string())?;
-        let data_dir = env::var_os("NEO_CORE_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("Library/Application Support/NeoY/core"));
+        let data_dir = if let Some(explicit) = env::var_os("NEO_CORE_DATA_DIR") {
+            PathBuf::from(explicit)
+        } else {
+            let neo_home = env::var_os("NEO_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".neo"));
+            if !neo_home.is_absolute() {
+                return Err("NEO_HOME must be an absolute path".into());
+            }
+            let marker = neo_home.join("layout-v1");
+            match fs::symlink_metadata(&marker) {
+                Ok(meta)
+                    if meta.is_file()
+                        && !meta.file_type().is_symlink()
+                        && meta.len() == 2
+                        && fs::read(&marker).map_err(|e| e.to_string())? == b"1\n" =>
+                {
+                    neo_home.join("data/app/core")
+                }
+                Ok(_) => return Err("Invalid Neo layout marker".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    match fs::symlink_metadata(neo_home.join("state/layout-migration.json")) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                        _ => return Err("Neo path migration is pending".into()),
+                    }
+                    home.join("Library/Application Support/NeoY/core")
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        };
         let job_dir = data_dir.join("jobs");
         let unlock_file = env::var_os("NEO_CORE_UNLOCK_FILE")
             .map(PathBuf::from)

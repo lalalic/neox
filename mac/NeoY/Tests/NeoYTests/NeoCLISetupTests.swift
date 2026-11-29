@@ -55,6 +55,31 @@ final class NeoCLISetupTests: XCTestCase {
         XCTAssertTrue(NeoCLISetup.wantsProjectsToolkit(defaults: defaults))
     }
 
+    func testNeoStorageLayoutUsesFlatLogsAndRejectsPendingMigration() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let home = directory.appendingPathComponent(".neo", isDirectory: true)
+        let env = ["NEO_HOME": home.path]
+        let legacy = try NeoYPaths.Layout(environment: env, userHome: directory)
+        XCTAssertFalse(legacy.migrated)
+        XCTAssertEqual(legacy.logs.path, directory.appendingPathComponent("Library/Logs/NeoY").path)
+        let journal = home.appendingPathComponent("state/layout-migration.json")
+        try FileManager.default.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: journal)
+        XCTAssertThrowsError(try NeoYPaths.Layout(environment: env, userHome: directory))
+        let marker = home.appendingPathComponent("layout-v1")
+        try Data("1\n".utf8).write(to: marker)
+        let migrated = try NeoYPaths.Layout(environment: env, userHome: directory)
+        XCTAssertTrue(migrated.migrated)
+        XCTAssertEqual(migrated.logs.path, home.appendingPathComponent("logs").path)
+        XCTAssertEqual(migrated.support.path, home.appendingPathComponent("data/app").path)
+        XCTAssertEqual(migrated.handoff.path, home.appendingPathComponent("state/app-handoff/inbox").path)
+        try Data("bad".utf8).write(to: marker)
+        XCTAssertThrowsError(try NeoYPaths.Layout(environment: env, userHome: directory))
+    }
+
     func testCanonicalWorkspacePathDoesNotFallBackForDanglingLink() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

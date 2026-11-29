@@ -9,8 +9,9 @@ and principle-level review requirements.
 
 Managed Harness installation and the single `NEO_ROOT` Project configuration are
 specified in [Neo Harness Setup Contract](docs/neo-harness-setup-contract.md).
-The staged Workspace hotfix shares the native Harness config manager;
-other settings are unchanged and live migration requires coordinated verification.
+The staged Workspace and storage hotfix shares the native Harness config
+manager and `NEO_HOME` layout. Other schemas are unchanged; live migration
+requires coordinated offline verification.
 Agents Relay is an external orchestration service; NeoY must not implement a
 second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 
@@ -21,8 +22,8 @@ second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 - Public MCP: optional Cloudflare Temporary tunnel or named-domain tunnel; the Setup window can start, stop, and test either mode
 - Phone handoff: TCP `8686`, Bonjour `_neoy._tcp`, `POST /agent`
 - Handoff queue: `GET /agent/peek`, `GET /agent/next?timeout=0..30`
-- Handoff persistence: `~/.neoy/inbox`
-- Local exports: `~/Library/Application Support/NeoY/exports`
+- Handoff persistence after migration: `$NEO_HOME/state/app-handoff/inbox` (legacy `~/.neoy/inbox`)
+- Local exports after migration: `$NEO_HOME/data/app/exports` (legacy Application Support/NeoY)
 
 NeoY replaces the old Neox Tour Mac app and standalone Python `neoy-bridge.py`.
 
@@ -70,7 +71,7 @@ Optional/product MCP providers appear as one CLI-style facade per provider
 The single Core implementation lives in [`CoreRust`](CoreRust/README.md).
 NeoY packages and separately signs `neoy-core-rust`, boots it via stdio,
 validates real MCP `initialize` and `tools/list`, and versions it under
-`~/Library/Application Support/NeoY/core/rust/versions/` with atomic selection,
+`$NEO_HOME/data/app/core/rust/versions/` after migration (legacy Application Support/NeoY/core), with atomic selection,
 recovery from the signed app seed, and explicit version rollback. Node Core,
 Node fallback and npm Core packages are no longer installed or loaded.
 MacBridge is not a separate installed service. The gateway and native
@@ -108,7 +109,8 @@ not claim same-turn suspension/resumption or hold the gateway request open.
 ## Tool-call audit
 
 NeoY audits authenticated gateway `tools/call` requests, including native,
-Core, and federated tools, in `~/Library/Logs/NeoY/tool-calls.jsonl`. A normal
+Core, and federated tools, in `$NEO_HOME/logs/tool-calls.jsonl` after migration
+(legacy `~/Library/Logs/NeoY/tool-calls.jsonl`). A normal
 call has a `started` record and a `succeeded` terminal record. Denied, invalid,
 and unknown tool requests have a terminal-only record; forwarded `isError=true`
 is recorded as `failed`. A Core `shell` or `terminal` result with a nonzero
@@ -123,13 +125,14 @@ NeoY's gateway are not audited here. Directory and file permissions are `0700`
 and `0600` respectively.
 
 The writer automatically rotates `tool-calls.jsonl` before it exceeds **8 MiB**.
-Machine-managed archives live in `~/Library/Logs/NeoY/audit-rotated/`; it retains
+Machine-managed rotations use flat `tool-calls-<timestamp>-<uuid>.jsonl` filenames
+next to the active file; it retains
 at most **12** and deletes archives older than **7 days** on subsequent writes.
 An oversized single record is replaced by an entry marked `truncated=true`,
 retaining its call ID, outcome and exit code without the large raw payload.
 The total size of the active log plus managed archives is bounded at about
-**104 MiB**. Previously hand-archived files in `~/Library/Logs/NeoY/archive/`
-are deliberately outside this automatic deletion policy.
+**104 MiB**. Previously hand-archived files are migrated with distinct
+archive filenames and remain outside this automatic deletion policy.
 
 ## Core background-job retention
 
@@ -138,7 +141,7 @@ jobs are retained for **72 hours or the most recent 2,000**, whichever removes
 more; the hourly sweeper removes at most 1,000 verified records and never kills
 an active job. Verified process creation times and groups protect live jobs;
 legacy PTY records get seven days before cleanup. Relay Jobs and media are
-not part of this cleanup. Core job data remains at its existing location.
+not part of this cleanup. Core job data keeps its original internal hierarchy in the migrated app data root.
 
 ## Build and test
 
@@ -309,7 +312,7 @@ node Resources/Scripts/neoy-files.mjs url /absolute/path/to/vlog/runs/2026-09-27
 node Resources/Scripts/neoy-files.mjs unmount vlog
 ```
 
-Mount definitions live in `~/Library/Application Support/NeoY/file-mounts.json` and are picked up on each request without restarting NeoY. `GET` and `HEAD /files/<mount>/<relative-path>` support Range requests and cross-origin media loading. Hidden paths and symlinks escaping the mounted root are forbidden. Mounts are **public**, so register only directories that are safe to expose; avoid mounting your home directory, credential stores, or private projects. Local files are never writable over HTTP. The reserved `/_neoy/` export namespace is for generated application assets.
+Mount definitions live in `$NEO_HOME/data/app/file-mounts.json` after migration and are picked up on each request without restarting NeoY. `GET` and `HEAD /files/<mount>/<relative-path>` support Range requests and cross-origin media loading. Hidden paths and symlinks escaping the mounted root are forbidden. Mounts are **public**, so register only directories that are safe to expose; avoid mounting your home directory, credential stores, or private projects. Local files are never writable over HTTP. The reserved `/_neoy/` export namespace is for generated application assets.
 
 ## Service identity
 
@@ -325,7 +328,7 @@ established and refreshes its APNs token afterward. There is no Core Review
 REST API, `review.mjs`, server-side Review Inbox history, or APNs MCP Tool.
 
 Neo's wrapped `review.preview` creates and retains pending deliveries in
-`~/Library/Application Support/NeoY/apns/preview-requests/` (30-day
+`$NEO_HOME/data/app/apns/preview-requests/` after migration (30-day
 recoverability). Federated Markcut review tools publish the Neo-owned direct
 names `review.preview` (agent-facing preview) and `review.preview.acquire`
 (Neo Mobile app-only); `markcut.preview` and `markcut.preview.media` retain

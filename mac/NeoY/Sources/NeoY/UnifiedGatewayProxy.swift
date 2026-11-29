@@ -339,8 +339,7 @@ enum UnifiedGatewayStream {
             }
             if let body {req.httpBody=body}
             if target.requiresModelToken {
-                let tokenFile=FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent(".config/neo/models/token")
+                let tokenFile=NeoYPaths.serviceConfigDirectory.appendingPathComponent("models/token")
                 let attrs=try FileManager.default.attributesOfItem(atPath:tokenFile.path)
                 guard ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0 else {
                     throw URLError(.userAuthenticationRequired)

@@ -8,11 +8,23 @@ LAUNCH_PLIST="${NEOY_LAUNCH_PLIST:-$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plis
 PORT="${NEOY_PORT:-6767}"
 STARTUP_TIMEOUT="${NEOY_STARTUP_TIMEOUT:-30}"
 ROLLBACK_TIMEOUT="${NEOY_ROLLBACK_TIMEOUT:-20}"
-LOG="${NEOY_UPGRADE_LOG:-$HOME/Library/Logs/NeoY/upgrade.log}"
+NEO_HOME="${NEO_HOME:-$HOME/.neo}"
+[[ "$NEO_HOME" == /* ]] || exit 1
+marker="$NEO_HOME/layout-v1"
+if [[ -e "$marker" || -L "$marker" ]]; then
+  [[ -f "$marker" && ! -L "$marker" && "$(wc -c < "$marker" | tr -d ' ')" == 2 && "$(cat "$marker")" == 1 ]] || exit 1
+  LOG_ROOT="$NEO_HOME/logs"
+  APP_DATA="$NEO_HOME/data/app"
+else
+  [[ ! -e "$NEO_HOME/state/layout-migration.json" && ! -L "$NEO_HOME/state/layout-migration.json" ]] || exit 1
+  LOG_ROOT="$HOME/Library/Logs/NeoY"
+  APP_DATA="$HOME/Library/Application Support/NeoY"
+fi
+LOG="${NEOY_UPGRADE_LOG:-$LOG_ROOT/upgrade.log}"
 EXPECTED_HASH="${NEOY_EXPECTED_HASH:-}"
 HEALTH_URL="${NEOY_HEALTH_URL:-http://127.0.0.1:${PORT}/}"
 TEST_MODE="${NEOY_TEST_MODE:-0}"
-TRIGGER_FILE="${NEOY_TRIGGER_FILE:-$HOME/Library/Application Support/NeoY/upgrade.trigger}"
+TRIGGER_FILE="${NEOY_TRIGGER_FILE:-$APP_DATA/upgrade.trigger}"
 ARM_TIMEOUT="${NEOY_ARM_TIMEOUT:-20}"
 
 mkdir -p "${LOG:h}"

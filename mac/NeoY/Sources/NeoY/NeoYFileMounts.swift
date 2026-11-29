@@ -3,8 +3,7 @@ import Foundation
 /// Explicit read-only roots exposed under /files/<name>/... .
 /// Only directories deliberately listed in file-mounts.json become visible.
 struct NeoYFileMounts {
-    static let configURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/NeoY/file-mounts.json")
+    static let configURL = NeoYPaths.supportDirectory.appendingPathComponent("file-mounts.json")
 
     static func load() -> [String: URL] {
         guard let data = try? Data(contentsOf: configURL),

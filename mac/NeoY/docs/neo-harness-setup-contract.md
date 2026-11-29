@@ -42,10 +42,31 @@ conversion of older legacy JSON fields preserves the selected directory.
 No Project or Run is moved. Node-specific paths must be discovered rather
 than hardcoded.
 
-This hotfix covers Workspace only. Do not run `neo config migrate` on a
-live node until all installed consumers are compatible and the startup,
-rollback and E2E gates have passed. Other Neo.app settings and Relay's
-configuration remain separate for now.
+This hotfix covers the Workspace schema and unified Neo-owned storage paths.
+Other Neo.app configuration schemas and Relay configuration remain separate.
+
+## Unified storage and flat logs
+
+`NEO_HOME` defaults to `~/.neo`. After explicit offline migration,
+Neo.app data is at `$NEO_HOME/data/app`, handoff state at
+`$NEO_HOME/state/app-handoff/inbox`, and app/service logs including audit
+rotations at `$NEO_HOME/logs`, without subdirectories. Service config files
+remain under `data/service-config` until their own schema migration.
+Core job logs are job artifacts under `data/app/core/jobs`, not global
+logs. The installed app and native installer resolve paths without relying
+on a running Harness, and pass the same `NEO_HOME` to launchd.
+
+Use the matching Harness's `neo paths show` and `neo paths plan` for inspection.
+The explicit `neo paths migrate --offline` command requires all affected
+writers stopped and compatible binaries ready. It preserves old directory
+aliases and selected service-log aliases and marks the layout only after
+read-back. A pending migration fails closed. Existing absolute Job and
+credential paths remain readable through aliases. Keep a verified backup;
+old binary rollback alone is not a path/config rollback.
+
+Do not activate either migration until the startup, rollback and production
+E2E gates have passed. Project, Relay and platform-managed paths are outside
+this migration.
 
 ## Managed installation
 

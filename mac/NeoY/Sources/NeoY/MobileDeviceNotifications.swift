@@ -40,8 +40,7 @@ private actor DeviceStore {
     private var base: URL {
         let override = ProcessInfo.processInfo.environment["NEO_APNS_HOME"]
         return override.map { URL(fileURLWithPath: $0, isDirectory: true) } ??
-          FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/NeoY/apns", isDirectory: true)
+          NeoYPaths.supportDirectory.appendingPathComponent("apns", isDirectory: true)
     }
     private var devicesURL: URL { base.appendingPathComponent("devices.json") }
     private var configURL: URL { base.appendingPathComponent("config.json") }

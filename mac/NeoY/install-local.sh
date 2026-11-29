@@ -11,10 +11,24 @@ LAUNCH_LABEL="com.neox.neoy.keepalive"
 LAUNCH_PLIST="$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
 WATCHDOG_LABEL="com.neox.neoy.upgrade-watchdog"
 WATCHDOG_PLIST="$HOME/Library/LaunchAgents/$WATCHDOG_LABEL.plist"
-WATCHDOG="$HOME/Library/Application Support/NeoY/bin/upgrade-watchdog.sh"
+NEO_HOME="${NEO_HOME:-$HOME/.neo}"
+[[ "$NEO_HOME" == /* ]] || { print -u2 "NEO_HOME must be absolute"; exit 1; }
+LAYOUT_MARKER="$NEO_HOME/layout-v1"
+if [[ -e "$LAYOUT_MARKER" || -L "$LAYOUT_MARKER" ]]; then
+  [[ -f "$LAYOUT_MARKER" && ! -L "$LAYOUT_MARKER" && "$(wc -c < "$LAYOUT_MARKER" | tr -d ' ')" == 2 && "$(cat "$LAYOUT_MARKER")" == 1 ]] || { print -u2 "Invalid Neo layout marker"; exit 1; }
+  APP_DATA="$NEO_HOME/data/app"
+  LOG_ROOT="$NEO_HOME/logs"
+  LAUNCH_LOG_ROOT="$LOG_ROOT"
+else
+  [[ ! -e "$NEO_HOME/state/layout-migration.json" && ! -L "$NEO_HOME/state/layout-migration.json" ]] || { print -u2 "Neo path migration is pending"; exit 1; }
+  APP_DATA="$HOME/Library/Application Support/NeoY"
+  LOG_ROOT="$HOME/Library/Logs/NeoY"
+  LAUNCH_LOG_ROOT="$HOME/.neoy"
+fi
+WATCHDOG="$APP_DATA/bin/upgrade-watchdog.sh"
 BACKUP="/Applications/Neo.previous.app"
-UPGRADE_LOG="$HOME/Library/Logs/NeoY/upgrade.log"
-UPGRADE_TRIGGER="$HOME/Library/Application Support/NeoY/upgrade.trigger"
+UPGRADE_LOG="$LOG_ROOT/upgrade.log"
+UPGRADE_TRIGGER="$APP_DATA/upgrade.trigger"
 
 identity="$(
   security find-identity -v -p codesigning |
@@ -99,7 +113,7 @@ codesign --verify --deep --strict "$APP"
   exit 1
 }
 # Stage the candidate and install a rollback watchdog before touching the working app.
-mkdir -p "$HOME/Library/Application Support/NeoY/bin" "$HOME/Library/Logs/NeoY"
+mkdir -p "$APP_DATA/bin" "$LOG_ROOT" "$LAUNCH_LOG_ROOT"
 cp "$HERE/Resources/Scripts/upgrade-watchdog.sh" "$WATCHDOG"
 chmod 755 "$WATCHDOG"
 rm -rf "$DEST.new"
@@ -119,25 +133,27 @@ fi
 # waits for UPGRADE_TRIGGER, so it cannot declare success against the old app.
 rm -f "$UPGRADE_TRIGGER"
 launchctl bootout "gui/$UID/$WATCHDOG_LABEL" 2>/dev/null || true
+xml_escape() { printf '%s' "$1" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 cat > "$WATCHDOG_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$WATCHDOG_LABEL</string>
-  <key>ProgramArguments</key><array><string>$WATCHDOG</string></array>
+  <key>ProgramArguments</key><array><string>$(xml_escape "$WATCHDOG")</string></array>
   <key>RunAtLoad</key><true/>
   <key>EnvironmentVariables</key><dict>
     <key>NEOY_EXPECTED_HASH</key><string>$EXPECTED_HASH</string>
-    <key>NEOY_DEST</key><string>$DEST</string>
-    <key>NEOY_BACKUP</key><string>$BACKUP</string>
-    <key>NEOY_UPGRADE_LOG</key><string>$UPGRADE_LOG</string>
-    <key>NEOY_TRIGGER_FILE</key><string>$UPGRADE_TRIGGER</string>
+    <key>NEOY_DEST</key><string>$(xml_escape "$DEST")</string>
+    <key>NEOY_BACKUP</key><string>$(xml_escape "$BACKUP")</string>
+    <key>NEOY_UPGRADE_LOG</key><string>$(xml_escape "$UPGRADE_LOG")</string>
+    <key>NEOY_TRIGGER_FILE</key><string>$(xml_escape "$UPGRADE_TRIGGER")</string>
     <key>NEOY_REQUIRE_CORE_HEALTH</key><string>1</string>
   </dict>
-  <key>StandardOutPath</key><string>$HOME/.neoy/upgrade-watchdog.out.log</string>
-  <key>StandardErrorPath</key><string>$HOME/.neoy/upgrade-watchdog.err.log</string>
+  <key>StandardOutPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/upgrade-watchdog.out.log</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/upgrade-watchdog.err.log</string>
 </dict></plist>
 PLIST
+plutil -insert EnvironmentVariables.NEO_HOME -string "$NEO_HOME" "$WATCHDOG_PLIST"
 plutil -lint "$WATCHDOG_PLIST" >/dev/null
 launchctl bootstrap "gui/$UID" "$WATCHDOG_PLIST"
 
@@ -150,9 +166,9 @@ mv "$DEST.new" "$DEST"
 
 
 # Runtime code is loaded directly from the NeoY repo; remove all legacy runtime copies/overrides.
-rm -rf "$HOME/Library/Application Support/NeoY/runtime"
-rm -f "$HOME/Library/Application Support/NeoY/runtime-source"
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.neoy"
+rm -rf "$APP_DATA/runtime"
+rm -f "$APP_DATA/runtime-source"
+mkdir -p "$HOME/Library/LaunchAgents" "$LAUNCH_LOG_ROOT"
 
 # NeoY and its cloudflared child are supervised without PM2. Remove obsolete
 # PM2 entries once during installation; optional products may still use PM2.
@@ -162,22 +178,24 @@ if command -v pm2 >/dev/null 2>&1; then
   done
   pm2 save --force >/dev/null 2>&1 || true
 fi
-rm -f "$HOME/Library/Application Support/NeoY/neoy-pm2.config.cjs"
+rm -f "$APP_DATA/neoy-pm2.config.cjs"
 
 cat > "$LAUNCH_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LAUNCH_LABEL</string>
-  <key>ProgramArguments</key><array><string>$DEST/Contents/MacOS/NeoY</string></array>
+  <key>ProgramArguments</key><array><string>$(xml_escape "$DEST")/Contents/MacOS/NeoY</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>ThrottleInterval</key><integer>3</integer>
-  <key>StandardOutPath</key><string>$HOME/.neoy/launchd.out.log</string>
-  <key>StandardErrorPath</key><string>$HOME/.neoy/launchd.err.log</string>
+  <key>StandardOutPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/launchd.out.log</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/launchd.err.log</string>
 </dict></plist>
 PLIST
+plutil -insert EnvironmentVariables -xml '<dict/>' "$LAUNCH_PLIST"
+plutil -insert EnvironmentVariables.NEO_HOME -string "$NEO_HOME" "$LAUNCH_PLIST"
 plutil -lint "$LAUNCH_PLIST" >/dev/null
 
 # Purge obsolete bridge-era launchd environment before NeoY starts. Child

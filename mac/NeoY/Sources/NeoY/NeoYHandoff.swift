@@ -18,8 +18,7 @@ final class NativeNeoYPhoneHandoffReceiver: NeoYPhoneHandoffReceiver, @unchecked
 
     init(targetStore: NeoXPhoneTargetStore, inbox: URL? = nil) {
         self.targetStore = targetStore
-        self.inbox = inbox ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".neoy/inbox", isDirectory: true)
+        self.inbox = inbox ?? NeoYPaths.handoffDirectory
         try? FileManager.default.createDirectory(at: self.inbox, withIntermediateDirectories: true)
     }
 

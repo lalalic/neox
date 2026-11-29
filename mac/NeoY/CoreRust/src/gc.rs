@@ -186,7 +186,19 @@ struct Candidate {
 
 fn expected_log(root: &Path, id: &str, value: &Value, suffix: &str) -> Option<PathBuf> {
     let expected = root.join(format!("{id}.{suffix}"));
-    (value.as_str()? == expected.to_string_lossy()).then_some(expected)
+    let recorded = Path::new(value.as_str()?);
+    // The previous path can now reach the same job directory through a
+    // migration alias. Never accept a different filename or a file symlink.
+    if !recorded.is_absolute() || recorded.file_name() != expected.file_name() {
+        return None;
+    }
+    if recorded == expected
+        || recorded.parent()?.canonicalize().ok()? == root.canonicalize().ok()?
+    {
+        Some(expected)
+    } else {
+        None
+    }
 }
 
 fn remove_regular(file: &Path) {
@@ -507,6 +519,40 @@ mod integration {
         assert!(fixture.exists("pty_young"));
         assert!(!fixture.exists("stale"));
         assert!(!fixture.exists("pty_old"));
+    }
+
+    #[test]
+    fn gc_accepts_migrated_parent_alias_but_not_other_log_names() {
+        let fixture = Fixture::new();
+        let legacy = Fixture::new();
+        let alias = legacy.0.join("old-jobs");
+        std::os::unix::fs::symlink(&fixture.0, &alias).unwrap();
+        let id = "migrated";
+        let expected = fixture.0.join(format!("{id}.stdout.log"));
+        fs::write(&expected, "output").unwrap();
+        assert_eq!(
+            expected_log(
+                &fixture.0,
+                id,
+                &serde_json::json!(alias.join(format!("{id}.stdout.log"))),
+                "stdout.log"
+            ),
+            Some(expected.clone())
+        );
+        assert!(expected_log(
+            &fixture.0,
+            id,
+            &serde_json::json!(alias.join("other.stdout.log")),
+            "stdout.log"
+        )
+        .is_none());
+        assert!(expected_log(
+            &fixture.0,
+            id,
+            &serde_json::json!(legacy.0.join(format!("{id}.stdout.log"))),
+            "stdout.log"
+        )
+        .is_none());
     }
 
     #[test]

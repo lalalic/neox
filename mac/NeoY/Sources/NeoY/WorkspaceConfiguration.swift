@@ -11,8 +11,7 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
         if let override = ProcessInfo.processInfo.environment["NEO_WORKSPACE_CONFIG"] {
             return URL(fileURLWithPath: override)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/neo/workspace.json")
+        return NeoYPaths.serviceConfigDirectory.appendingPathComponent("workspace.json")
     }
 
     let schemaVersion: Int

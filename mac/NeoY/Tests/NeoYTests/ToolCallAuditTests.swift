@@ -244,9 +244,9 @@ final class ToolCallAuditTests: XCTestCase {
                                           "stdout": .string(String(repeating: "x", count: 100))]))
         }
         audit.flush()
-        let rotated = root.appendingPathComponent("audit-rotated")
+        let rotated = root
         let archives = try FileManager.default.contentsOfDirectory(at: rotated,
-                                                                    includingPropertiesForKeys: nil)
+                                                                    includingPropertiesForKeys: nil).filter { $0.lastPathComponent != "tool-calls.jsonl" }
         XCTAssertEqual(archives.count, 3)
         XCTAssertEqual(try Self.fileMode(at: rotated), 0o700)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
@@ -265,13 +265,13 @@ final class ToolCallAuditTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("audit-prune-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("tool-calls.jsonl")
-        let rotated = root.appendingPathComponent("audit-rotated")
-        let manual = root.appendingPathComponent("archive")
+        let rotated = root
+        let manual = root
         try FileManager.default.createDirectory(at: rotated, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: manual, withIntermediateDirectories: true)
-        let stale = rotated.appendingPathComponent("tool-calls-1000-OLD.jsonl")
+        let stale = rotated.appendingPathComponent("tool-calls-1000-00000000-0000-0000-0000-000000000001.jsonl")
         let unrelated = rotated.appendingPathComponent("some-other-tool.jsonl")
-        let preserved = manual.appendingPathComponent("tool-calls.before-rust.jsonl")
+        let preserved = manual.appendingPathComponent("archive--tool-calls.before-rust.jsonl")
         for file in [stale, unrelated, preserved] {
             try "old\n".write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-20 * 86400)],
@@ -293,9 +293,9 @@ final class ToolCallAuditTests: XCTestCase {
     func testExpiredManagedArchivesPruneWithoutNewRollover() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("audit-aged-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let archive = root.appendingPathComponent("audit-rotated")
+        let archive = root
         try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        let stale = archive.appendingPathComponent("tool-calls-1000-old.jsonl")
+        let stale = archive.appendingPathComponent("tool-calls-1000-00000000-0000-0000-0000-000000000002.jsonl")
         try "old\n".write(to: stale, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-9 * 86400)],
                                               ofItemAtPath: stale.path)
