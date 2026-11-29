@@ -15,6 +15,42 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
     let schemaVersion: Int
     let neoRoot: String
 
+    /// During coordinated rollout the legacy file remains authoritative until
+    /// an explicit migration creates the shared TOML. After that point only
+    /// the native Rust config manager is allowed to read/write the workspace.
+    static func sharedConfigurationURL(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                       home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+        let root = environment["NEO_HOME"] ?? home.appendingPathComponent(".neo", isDirectory: true).path
+        guard root.hasPrefix("/") else { throw Error.invalidConfiguration }
+        return URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent("config.toml")
+    }
+
+    private static func usesSharedConfiguration(_ file: URL?) throws -> Bool {
+        guard file == nil else { return false }
+        let url = try sharedConfigurationURL()
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code) {
+            return false
+        }
+    }
+
+    static func sharedCommand(_ arguments: [String], executable: URL? = NeoCLISetup.cliPath(),
+                              environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
+        guard let executable else { throw Error.sharedManagerUnavailable }
+        let result = try NeoCLISetup.runCLI(executable: executable, arguments: ["config"] + arguments,
+                                            environment: environment)
+        guard result.status == 0 else { throw Error.sharedManagerUnavailable }
+        let config = try JSONDecoder().decode(Self.self, from: Data(result.stdout.utf8))
+        // Foundation may shorten /private/var to /var; the Rust manager
+        // owns canonicalization. Validate existence without comparing spellings.
+        guard config.schemaVersion == currentSchemaVersion else { throw Error.invalidConfiguration }
+        _ = try validate(config.neoRoot)
+        return config
+    }
+
     static func validate(_ input: String, fileManager: FileManager = .default) throws -> String {
         let expanded = (input as NSString).expandingTildeInPath
         guard expanded.hasPrefix("/") else { throw Error.notAbsolute }
@@ -26,7 +62,11 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
         return url.path
     }
 
-    static func load(from file: URL = configurationURL) throws -> Self {
+    static func load(from requestedFile: URL? = nil) throws -> Self {
+        if try usesSharedConfiguration(requestedFile) {
+            return try sharedCommand(["workspace"])
+        }
+        let file = requestedFile ?? configurationURL
         let data = try Data(contentsOf: file)
         // Fail closed rather than silently accepting a different or obsolete root schema.
         guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -37,8 +77,14 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
         return config
     }
 
-    static func save(neoRoot: String, to file: URL = configurationURL) throws -> Self {
+    static func save(neoRoot: String, to requestedFile: URL? = nil) throws -> Self {
         let validRoot = try validate(neoRoot)
+        if try usesSharedConfiguration(requestedFile) {
+            let saved = try sharedCommand(["set", "workspace.neoRoot", validRoot])
+            guard try validate(saved.neoRoot) == validRoot else { throw Error.readbackMismatch }
+            return saved
+        }
+        let file = requestedFile ?? configurationURL
         let config = Self(schemaVersion: currentSchemaVersion, neoRoot: validRoot)
         let directory = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -87,7 +133,11 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
     /// Preserve an existing Neo Root; fresh users get ~/Workspace.
     @discardableResult
     static func prepareIfNeeded(fileManager: FileManager = .default,
-                                at file: URL = configurationURL) throws -> Self {
+                                at requestedFile: URL? = nil) throws -> Self {
+        if try usesSharedConfiguration(requestedFile) {
+            return try sharedCommand(["workspace"])
+        }
+        let file = requestedFile ?? configurationURL
         if !fileManager.fileExists(atPath: file.path) {
             try fileManager.createDirectory(at: defaultNeoRoot, withIntermediateDirectories: true)
             _ = try save(neoRoot: defaultNeoRoot.path, to: file)
@@ -100,13 +150,14 @@ struct NeoWorkspaceConfiguration: Codable, Equatable {
     }
 
     enum Error: LocalizedError {
-        case notAbsolute, notDirectory, invalidConfiguration, readbackMismatch
+        case notAbsolute, notDirectory, invalidConfiguration, readbackMismatch, sharedManagerUnavailable
         var errorDescription: String? {
             switch self {
             case .notAbsolute: "Choose an absolute directory path."
             case .notDirectory: "The Neo Root must be an existing directory."
             case .invalidConfiguration: "The saved Neo Root configuration is invalid."
             case .readbackMismatch: "The saved Neo Root did not match the applied value."
+            case .sharedManagerUnavailable: "The shared Neo config manager could not read or apply the configuration."
             }
         }
     }
