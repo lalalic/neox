@@ -17,22 +17,35 @@ Agents Relay is a standalone orchestrator invoked by the Harness.
 ## One setting in Neo.app: NEO_ROOT
 
 The Projects root is presented as one user-visible directory field:
-`NEO_ROOT`. Persistent JSON is `~/.config/neo/workspace.json`:
+`NEO_ROOT`. The staged shared configuration is `$NEO_HOME/config.toml`
+(default `~/.neo/config.toml`):
 
-```json
-{"schemaVersion": 1, "neoRoot": "/absolute/projects-parent"}
+```toml
+schemaVersion = 1
+
+[workspace]
+neoRoot = "/absolute/projects-parent"
 ```
 
-Precedence: explicit `NEO_ROOT` environment override > saved `neoRoot` >
-`~/Workspace` default. A running app with an environment override should
-explain that the effective CLI root can differ from the saved field. App
-startup validates the saved directory and **does not move project files or
-Runs**. Upgrade-time conversion of old `workspaceRoot`/`projectsRoot`
-fields is one-time and preserves the effective old Project path; those fields
-are not part of the new public configuration contract.
+Once present, the TOML is authoritative. Neo.app reads the saved workspace
+receipt through `neo config workspace` and saves through
+`neo config set workspace.neoRoot ABSOLUTE_PATH`. The Rust manager owns
+validation and atomic writes; the app does not independently parse TOML.
+`neo config --help` documents the CLI. Before explicit migration the legacy
+`~/.config/neo/workspace.json` (or `NEO_WORKSPACE_CONFIG`) remains in use.
+An invalid canonical file must not trigger legacy fallback.
 
-On Neo Master only, the configured value is `~/Workspace/neo`. On other Macs,
-including fresh installs, the default remains `~/Workspace`.
+Effective CLI precedence: `NEO_ROOT` environment override > canonical
+saved root > pre-migration legacy root > default `~/Workspace`. The app
+shows the saved root and explains the effective override. Upgrade-time
+conversion of older legacy JSON fields preserves the selected directory.
+No Project or Run is moved. Node-specific paths must be discovered rather
+than hardcoded.
+
+This hotfix covers Workspace only. Do not run `neo config migrate` on a
+live node until all installed consumers are compatible and the startup,
+rollback and E2E gates have passed. Other Neo.app settings and Relay's
+configuration remain separate for now.
 
 ## Managed installation
 
@@ -64,7 +77,7 @@ references are inventoried in the Relay source repository's
 
 - Fresh app setup prepares `neo` and shared Skills; users do not need a Neo
   source checkout (subject to the documented Node/npm prerequisite).
-- App and CLI resolve the same `NEO_ROOT` and honor the environment override.
+- App and CLI share the canonical saved Workspace setting; the CLI honors the effective environment override. Test app-to-CLI readback, malformed canonical files, and explicit migration without changing the legacy file.
 - Project discovery lists independent Git roots, not legacy `neo/<project>`
   aliases; a local-only repository works.
 - Updating the app or Harness never moves or adds private `runs/` to Git.
