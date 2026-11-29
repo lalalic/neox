@@ -11,22 +11,23 @@ LAUNCH_LABEL="com.neox.neoy.keepalive"
 LAUNCH_PLIST="$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
 WATCHDOG_LABEL="com.neox.neoy.upgrade-watchdog"
 WATCHDOG_PLIST="$HOME/Library/LaunchAgents/$WATCHDOG_LABEL.plist"
-NEO_HOME="${NEO_HOME:-$HOME/.neo}"
+export NEO_HOME="${NEO_HOME:-$HOME/.neo}"
 [[ "$NEO_HOME" == /* ]] || { print -u2 "NEO_HOME must be absolute"; exit 1; }
-LAYOUT_MARKER="$NEO_HOME/layout-v1"
-if [[ -e "$LAYOUT_MARKER" || -L "$LAYOUT_MARKER" ]]; then
-  [[ -f "$LAYOUT_MARKER" && ! -L "$LAYOUT_MARKER" && "$(wc -c < "$LAYOUT_MARKER" | tr -d ' ')" == 2 && "$(cat "$LAYOUT_MARKER")" == 1 ]] || { print -u2 "Invalid Neo layout marker"; exit 1; }
-  APP_DATA="$NEO_HOME/data/app"
-  LOG_ROOT="$NEO_HOME/logs"
-  LAUNCH_LOG_ROOT="$LOG_ROOT"
-else
-  [[ ! -e "$NEO_HOME/state/layout-migration.json" && ! -L "$NEO_HOME/state/layout-migration.json" ]] || { print -u2 "Neo path migration is pending"; exit 1; }
-  APP_DATA="$HOME/Library/Application Support/NeoY"
-  LOG_ROOT="$HOME/Library/Logs/NeoY"
-  LAUNCH_LOG_ROOT="$HOME/.neoy"
-fi
+LAYOUT_READY="$NEO_HOME/state/layout-app-ready"
+# Fail early before spending time building if first cutover is not offline
+# or the matching active native Harness is missing.
+"$HERE/Resources/Scripts/prepare-native-layout.sh" --check
+FIRST_LAYOUT_CUTOVER=0
+[[ -f "$NEO_HOME/layout-v1" && -f "$LAYOUT_READY" ]] || FIRST_LAYOUT_CUTOVER=1
+APP_DATA="$NEO_HOME/data/app"
+LOG_ROOT="$NEO_HOME/logs"
+LAUNCH_LOG_ROOT="$LOG_ROOT"
 WATCHDOG="$APP_DATA/bin/upgrade-watchdog.sh"
-BACKUP="/Applications/Neo.previous.app"
+if [[ "$FIRST_LAYOUT_CUTOVER" == 1 ]]; then
+  BACKUP="/Applications/Neo.pre-layout.app"
+else
+  BACKUP="/Applications/Neo.previous.app"
+fi
 UPGRADE_LOG="$LOG_ROOT/upgrade.log"
 UPGRADE_TRIGGER="$APP_DATA/upgrade.trigger"
 
@@ -112,6 +113,9 @@ codesign --verify --deep --strict "$APP"
   print -u2 "NeoY install preflight failed: signed Rust Cluster identity mismatch."
   exit 1
 }
+# The candidate is built and signed. The native installation owns this
+# one-time offline migration; do not change the active app until it succeeds.
+"$HERE/Resources/Scripts/prepare-native-layout.sh" --apply
 # Stage the candidate and install a rollback watchdog before touching the working app.
 mkdir -p "$APP_DATA/bin" "$LOG_ROOT" "$LAUNCH_LOG_ROOT"
 cp "$HERE/Resources/Scripts/upgrade-watchdog.sh" "$WATCHDOG"
@@ -122,11 +126,14 @@ EXPECTED_HASH="$(shasum -a 256 "$DEST.new/Contents/MacOS/NeoY" | awk '{print $1}
 
 # Keep exactly one known-good previous app. Never delete the current working app
 # until the fully built and signed candidate has been staged.
-rm -rf "$BACKUP"
-if [[ -d "$DEST" ]]; then
-  ditto "$DEST" "$BACKUP"
-elif [[ -d /Applications/NeoY.app ]]; then
-  ditto /Applications/NeoY.app "$BACKUP"
+# On an interrupted first cutover retain the original pre-migration backup.
+if [[ "$FIRST_LAYOUT_CUTOVER" != 1 || ! -d "$BACKUP" ]]; then
+  rm -rf "$BACKUP"
+  if [[ -d "$DEST" ]]; then
+    ditto "$DEST" "$BACKUP"
+  elif [[ -d /Applications/NeoY.app ]]; then
+    ditto /Applications/NeoY.app "$BACKUP"
+  fi
 fi
 
 # Arm the watchdog under launchd BEFORE the working NeoY is stopped. The watchdog
@@ -148,6 +155,7 @@ cat > "$WATCHDOG_PLIST" <<PLIST
     <key>NEOY_UPGRADE_LOG</key><string>$(xml_escape "$UPGRADE_LOG")</string>
     <key>NEOY_TRIGGER_FILE</key><string>$(xml_escape "$UPGRADE_TRIGGER")</string>
     <key>NEOY_REQUIRE_CORE_HEALTH</key><string>1</string>
+    <key>NEOY_FIRST_LAYOUT_CUTOVER</key><string>$FIRST_LAYOUT_CUTOVER</string>
   </dict>
   <key>StandardOutPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/upgrade-watchdog.out.log</string>
   <key>StandardErrorPath</key><string>$(xml_escape "$LAUNCH_LOG_ROOT")/upgrade-watchdog.err.log</string>

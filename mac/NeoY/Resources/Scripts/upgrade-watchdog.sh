@@ -72,10 +72,28 @@ else
   log "deployment trigger observed; checking candidate health"
 fi
 if [[ $triggered -eq 1 && -f "$DEST/Contents/MacOS/NeoY" ]] && wait_for_health "$STARTUP_TIMEOUT"; then
+  if [[ "${NEOY_FIRST_LAYOUT_CUTOVER:-0}" == 1 ]]; then
+    # Publish a receipt only after the candidate health gate succeeds.
+    receipt="$(mktemp "$NEO_HOME/state/.layout-app-ready.XXXXXX")" || exit 4
+    if ! printf '1\n' > "$receipt" || ! mv "$receipt" "$NEO_HOME/state/layout-app-ready"; then
+      rm -f "$receipt"
+      exit 4
+    fi
+  fi
   log "candidate healthy; keeping previous backup at $BACKUP"
   exit 0
 fi
 
+# An old app can overwrite legacy Workspace JSON or recreate old log
+# directories. First-cutover rollback requires coordinated data recovery.
+if [[ "${NEOY_FIRST_LAYOUT_CUTOVER:-0}" == 1 ]]; then
+  log "first layout cutover failed; retaining both bundles for coordinated recovery"
+  if [[ "$TEST_MODE" != "1" ]]; then
+    launchctl bootout "gui/$UID/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+    killall NeoY >/dev/null 2>&1 || true
+  fi
+  exit 4
+fi
 log "candidate failed health check; rolling back"
 if [[ "$TEST_MODE" != "1" ]]; then
   launchctl bootout "gui/$UID/$LAUNCH_LABEL" >/dev/null 2>&1 || true

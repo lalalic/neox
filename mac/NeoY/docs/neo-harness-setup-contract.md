@@ -56,13 +56,20 @@ Core job logs are job artifacts under `data/app/core/jobs`, not global
 logs. The installed app and native installer resolve paths without relying
 on a running Harness, and pass the same `NEO_HOME` to launchd.
 
-Use the matching Harness's `neo paths show` and `neo paths plan` for inspection.
-The explicit `neo paths migrate --offline` command requires all affected
-writers stopped and compatible binaries ready. It preserves old directory
-aliases and selected service-log aliases and marks the layout only after
-read-back. A pending migration fails closed. Existing absolute Job and
-credential paths remain readable through aliases. Keep a verified backup;
-old binary rollback alone is not a path/config rollback.
+Use the matching Harness's `neo config paths` for read-only diagnostics.
+The native installer automatically handles the one-time storage migration
+through its internal Harness hook. It requires the matching native Harness
+to be installed first, with all affected writers and their supervisors
+stopped for first cutover. The installer checks known launchd jobs, Core/App
+processes and open storage files; it does not terminate arbitrary jobs.
+The installer must run outside the App/Core process tree. It resumes an
+interrupted migration, preserves old directory and selected service-log
+aliases, and publishes the layout marker only after read-back. Native
+consumers fail closed on pending migration. Existing absolute Job and
+credential paths remain readable through aliases. The first-cutover watchdog
+retains the pre-layout app backup and will not start an incompatible old app
+after failure. Keep a verified backup; old binary rollback alone is not a
+path/config rollback.
 
 Do not activate either migration until the startup, rollback and production
 E2E gates have passed. Project, Relay and platform-managed paths are outside

@@ -11,7 +11,9 @@ Managed Harness installation and the single `NEO_ROOT` Project configuration are
 specified in [Neo Harness Setup Contract](docs/neo-harness-setup-contract.md).
 The staged Workspace and storage hotfix shares the native Harness config
 manager and `NEO_HOME` layout. Other schemas are unchanged; live migration
-requires coordinated offline verification.
+requires coordinated offline verification. Use `neo config paths` to inspect
+the resolved layout; the native installer owns the migration and requires
+a compatible installed Harness.
 Agents Relay is an external orchestration service; NeoY must not implement a
 second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 
