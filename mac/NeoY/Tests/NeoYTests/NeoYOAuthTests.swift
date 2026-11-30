@@ -285,6 +285,23 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertEqual(registration?.status, 201)
         let client = try XCTUnwrap(json(registration)["client_id"] as? String)
         XCTAssertEqual(try json(registration)["redirect_uris"] as? [String], [callback])
+        // Gemini DCR sends all six relays in one registration; test the
+        // observed mixture of production UUID and nonproduction hex IDs.
+        let six = ["oauth-redirect-sandbox", "oauth-redirect-test", "oauth-redirect"].flatMap { host in
+            ["r", "a"].map { path in
+                "https://\(host).googleusercontent.com/\(path)/user_bound_custom-mcp-"
+                    + (host == "oauth-redirect" ? "12345678-abcd-4abc-8def-123456789abc" : "0123456789abcdef01234567")
+            }
+        }
+        let all = try post(service, "/register", ["client_name": "Google", "redirect_uris": six,
+                                                  "token_endpoint_auth_method": "none"])
+        XCTAssertEqual(all?.status, 201)
+        XCTAssertEqual(Set(try XCTUnwrap(json(all)["redirect_uris"] as? [String])), Set(six))
+        let allID = try XCTUnwrap(json(all)["client_id"] as? String)
+        XCTAssertNotEqual(allID, client)
+        let mixed = try post(service, "/register", ["client_name": "Google", "redirect_uris": six + ["https://evil.example/callback"],
+                                                    "token_endpoint_auth_method": "none"])
+        XCTAssertEqual(mixed?.status, 400)
         let otherRegistration = try register(other)
         XCTAssertEqual(otherRegistration?.status, 201)
         XCTAssertNotEqual(try json(otherRegistration)["client_id"] as? String, client)
@@ -300,6 +317,10 @@ final class NeoYOAuthTests: XCTestCase {
             callback.replacingOccurrences(of: "abcd", with: "ABCD"),
             callback + "/", callback + "?next=evil", callback + "#fragment",
             callback + "\n", base, base + "not-a-uuid", base + "*",
+            base + "0123456789abcdef0123456", base + "0123456789abcdef012345678",
+            callback.replacingOccurrences(of: "oauth-redirect.", with: "oauth-redirect-dev."),
+            callback.replacingOccurrences(of: "/r/", with: "/b/"),
+            callback.replacingOccurrences(of: "googleusercontent.com", with: "google.com"),
         ] {
             XCTAssertEqual(try register(bad)?.status, 400, bad)
         }
@@ -324,6 +345,11 @@ final class NeoYOAuthTests: XCTestCase {
                                   headers: headers, body: nil)
         }
         XCTAssertEqual(try authorize(service, other)?.status, 400)
+        for uri in six {
+            XCTAssertEqual(try authorize(service, uri, clientID: allID)?.status, 200)
+            if uri != callback { XCTAssertEqual(try authorize(service, uri)?.status, 400) }
+        }
+        XCTAssertEqual(try authorize(service, other, clientID: allID)?.status, 400)
         XCTAssertEqual(try authorize(service, callback, clientID: "configured-client")?.status, 200)
         let invalidPKCE = try authorize(service, callback, "plain")
         XCTAssertEqual(invalidPKCE?.status, 302)
