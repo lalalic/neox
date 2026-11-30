@@ -284,8 +284,13 @@ final class NeoYOAuthService: @unchecked Sendable {
             let knownErrors: Set<String> = ["invalid_redirect_uri", "invalid_client_metadata", "temporarily_unavailable"]
             let error = result?["error"] as? String
             let outcome = error.map { knownErrors.contains($0) ? $0 : "other" } ?? "none"
-            NSLog("Neo OAuth registration: status=%d method=%@ gemini=%@ error=%@",
-                  response.status, authMethod, hasGeminiRedirect ? "yes" : "no", outcome)
+            NSLog("Neo OAuth registration: status=%d method=%@ gemini=%@ error=%@ redirects=%d",
+                  response.status, authMethod, hasGeminiRedirect ? "yes" : "no", outcome, redirects.count)
+            if outcome == "invalid_redirect_uri" {
+                for redirect in redirects.prefix(8) where !allowedRedirect(redirect) {
+                    NSLog("Neo OAuth rejected redirect: %@", Self.redirectDiagnosticShape(redirect))
+                }
+            }
             return response
         default:
             return nil
@@ -752,6 +757,32 @@ final class NeoYOAuthService: @unchecked Sendable {
             result[key] = raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? raw
         }
         return result
+    }
+
+    // Retain only structural metadata for a rejected URL. Never log an
+    // identifier, untrusted hostname, query, fragment or credential.
+    static func redirectDiagnosticShape(_ value: String) -> String {
+        guard let uri = URLComponents(string: value) else { return "malformed" }
+        let scheme = uri.scheme == "https" ? "https" : (uri.scheme == "http" ? "http" : "other")
+        let host = uri.host == "oauth-redirect.googleusercontent.com" ? "google" : "other"
+        let prefix = "/r/user_bound_custom-mcp-"
+        let path = uri.percentEncodedPath
+        let family = path.hasPrefix(prefix)
+        let suffix = family ? String(path.dropFirst(prefix.count)) : ""
+        let shape = String(suffix.utf8.prefix(128).map { byte -> Character in
+            switch byte {
+            case 48...57, 97...102: return "h"
+            case 65...70: return "H"
+            case 103...122, 71...90: return "x"
+            case 45: return "-"
+            case 95: return "_"
+            case 47: return "/"
+            case 46: return "."
+            case 37: return "%"
+            default: return "?"
+            }
+        })
+        return "scheme=\(scheme) host=\(host) family=\(family) suffixBytes=\(suffix.utf8.count) shape=\(shape) port=\(uri.port != nil) userinfo=\(uri.user != nil || uri.password != nil) query=\(uri.query != nil) fragment=\(uri.fragment != nil)"
     }
 
     private func allowedRedirect(_ value: String) -> Bool {

@@ -247,6 +247,17 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertTrue(authorization?.headers["Content-Security-Policy"]?.contains("https://grok.com") == true)
     }
 
+    func testRejectedRedirectDiagnosticsDoNotDiscloseIdentifiersOrCredentials() {
+        let shape = NeoYOAuthService.redirectDiagnosticShape(
+            "https://sensitive-user:sensitive-pass@oauth-redirect.googleusercontent.com:443/r/user_bound_custom-mcp-1234abcd/?private-query#private-fragment")
+        XCTAssertTrue(shape.contains("host=google family=true suffixBytes=9 shape=hhhhhhhh/"))
+        XCTAssertTrue(shape.contains("port=true userinfo=true query=true fragment=true"))
+        for secret in ["sensitive-user", "sensitive-pass", "1234abcd", "private-query", "private-fragment"] {
+            XCTAssertFalse(shape.contains(secret))
+        }
+        XCTAssertFalse(NeoYOAuthService.redirectDiagnosticShape("https://private.example/secret").contains("private.example"))
+    }
+
     func testGeminiDynamicCallbacksRemainExactlyBoundAndRequireConsentAndPKCE() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-gemini-\(UUID().uuidString)", isDirectory: true)
