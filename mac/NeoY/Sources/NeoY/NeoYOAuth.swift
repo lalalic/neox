@@ -741,6 +741,11 @@ final class NeoYOAuthService: @unchecked Sendable {
         if value == "https://chatgpt.com/connector_platform_oauth_redirect" { return true }
         if value == "https://claude.ai/api/mcp/auth_callback" { return true }
         if value == "https://grok.com/connectors-oauth-exchange-code/" { return true }
+        // Gemini allocates a new UUID per custom connector. Match the raw,
+        // canonical URL (not a decoded/normalized path); DCR still binds each
+        // client to its exact registered redirect URI.
+        if value.range(of: #"\Ahttps://oauth-redirect\.googleusercontent\.com/r/user_bound_custom-mcp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z"#,
+                       options: .regularExpression) != nil { return true }
         guard let url = URL(string: value), url.scheme == "https", url.host == "chatgpt.com", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.fragment == nil else { return false }
         return url.path.range(of: #"^/connector/oauth/[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) != nil

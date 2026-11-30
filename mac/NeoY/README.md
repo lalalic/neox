@@ -45,7 +45,12 @@ Callbacks persist in `oauth-redirects.json` under NeoY's private Application Sup
 and apply immediately to new client registrations and authorizations. Exact HTTPS DNS URLs
 are required; wildcard hosts, root-only paths, query strings, URL fragments, credentials,
 and custom ports are rejected. Built-in trusted client callbacks remain supported for backward
-compatibility. Removing a configured callback blocks new OAuth grants but does **not**
+compatibility. Gemini custom connectors automatically support the canonical HTTPS
+callback `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<lowercase UUID>`.
+Dynamic client registration still binds each client to its exact callback, and approval
+requires the Neo token plus S256 PKCE at code exchange. No per-connector callback
+configuration is required. Removing a manually configured callback blocks new OAuth grants
+for that callback unless it is also built in, but does **not**
 revoke already-issued access/refresh tokens; revoke the client's credential separately if needed.
 
 ## One setup surface

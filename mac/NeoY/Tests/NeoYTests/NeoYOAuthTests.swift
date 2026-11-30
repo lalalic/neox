@@ -244,6 +244,111 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertTrue(authorization?.headers["Content-Security-Policy"]?.contains("https://grok.com") == true)
     }
 
+    func testGeminiDynamicCallbacksRemainExactlyBoundAndRequireConsentAndPKCE() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neoy-oauth-gemini-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secret = "test-only-gemini-consent"
+        let stateURL = directory.appendingPathComponent("state.json")
+        let service = NeoYOAuthService(clientID: "configured-client", consentToken: secret, stateURL: stateURL)
+        let headers = ["host": "neoy.example", "x-forwarded-proto": "https"]
+        let base = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-"
+        let callback = base + "12345678-abcd-4abc-8def-123456789abc"
+        let other = base + "abcdef12-1234-4abc-8def-abcdef123456"
+        func json(_ response: NeoYOAuthHTTPResponse?) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(response?.body)) as? [String: Any])
+        }
+        func post(_ service: NeoYOAuthService, _ path: String, _ fields: [String: Any]) throws -> NeoYOAuthHTTPResponse? {
+            service.handle(method: "POST", path: path, requestTarget: path, headers: headers,
+                           body: try JSONSerialization.data(withJSONObject: fields))
+        }
+        func register(_ redirect: String) throws -> NeoYOAuthHTTPResponse? {
+            try post(service, "/register", ["client_name": "Gemini", "redirect_uris": [redirect],
+                                           "token_endpoint_auth_method": "none"])
+        }
+        let registration = try register(callback)
+        XCTAssertEqual(registration?.status, 201)
+        let client = try XCTUnwrap(json(registration)["client_id"] as? String)
+        XCTAssertEqual(try json(registration)["redirect_uris"] as? [String], [callback])
+        let otherRegistration = try register(other)
+        XCTAssertEqual(otherRegistration?.status, 201)
+        XCTAssertNotEqual(try json(otherRegistration)["client_id"] as? String, client)
+        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), [])
+        for bad in [
+            callback.replacingOccurrences(of: "https:", with: "http:"),
+            callback.replacingOccurrences(of: ".com/", with: ".com.evil.example/"),
+            callback.replacingOccurrences(of: ".com/", with: ".com:443/"),
+            callback.replacingOccurrences(of: "https://", with: "https://user@"),
+            callback.replacingOccurrences(of: "https://", with: "https://oauth-redirect.googleusercontent.com@"),
+            callback.replacingOccurrences(of: "/r/", with: "/other/"),
+            callback.replacingOccurrences(of: "12345678", with: "%312345678"),
+            callback.replacingOccurrences(of: "abcd", with: "ABCD"),
+            callback + "/", callback + "?next=evil", callback + "#fragment",
+            callback + "\n", base, base + "not-a-uuid", base + "*",
+        ] {
+            XCTAssertEqual(try register(bad)?.status, 400, bad)
+        }
+        let verifier = String(repeating: "a", count: 43)
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        func authorize(_ service: NeoYOAuthService, _ redirect: String, _ method: String = "S256",
+                       clientID: String? = nil) throws -> NeoYOAuthHTTPResponse? {
+            var query = URLComponents()
+            query.path = "/authorize"
+            query.queryItems = [
+                URLQueryItem(name: "client_id", value: clientID ?? client),
+                URLQueryItem(name: "redirect_uri", value: redirect),
+                URLQueryItem(name: "response_type", value: "code"),
+                URLQueryItem(name: "code_challenge_method", value: method),
+                URLQueryItem(name: "code_challenge", value: challenge),
+                URLQueryItem(name: "state", value: "gemini-test"),
+                URLQueryItem(name: "resource", value: "https://neoy.example/mcp"),
+            ]
+            return service.handle(method: "GET", path: "/authorize", requestTarget: try XCTUnwrap(query.string),
+                                  headers: headers, body: nil)
+        }
+        XCTAssertEqual(try authorize(service, other)?.status, 400)
+        XCTAssertEqual(try authorize(service, callback, clientID: "configured-client")?.status, 200)
+        let invalidPKCE = try authorize(service, callback, "plain")
+        XCTAssertEqual(invalidPKCE?.status, 302)
+        XCTAssertTrue(invalidPKCE?.headers["Location"]?.contains("error=invalid_request") == true)
+        func approve(_ token: String) throws -> NeoYOAuthHTTPResponse? {
+            let response = try authorize(service, callback)
+            XCTAssertEqual(response?.status, 200)
+            XCTAssertTrue(response?.headers["Content-Security-Policy"]?.contains("https://oauth-redirect.googleusercontent.com") == true)
+            let html = String(decoding: try XCTUnwrap(response?.body), as: UTF8.self)
+            let start = try XCTUnwrap(html.range(of: "name=\"rid\" value=\""))
+            let end = try XCTUnwrap(html[start.upperBound...].firstIndex(of: "\""))
+            return try post(service, "/authorize", ["rid": String(html[start.upperBound..<end]), "token": token])
+        }
+        XCTAssertEqual(try approve("wrong-token")?.status, 403)
+        func exchange(_ redirect: String, _ verifier: String) throws -> NeoYOAuthHTTPResponse? {
+            let approval = try approve(secret)
+            XCTAssertEqual(approval?.status, 302)
+            let location = try XCTUnwrap(approval?.headers["Location"])
+            var url = try XCTUnwrap(URLComponents(string: location))
+            let items = try XCTUnwrap(url.queryItems)
+            XCTAssertEqual(items.first(where: { $0.name == "state" })?.value, "gemini-test")
+            let code = try XCTUnwrap(items.first(where: { $0.name == "code" })?.value)
+            url.query = nil
+            XCTAssertEqual(url.string, callback)
+            return try post(service, "/token", ["grant_type": "authorization_code", "client_id": client,
+                                                "redirect_uri": redirect, "code": code, "code_verifier": verifier])
+        }
+        XCTAssertEqual(try exchange(other, verifier)?.status, 400)
+        XCTAssertEqual(try exchange(callback, String(repeating: "b", count: 43))?.status, 400)
+        let tokens = try exchange(callback, verifier)
+        XCTAssertEqual(tokens?.status, 200)
+        let access = try XCTUnwrap(json(tokens)["access_token"] as? String)
+        XCTAssertTrue(service.isAuthorizedBearer(access))
+        let restarted = NeoYOAuthService(clientID: "configured-client", consentToken: secret, stateURL: stateURL)
+        XCTAssertTrue(restarted.isAuthorizedBearer(access))
+        XCTAssertEqual(try authorize(restarted, callback)?.status, 200)
+        XCTAssertEqual(try authorize(restarted, other)?.status, 400)
+    }
+
     func testMuseOAuthCallbackRegistrationAllowsOnlyExactMetaURLs() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-muse-\(UUID().uuidString)", isDirectory: true)
