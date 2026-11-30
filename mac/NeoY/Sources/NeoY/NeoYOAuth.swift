@@ -265,7 +265,28 @@ final class NeoYOAuthService: @unchecked Sendable {
         case ("POST", "/revoke"):
             return revokePOST(body: body)
         case ("POST", "/register"):
-            return registerPOST(body: body)
+            let response = registerPOST(body: body)
+            // Only finite protocol metadata is logged; never request bodies,
+            // callback identifiers, authorization codes or credentials.
+            let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let requestedMethod = object?["token_endpoint_auth_method"]
+            let authMethod: String
+            switch requestedMethod as? String {
+            case "none": authMethod = "none"
+            case "client_secret_basic": authMethod = "client_secret_basic"
+            case "client_secret_post": authMethod = "client_secret_post"
+            case nil: authMethod = requestedMethod == nil ? "omitted" : "invalid"
+            default: authMethod = "unsupported"
+            }
+            let redirects = object?["redirect_uris"] as? [String] ?? []
+            let hasGeminiRedirect = redirects.contains { $0.hasPrefix("https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-") }
+            let result = response.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let knownErrors: Set<String> = ["invalid_redirect_uri", "invalid_client_metadata", "temporarily_unavailable"]
+            let error = result?["error"] as? String
+            let outcome = error.map { knownErrors.contains($0) ? $0 : "other" } ?? "none"
+            NSLog("Neo OAuth registration: status=%d method=%@ gemini=%@ error=%@",
+                  response.status, authMethod, hasGeminiRedirect ? "yes" : "no", outcome)
+            return response
         default:
             return nil
         }
@@ -282,7 +303,7 @@ final class NeoYOAuthService: @unchecked Sendable {
             "response_types_supported": ["code"],
             "response_modes_supported": ["query"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
-            "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
+            "token_endpoint_auth_methods_supported": ["none"],
             "code_challenge_methods_supported": ["S256"],
             "scopes_supported": [scope],
             "authorization_response_iss_parameter_supported": true

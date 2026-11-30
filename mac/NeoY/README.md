@@ -31,7 +31,10 @@ NeoY replaces the old Neox Tour Mac app and standalone Python `neoy-bridge.py`.
 
 ## Configurable OAuth callbacks (remote MCP clients)
 
-Neo's HTTPS MCP gateway uses OAuth 2.1 dynamic client registration and PKCE. To connect a new
+Neo's HTTPS MCP gateway uses OAuth 2.1 dynamic client registration and PKCE.
+Dynamic registration and discovery support public clients (`token_endpoint_auth_method=none`);
+client-secret authentication is not supported. Registration diagnostics record only status,
+authentication method category, Gemini callback-family presence and protocol error category. To connect a new
 third-party agent without modifying Swift or reinstalling Neo, register the agent's exact
 HTTPS redirect URI through the authenticated `setup` tool:
 

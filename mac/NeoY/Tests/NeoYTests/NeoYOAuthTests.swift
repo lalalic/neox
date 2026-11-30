@@ -23,6 +23,9 @@ final class NeoYOAuthTests: XCTestCase {
         let accepted = service.handle(method: "GET", path: path, requestTarget: path,
                                       headers: headers, body: nil)
         XCTAssertEqual(accepted?.status, 200)
+        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(accepted?.body)) as? [String: Any])
+        XCTAssertEqual(metadata["token_endpoint_auth_methods_supported"] as? [String], ["none"],
+                       "Discovery must advertise only client authentication methods supported by registration")
     }
 
     func testNativeOAuthUsesIndependentStateFile() throws {
