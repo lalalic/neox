@@ -54,7 +54,7 @@ endpoints: HTTPS on `oauth-redirect.googleusercontent.com`,
 `oauth-redirect-sandbox.googleusercontent.com`, and
 `oauth-redirect-test.googleusercontent.com`, each with `/r/` or `/a/` followed
 by `user_bound_custom-mcp-` and a 24-character lowercase hex ID or lowercase UUID.
-No arbitrary Google paths or domains are accepted.
+No arbitrary Google paths or domains are accepted. Gemini consent completes the form POST locally before navigating to the validated Google relay with a GET, keeping consent credentials and the form-action policy confined to Neo.
 Dynamic client registration still binds each client to its exact callback, and approval
 requires the Neo token plus S256 PKCE at code exchange. No per-connector callback
 configuration is required. Removing a manually configured callback blocks new OAuth grants

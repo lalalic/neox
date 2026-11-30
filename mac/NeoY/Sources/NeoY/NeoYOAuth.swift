@@ -257,9 +257,13 @@ final class NeoYOAuthService: @unchecked Sendable {
         case ("GET", "/authorize"):
             return authorizeGET(requestTarget: requestTarget, origin: origin)
         case ("POST", "/authorize"):
-            return authorizePOST(body: body, origin: origin)
+            let response = authorizePOST(body: body, origin: origin)
+            NSLog("Neo OAuth approval: status=%d", response.status)
+            return response
         case ("POST", "/token"):
-            return tokenPOST(body: body, headers: headers)
+            let response = tokenPOST(body: body, headers: headers)
+            NSLog("Neo OAuth token exchange: status=%d", response.status)
+            return response
         case ("POST", "/token/renew"):
             return renewAccessToken(headers: headers)
         case ("POST", "/revoke"):
@@ -367,7 +371,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         """
         return NeoYOAuthHTTPResponse(status: 200, body: Data(page.utf8), contentType: "text/html; charset=utf-8", headers: [
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' \(trustedOrigins); base-uri 'none'; frame-ancestors 'none'",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'\(Self.isGeminiRelay(redirect) ? "" : " " + trustedOrigins); base-uri 'none'; frame-ancestors 'none'",
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer"
         ])
@@ -396,6 +400,25 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
         var params = ["code": code, "iss": pending.issuer]
         if let state = pending.state { params["state"] = state }
+        if Self.isGeminiRelay(pending.redirectURI) {
+            // Google relays may navigate to another Google origin. Complete
+            // the consent POST locally, then initiate a separate GET navigation
+            // without submitting form data or expanding the consent page CSP.
+            let response = oauthRedirect(pending.redirectURI, params: params)
+            guard let location = response.headers["Location"] else {
+                return html(status: 500, title: "Authorization failed", body: "Unable to construct callback.")
+            }
+            let escaped = Self.htmlEscape(location)
+            let page = """
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=\(escaped)"><title>Continue to Google</title></head><body><h1>Authorization approved</h1><p><a href="\(escaped)" rel="noreferrer">Continue to Google</a></p></body></html>
+            """
+            return NeoYOAuthHTTPResponse(status: 200, body: Data(page.utf8), contentType: "text/html; charset=utf-8", headers: [
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer"
+            ])
+        }
         return oauthRedirect(pending.redirectURI, params: params)
     }
 
@@ -798,11 +821,15 @@ final class NeoYOAuthService: @unchecked Sendable {
         // custom-MCP identifier formats and match the raw canonical URI.
         // DCR still binds each client to its exact registered redirect URI.
         // https://developers.google.com/connected-apps/mcp/oauth
-        if value.range(of: #"\Ahttps://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/user_bound_custom-mcp-(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z"#,
-                       options: .regularExpression) != nil { return true }
+        if Self.isGeminiRelay(value) { return true }
         guard let url = URL(string: value), url.scheme == "https", url.host == "chatgpt.com", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.fragment == nil else { return false }
         return url.path.range(of: #"^/connector/oauth/[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) != nil
+    }
+
+    private static func isGeminiRelay(_ value: String) -> Bool {
+        value.range(of: #"\Ahttps://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/user_bound_custom-mcp-(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z"#,
+                    options: .regularExpression) != nil
     }
 
     private static func validPKCE(_ value: String) -> Bool {
