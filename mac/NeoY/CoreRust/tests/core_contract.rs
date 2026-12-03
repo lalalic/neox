@@ -291,6 +291,93 @@ printf '{"status":"submitted","mode":"%s"%s}\n' "$mode" "$thread"
 }
 
 #[test]
+fn chatgpt_self_is_discoverable_and_returns_only_verified_identity() {
+    let temp = std::env::temp_dir().join(format!(
+        "neoy-rust-chatgpt-self-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&temp).unwrap();
+    let cli = temp.join("fake-webhelm");
+    std::fs::write(&cli, r#"#!/bin/sh
+[ "$1" = chatgpt ] && [ "$2" = identify ] && [ "$#" = 3 ] || exit 7
+case "$3" in
+  11111111-1111-4111-8111-111111111111)
+    printf '%s\n' '{"status":"identified","thread_id":"12345678-1234-4234-8234-123456789abc","thread_url":"https://chatgpt.com/c/12345678-1234-4234-8234-123456789abc","verified_by":"tool_call_marker","checked":2,"unavailable":1}' ;;
+  22222222-2222-4222-8222-222222222222)
+    printf '%s\n' '{"status":"inconclusive","thread_id":null,"checked":2,"unavailable":1}'; exit 1 ;;
+  33333333-3333-4333-8333-333333333333)
+    printf '%s\n' '{"status":"identified","thread_id":"12345678-1234-4234-8234-123456789abc","thread_url":"https://example.com","verified_by":"tool_call_marker"}' ;;
+  *) exit 7 ;;
+esac
+"#).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = Server::start_with_webhelm_cli(true, temp.clone(), None, Some(&cli));
+    server.initialize();
+    let tools = server.request(2, "tools/list", json!({}));
+    let chatgpt = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "chatgpt")
+        .unwrap();
+    assert!(chatgpt["description"]
+        .as_str()
+        .unwrap()
+        .contains("command='self'"));
+    let help = server.call(
+        3,
+        "chatgpt",
+        json!({"command":"help","args":{"command":"self"}}),
+    );
+    assert!(help.to_string().contains("fresh unique UUID"), "{help}");
+    let invalid = server.call(
+        4,
+        "chatgpt",
+        json!({"command":"self","args":{"id":"short"}}),
+    );
+    assert_eq!(invalid["result"]["isError"], true, "{invalid}");
+    let invalid_extra = server.call(5, "chatgpt", json!({"command":"self","args":{"id":"11111111-1111-4111-8111-111111111111","thread_id":"guess"}}));
+    assert_eq!(invalid_extra["result"]["isError"], true, "{invalid_extra}");
+    for (n, marker, status, error) in [
+        (
+            6,
+            "11111111-1111-4111-8111-111111111111",
+            "identified",
+            false,
+        ),
+        (
+            7,
+            "22222222-2222-4222-8222-222222222222",
+            "inconclusive",
+            false,
+        ),
+        (8, "33333333-3333-4333-8333-333333333333", "", true),
+        (9, "44444444-4444-4444-8444-444444444444", "", true),
+    ] {
+        let result = server.call(n, "chatgpt", json!({"command":"self","args":{"id":marker}}));
+        if error {
+            assert_eq!(result["result"]["isError"], true, "{result}");
+        } else {
+            assert_ne!(result["result"]["isError"], true, "{result}");
+            let receipt = &result["result"]["structuredContent"];
+            assert_eq!(receipt["status"], status, "{result}");
+            if status == "identified" {
+                assert_eq!(receipt["thread_id"], "12345678-1234-4234-8234-123456789abc");
+            } else {
+                assert!(receipt["thread_id"].is_null());
+            }
+        }
+    }
+    let _ = server.child.kill();
+    let _ = server.child.wait();
+    let _ = std::fs::remove_dir_all(temp);
+}
+
+#[test]
 fn codex_app_server_preserves_coalesced_lines_and_reaps_child() {
     let temp = std::env::temp_dir().join(format!(
         "neoy-rust-codex-{}-{}",

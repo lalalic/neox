@@ -1434,8 +1434,15 @@ impl Handlers {
         if command == "help" {
             return facade_help("chatgpt", require_object(&args)?);
         }
+        if command == "self" {
+            return self.chatgpt_self(require_object(&args)?);
+        }
         if command != "turn" && command != "thread" {
-            return Err(unknown_command("chatgpt", &command, &["turn", "thread"]));
+            return Err(unknown_command(
+                "chatgpt",
+                &command,
+                &["turn", "thread", "self"],
+            ));
         }
         let args = require_object(&args)?;
         let message = require_string(args, "message")?;
@@ -1591,6 +1598,64 @@ impl Handlers {
             ));
         }
         Ok(receipt)
+    }
+
+    // Core owns the MCP facade, not browser/history inspection. The caller
+    // must put the fresh marker in the actual tool-call arguments.
+    fn chatgpt_self(&self, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let id = require_string(args, "id")?;
+        if !valid_identifier(&id, "", 16, 128) {
+            return Err(ToolError::new(
+                "id must be a fresh unique 16-128 character marker",
+            ));
+        }
+        if args.keys().any(|key| key != "id") {
+            return Err(ToolError::new("self accepts only id"));
+        }
+        let mut cli =
+            Command::new(std::env::var("WEBHELM_CLI").unwrap_or_else(|_| "npx".to_string()));
+        if std::env::var_os("WEBHELM_CLI").is_none() {
+            cli.arg("--yes").arg("webhelm@latest");
+        }
+        cli.arg("chatgpt").arg("identify").arg(&id);
+        let (code, stdout, _) = run_with_timeout(&mut cli, None, Duration::from_secs(180))?;
+        let receipt: Value = serde_json::from_slice(&stdout)
+            .map_err(|_| ToolError::new("WebHelm identification returned no JSON receipt"))?;
+        let status = receipt["status"].as_str();
+        if code == 0 && status == Some("identified") {
+            let thread_id = receipt["thread_id"]
+                .as_str()
+                .ok_or_else(|| ToolError::new("WebHelm identity receipt omitted thread_id"))?;
+            let valid_uuid = thread_id.len() == 36
+                && thread_id.bytes().enumerate().all(|(i, b)| {
+                    if [8, 13, 18, 23].contains(&i) {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_hexdigit()
+                    }
+                });
+            let url = format!("https://chatgpt.com/c/{thread_id}");
+            if !valid_uuid
+                || receipt["thread_url"].as_str() != Some(url.as_str())
+                || receipt["verified_by"].as_str() != Some("tool_call_marker")
+            {
+                return Err(ToolError::new(
+                    "WebHelm returned invalid thread identity evidence",
+                ));
+            }
+            return Ok(receipt);
+        }
+        // A best-effort scan may have no answer; preserve its typed result.
+        // Never turn an unsuccessful process or ambiguous scan into an ID.
+        if code == 1
+            && matches!(status, Some("inconclusive" | "unavailable" | "ambiguous"))
+            && receipt["thread_id"].is_null()
+        {
+            return Ok(receipt);
+        }
+        Err(ToolError::new(format!(
+            "WebHelm identification failed (code={code})"
+        )))
     }
 
     pub fn terminal(&self, arguments: &Value) -> ToolResult {

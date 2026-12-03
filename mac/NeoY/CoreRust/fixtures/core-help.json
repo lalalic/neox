@@ -1835,6 +1835,10 @@
     "help": {
       "commands": [
         {
+          "command": "self",
+          "description": "Identify the calling ChatGPT conversation using a fresh unique marker in this exact MCP call. Read-only best effort through WebHelm Recents; returns thread_id and thread_url only on an exact match."
+        },
+        {
           "command": "turn",
           "description": "Submit a ChatGPT turn. Default async queues durable FIFO and returns status=submitted; sync submits immediately in a caller-owned WebHelm Session and returns a verified receipt."
         },
@@ -1921,6 +1925,26 @@
           },
           "required": [
             "message"
+          ]
+        }
+      },
+      "self": {
+        "command": "self",
+        "description": "Identify the calling ChatGPT conversation using a fresh unique marker in this exact MCP call. Read-only best effort through WebHelm Recents; returns thread_id and thread_url only on an exact match.",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "Generate a fresh unique UUID and pass it directly as args.id in this call. Do not reuse a marker."
+            }
+          },
+          "required": [
+            "id"
           ]
         }
       }
