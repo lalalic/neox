@@ -204,9 +204,7 @@ actor NeoYNodeService {
     }
 
     private func add(_ tokens: [String]) async throws -> String {
-        guard tokens.count == 4, tokens[2] == "--ssh" else {
-            throw NeoYCoreError.invalidCommand("usage: add <name> --ssh <user>@<host>[#port=<port>]")
-        }
+        let requestedRuntime = try NeoYNodeRuntime.requested(tokens)
         let name = tokens[1]
         guard !name.isEmpty, name.utf8.count <= 64,
               name.utf8.first.map({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) }) == true,
@@ -218,7 +216,28 @@ actor NeoYNodeService {
 
         let probe = try NeoYSSHBootstrap.ssh(
             ssh,
-            command: "printf 'NEOY_HOME=%s\nNEOY_CONN=%s\nNEOY_OS=%s\nNEOY_ARCH=%s\n' \"$HOME\" \"$SSH_CONNECTION\" \"$(uname -s)\" \"$(uname -m)\""
+            command: """
+            cfg="$HOME/.config/neo-node/node.env"
+            root="$HOME/.local/share/neo-node"
+            previous=none
+            if test -f "$cfg"; then
+                previous="$(sed -n 's/^NODE_RUNTIME=//p' "$cfg" | head -n 1)"
+                if test -z "$previous"; then
+                    case "$(readlink "$HOME/.local/bin/neo-node" 2>/dev/null || true)" in
+                        */neo-node.mjs) previous=nodejs ;;
+                        */neo-cluster-rust) previous=rust ;;
+                        *) if test -f "$root/neo-cluster-rust" && ! test -f "$root/neo-node.mjs"; then previous=rust
+                           elif test -f "$root/neo-node.mjs" && ! test -f "$root/neo-cluster-rust"; then previous=nodejs
+                           else previous=unknown; fi ;;
+                    esac
+                fi
+            fi
+            node_bin="$(command -v node 2>/dev/null || true)"
+            for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.local/bin/node"; do
+                if test -z "$node_bin" && test -x "$candidate"; then node_bin="$candidate"; fi
+            done
+            printf 'NEOY_HOME=%s\\nNEOY_CONN=%s\\nNEOY_OS=%s\\nNEOY_ARCH=%s\\nNEOY_RUNTIME=%s\\nNEOY_NODE=%s\\n' "$HOME" "$SSH_CONNECTION" "$(uname -s)" "$(uname -m)" "$previous" "$node_bin"
+            """
         )
         guard probe.exitCode == 0 else {
             throw NeoYCoreError.operationFailed("SSH bootstrap failed: \(probe.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
@@ -231,6 +250,20 @@ actor NeoYNodeService {
               probeValues["NEOY_OS"] == "Darwin",
               ["x86_64", "arm64"].contains(probeValues["NEOY_ARCH"] ?? "") else {
             throw NeoYCoreError.operationFailed("neo-node requires an x86_64 or arm64 macOS host")
+        }
+
+        let previousValue = probeValues["NEOY_RUNTIME"] ?? "unknown"
+        let selected = try NeoYNodeRuntime.select(requested: requestedRuntime, existing: previousValue)
+        let previous = NeoYNodeRuntime(rawValue: previousValue)
+        let nodeBinary = probeValues["NEOY_NODE"] ?? ""
+        if selected == .nodejs || previous == .nodejs {
+            guard nodeBinary.hasPrefix("/") else {
+                throw NeoYCoreError.operationFailed("neo-node requires an authorized Node.js installation on the remote Mac")
+            }
+            let check = try NeoYSSHBootstrap.ssh(ssh, command: shellQuote(nodeBinary) + " -e 'if (Number(process.versions.node.split(\".\")[0]) < 18) process.exit(1)'")
+            guard check.exitCode == 0 else {
+                throw NeoYCoreError.operationFailed("neo-node requires Node.js 18 or newer")
+            }
         }
 
         let hub: NeoYSSHBootstrap.ReverseSSH
@@ -264,89 +297,148 @@ actor NeoYNodeService {
             throw NeoYCoreError.operationFailed("failed to prepare neo-node directories: \(mkdir.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
         }
 
-        // Stage and probe the signed universal native runtime BEFORE touching
-        // the existing Node/Rust service, so SSH bootstrap remains reversible.
-        let currentRuntime = remoteRoot + "/neo-cluster-rust"
-        let stagedRuntime = remoteRoot + "/neo-cluster-rust.next"
-        let previousRuntime = remoteRoot + "/neo-cluster-rust.previous"
+        // Stage the selected runtime and verify its version before stopping
+        // the installed service. No automatic fallback to another runtime.
+        let currentRuntime = remoteRoot + "/" + selected.fileName
+        let transaction = remoteRoot + "/.upgrade-" + UUID().uuidString
+        let stagedRuntime = transaction + "/" + selected.fileName
         let oldConfig = remoteConfig + "/node.env"
-        let runtime = try nodeRuntimeResource("neo-cluster-rust")
-        let localVersion = try NeoYSSHBootstrap.run(runtime.path, ["--version"])
+        let backupConfig = transaction + "/node.env"
+        let backupRuntime = transaction + "/previous-runtime"
+        let prepared = transaction + "/prepared"
+        let activated = transaction + "/activated"
+        let configActivated = transaction + "/config-activated"
+        let wasRunning = transaction + "/was-running"
+        let cli = remoteHome + "/.local/bin/neo-node"
+        let plist = remoteHome + "/Library/LaunchAgents/com.neo.node." + name + ".plist"
+        let backupCLI = transaction + "/cli"
+        let backupPlist = transaction + "/launch-agent.plist"
+        let clean = "rm -rf " + shellQuote(transaction)
+        let runtime = try nodeRuntimeResource(selected.fileName)
+        let reference = try nodeRuntimeResource(NeoYNodeRuntime.rust.fileName)
+        // Version checks are config-independent and never use a live token.
+        let versionEnv = "NEO_NODE_CONFIG=/dev/null NODE_ACCESS_TOKEN=00000000000000000000000000000000 "
+        let localVersion = try NeoYSSHBootstrap.run("/usr/bin/env", ["NEO_NODE_CONFIG=/dev/null", "NODE_ACCESS_TOKEN=00000000000000000000000000000000", reference.path, "--version"])
         guard localVersion.exitCode == 0 else {
-            throw NeoYCoreError.operationFailed("bundled Rust neo-node binary failed local verification")
+            throw NeoYCoreError.operationFailed("bundled neo-node reference version failed verification")
         }
-        let copied = try NeoYSSHBootstrap.scp(runtime, to: ssh, remotePath: stagedRuntime)
-        guard copied.exitCode == 0 else {
-            throw NeoYCoreError.operationFailed("failed to copy Rust neo-node runtime: \(copied.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+        func runner(_ kind: NeoYNodeRuntime, _ file: String) -> String {
+            (kind == .nodejs ? shellQuote(nodeBinary) + " " : "") + shellQuote(file)
         }
-        let checked = try NeoYSSHBootstrap.ssh(
-            ssh,
-            command: "chmod 755 \(shellQuote(stagedRuntime)); \(shellQuote(stagedRuntime)) --version"
-        )
-        guard checked.exitCode == 0,
-              checked.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == localVersion.stdout.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            throw NeoYCoreError.operationFailed("remote Rust neo-node binary failed architecture/version verification")
+        let selectedRunner = runner(selected, currentRuntime)
+        let stageRunner = runner(selected, stagedRuntime)
+        let oldRunner = previous.map { runner($0, remoteRoot + "/" + $0.fileName) }
+        let stageDir = try NeoYSSHBootstrap.ssh(ssh, command: "mkdir -m 700 " + shellQuote(transaction))
+        guard stageDir.exitCode == 0 else { throw NeoYCoreError.operationFailed("failed to prepare node upgrade") }
+        do {
+            let copied = try NeoYSSHBootstrap.scp(runtime, to: ssh, remotePath: stagedRuntime)
+            guard copied.exitCode == 0 else { throw NeoYCoreError.operationFailed("failed to stage selected neo-node runtime") }
+            let checked = try NeoYSSHBootstrap.ssh(ssh, command: "chmod 755 \(shellQuote(stagedRuntime)); " + versionEnv + stageRunner + " --version")
+            guard checked.exitCode == 0,
+                  checked.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == localVersion.stdout.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw NeoYCoreError.operationFailed("remote \(selected.rawValue) neo-node version verification failed")
+            }
+        } catch {
+            _ = try? NeoYSSHBootstrap.ssh(ssh, command: clean)
+            throw error
         }
 
-        var identityFile = hub.identityFile
         let mode = reverseBootstrap ? "session" : "persistent"
         let env = [
             "NODE_NAME=\(name)",
             "NODE_MODE=\(mode)",
+            "NODE_RUNTIME=\(selected.rawValue)",
             "HUB_SSH_TARGET=\(hub.target)",
             "HUB_SSH_PORT=\(hub.port)",
             "NODE_REVERSE_PORT=\(reverseBootstrap ? String(hubMCPPort) : "")",
             "NODE_ACCESS_TOKEN=\(directToken ?? "")",
             "LOCAL_MCP_PORT=\(localMCPPort)",
             "NODE_ROOT=\(remoteRoot)",
-            "NODE_SSH_KEY=\(identityFile ?? "")"
+            "NODE_BIN=\(nodeBinary)",
+            "NODE_SSH_KEY=\(hub.identityFile ?? "")"
         ].joined(separator: "\n") + "\n"
         let encoded = Data(env.utf8).base64EncodedString()
+        let stopPrevious = oldRunner.map { old in
+            // Do not execute a stopped runtime merely to remove it. An active
+            // previous service must stop successfully before replacement.
+            "if /usr/bin/curl -fsS --max-time 2 http://127.0.0.1:\(localMCPPort)/healthz >/dev/null 2>&1; then touch \(shellQuote(wasRunning)); \(old) stop; fi"
+        } ?? ":"
         let installCommand = [
             "set -e",
-            "\(shellQuote(stagedRuntime)) --version >/dev/null",
-            "\(shellQuote(currentRuntime)) stop >/dev/null 2>&1 || true",
-            "if test -f \(shellQuote(oldConfig)); then cp \(shellQuote(oldConfig)) \(shellQuote(oldConfig + ".previous")); fi",
-            "if test -f \(shellQuote(currentRuntime)); then mv -f \(shellQuote(currentRuntime)) \(shellQuote(previousRuntime)); fi",
+            "umask 077",
+            "if test -f \(shellQuote(oldConfig)); then cp -p \(shellQuote(oldConfig)) \(shellQuote(backupConfig)); fi",
+            "if test -f \(shellQuote(currentRuntime)); then cp -p \(shellQuote(currentRuntime)) \(shellQuote(backupRuntime)); fi",
+            "if test -e \(shellQuote(cli)) || test -L \(shellQuote(cli)); then cp -pP \(shellQuote(cli)) \(shellQuote(backupCLI)); fi",
+            "if test -f \(shellQuote(plist)); then cp -p \(shellQuote(plist)) \(shellQuote(backupPlist)); fi",
+            "touch \(shellQuote(prepared))",
+            stopPrevious,
+            "touch \(shellQuote(activated))",
             "mv -f \(shellQuote(stagedRuntime)) \(shellQuote(currentRuntime))",
-            "printf %s \(shellQuote(encoded)) | base64 -D > \(shellQuote(oldConfig))",
-            "chmod 600 \(shellQuote(oldConfig))",
-            "\(shellQuote(currentRuntime)) install",
-            "\(shellQuote(currentRuntime)) start"
+            "printf %s \(shellQuote(encoded)) | base64 -D > \(shellQuote(transaction + "/node.env.next"))",
+            "mv -f \(shellQuote(transaction + "/node.env.next")) \(shellQuote(oldConfig))",
+            "touch \(shellQuote(configActivated))",
+            "\(selectedRunner) install",
+            "\(selectedRunner) start"
         ].joined(separator: "; ")
-        let installed = try NeoYSSHBootstrap.ssh(ssh, command: installCommand)
-        // A failed SSH install OR a failed MCP pairing must restore the old
-        // functional node; never strand a registered tunnel endpoint.
+        let restorePrevious = oldRunner.map { "\($0) install && \($0) start" } ?? ":"
         let rollback = """
-        if test -x \(shellQuote(currentRuntime)); then
-            \(shellQuote(currentRuntime)) stop >/dev/null 2>&1 || true
-            \(shellQuote(currentRuntime)) uninstall-persistence >/dev/null 2>&1 || true
+        set -e
+        if test -f \(shellQuote(prepared)); then
+            if test -f \(shellQuote(configActivated)); then
+                \(selectedRunner) stop >/dev/null 2>&1
+                \(selectedRunner) uninstall-persistence >/dev/null 2>&1
+            fi
+            if test -f \(shellQuote(activated)); then
+                if test -f \(shellQuote(backupRuntime)); then
+                    cp -p \(shellQuote(backupRuntime)) \(shellQuote(currentRuntime + ".rollback")); mv -f \(shellQuote(currentRuntime + ".rollback")) \(shellQuote(currentRuntime))
+                else
+                    rm -f \(shellQuote(currentRuntime))
+                fi
+            fi
+            if test -f \(shellQuote(backupConfig)); then
+                cp -p \(shellQuote(backupConfig)) \(shellQuote(oldConfig + ".rollback")); mv -f \(shellQuote(oldConfig + ".rollback")) \(shellQuote(oldConfig))
+            else
+                rm -f \(shellQuote(oldConfig))
+            fi
+            if test -f \(shellQuote(wasRunning)); then
+                \(restorePrevious)
+            elif test -f \(shellQuote(configActivated)); then
+                rm -f \(shellQuote(cli)) \(shellQuote(plist))
+                if test -e \(shellQuote(backupCLI)) || test -L \(shellQuote(backupCLI)); then cp -pP \(shellQuote(backupCLI)) \(shellQuote(cli)); fi
+                if test -f \(shellQuote(backupPlist)); then cp -p \(shellQuote(backupPlist)) \(shellQuote(plist)); fi
+            fi
         fi
-        if test -f \(shellQuote(oldConfig + ".previous")); then
-            mv -f \(shellQuote(oldConfig + ".previous")) \(shellQuote(oldConfig))
-        fi
-        if test -f \(shellQuote(previousRuntime)); then
-            mv -f \(shellQuote(previousRuntime)) \(shellQuote(currentRuntime))
-            \(shellQuote(currentRuntime)) install >/dev/null 2>&1 && \(shellQuote(currentRuntime)) start >/dev/null 2>&1
-        fi
+        \(clean)
         """
-        guard installed.exitCode == 0 else {
-            _ = try? NeoYSSHBootstrap.ssh(ssh, command: rollback)
-            throw NeoYCoreError.operationFailed("failed to install/start Rust neo-node: \(installed.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+        func rollbackFailure() -> String {
+            do {
+                let restored = try NeoYSSHBootstrap.ssh(ssh, command: rollback)
+                if restored.exitCode == 0 { return "previous configuration restored" }
+            } catch {}
+            return "rollback failed; preserved upgrade evidence at \(transaction)"
+        }
+        do {
+            let installed = try NeoYSSHBootstrap.ssh(ssh, command: installCommand)
+            guard installed.exitCode == 0 else {
+                throw NeoYCoreError.operationFailed("failed to install/start \(selected.rawValue) neo-node")
+            }
+        } catch {
+            throw NeoYCoreError.operationFailed("\(error.localizedDescription); \(rollbackFailure())")
         }
 
         let mcpURL = reverseBootstrap ? "http://127.0.0.1:\(hubMCPPort)/mcp" : "http://\(ssh.host):\(localMCPPort)/mcp"
         var lastError = "neo-node MCP did not become reachable"
         for _ in 0..<20 {
             do {
-                return try await pair(["pair", name, mcpURL] + (directToken.map { [$0] } ?? []))
+                let paired = try await pair(["pair", name, mcpURL] + (directToken.map { [$0] } ?? []))
+                _ = try? NeoYSSHBootstrap.ssh(ssh, command: clean)
+                return paired
             } catch {
                 lastError = error.localizedDescription
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
-        _ = try? NeoYSSHBootstrap.ssh(ssh, command: rollback)
-        throw NeoYCoreError.operationFailed(lastError)
+        throw NeoYCoreError.operationFailed("\(lastError); \(rollbackFailure())")
     }
 
     private func allocateHubPort() throws -> Int {
@@ -618,7 +710,7 @@ actor NeoYNodeService {
       token
       discover [--seconds N]
       list
-      add <name> --ssh <user>@<host>[#port=<port>]
+      add <name> --ssh <user>@<host>[#port=<port>] [--runtime rust|nodejs]
       pair <name> <mcp-url> [core-token]
       remove <name>
       status <name>
@@ -626,7 +718,7 @@ actor NeoYNodeService {
     Neo peers use the direct Core tool name. setup/cluster accept command text;
     Core tools and apply_patch accept a JSON argument object.
     Mini neo-node compatibility aliases remain exec and fs.
-    SSH port defaults to 22. 'add' bootstraps the bundled mini neo-node runtime over SSH, starts its MCP tunnel, then pairs it. A loopback SSH target on a non-default port is treated as reverse-SSH bootstrap and uses session mode without LaunchAgent. Pairing remains available for already-running endpoints.
+    SSH port defaults to 22. 'add' bootstraps the selected mini neo-node runtime over SSH and pairs it. New nodes default to Rust; existing nodes retain their configured runtime unless explicitly changed. Node.js requires an existing authorized Node.js 18+ installation. A loopback SSH target on a non-default port is treated as reverse-SSH bootstrap and uses session mode without LaunchAgent. Pairing remains available for already-running endpoints.
     """
 }
 

@@ -49,6 +49,9 @@ jobs:
           test -n "$APPLE_ISSUER"
           test -n "$TEAM_ID"
           test -n "$SIGN_IDENTITY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Build and test
         working-directory: mac/NeoY
         run: |
@@ -66,12 +69,15 @@ jobs:
           lipo -create CoreRust/target/{aarch64-apple-darwin,x86_64-apple-darwin}/release/neoy-core-rust -output "$RUNNER_TEMP/neo-rust-helpers/neoy-core-rust"
           lipo -create FileServer/target/{aarch64-apple-darwin,x86_64-apple-darwin}/release/neoy-file-server -output "$RUNNER_TEMP/neo-rust-helpers/neoy-file-server"
           lipo -create ClusterRust/target/{aarch64-apple-darwin,x86_64-apple-darwin}/release/neo-cluster-rust -output "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust"
+          node --test Resources/Scripts/neo-node/test/*.test.mjs
+          python3 ClusterTests/contract.py "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust"
           xcodegen generate
           xcodebuild -project NeoY.xcodeproj -scheme NeoY -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
           xcodebuild -project NeoY.xcodeproj -scheme NeoY -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/neo-build" CODE_SIGNING_ALLOWED=NO ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
           test -x "$RUNNER_TEMP/neo-rust-helpers/neoy-core-rust"
           test -x "$RUNNER_TEMP/neo-rust-helpers/neoy-file-server"
           test -x "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust"
+          cmp Resources/Scripts/neo-node/neo-node.mjs "$RUNNER_TEMP/neo-build/Build/Products/Release/NeoY.app/Contents/Resources/neo-node.mjs"
           lipo "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust" -verify_arch arm64 x86_64
           test "$("$RUNNER_TEMP/neo-rust-helpers/neoy-core-rust" --version)" = "$(grep -E '^version = ' CoreRust/Cargo.toml | head -1 | cut -d'"' -f2)"
           lipo "$RUNNER_TEMP/neo-build/Build/Products/Release/NeoY.app/Contents/MacOS/NeoY" -verify_arch arm64 x86_64

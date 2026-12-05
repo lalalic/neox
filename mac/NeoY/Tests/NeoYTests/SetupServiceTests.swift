@@ -353,6 +353,17 @@ final class SetupServiceTests: XCTestCase {
         XCTAssertFalse(names.contains("node"))
     }
 
+    func testNodeRuntimeSelectionPreservesExistingRuntime() throws {
+        let args = ["add", "worknode", "--ssh", "user@host"]
+        XCTAssertNil(try NeoYNodeRuntime.requested(args))
+        XCTAssertEqual(try NeoYNodeRuntime.requested(args + ["--runtime", "nodejs"]), .nodejs)
+        XCTAssertEqual(try NeoYNodeRuntime.select(requested: nil, existing: "none"), .rust)
+        XCTAssertEqual(try NeoYNodeRuntime.select(requested: nil, existing: "nodejs"), .nodejs)
+        XCTAssertEqual(try NeoYNodeRuntime.select(requested: .nodejs, existing: "rust"), .nodejs)
+        XCTAssertThrowsError(try NeoYNodeRuntime.requested(args + ["--runtime", "other"]))
+        XCTAssertThrowsError(try NeoYNodeRuntime.select(requested: .rust, existing: "unknown"))
+    }
+
     func testSSHAddressDefaultsPortTo22() throws {
         XCTAssertEqual(
             try NeoYSSHAddress.parse("chengli@home98"),

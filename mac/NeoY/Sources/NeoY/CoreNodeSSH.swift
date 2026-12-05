@@ -1,5 +1,32 @@
 import Foundation
 
+enum NeoYNodeRuntime: String, Sendable {
+    case rust
+    case nodejs
+
+    var fileName: String {
+        self == .rust ? "neo-cluster-rust" : "neo-node.mjs"
+    }
+
+    static func requested(_ tokens: [String]) throws -> Self? {
+        guard (tokens.count == 4 || tokens.count == 6), tokens[2] == "--ssh" else {
+            throw NeoYCoreError.invalidCommand("usage: add <name> --ssh <user>@<host>[#port=<port>] [--runtime rust|nodejs]")
+        }
+        guard tokens.count == 6 else { return nil }
+        guard tokens[4] == "--runtime", let runtime = Self(rawValue: tokens[5]) else {
+            throw NeoYCoreError.invalidCommand("runtime must be rust or nodejs")
+        }
+        return runtime
+    }
+
+    static func select(requested: Self?, existing: String) throws -> Self {
+        if existing != "none", Self(rawValue: existing) == nil {
+            throw NeoYCoreError.operationFailed("cannot identify existing neo-node runtime; inspect the installed node before changing it")
+        }
+        return requested ?? Self(rawValue: existing) ?? .rust
+    }
+}
+
 struct NeoYSSHAddress: Equatable, Sendable {
     let user: String
     let host: String

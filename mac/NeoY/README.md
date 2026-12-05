@@ -228,15 +228,11 @@ unless they carry the NeoY Core token. `neoy.setup("auth show")` returns the
 trusted Core URL for an already-trusted local agent; treat that URL/token as a
 secret.
 
-Remote Macs are `neo-node`s and do not need NeoY or Node.js installed. A signed universal Rust Cluster runtime supports arm64 and x86_64 macOS. The normal bootstrap
-contract is `cluster add <name> --ssh <user>@<host>[#port=<port>]`; port 22 is the
-default. NeoY connects over that SSH endpoint, copies its bundled signed `neo-cluster-rust` runtime,
-starts the node MCP runtime, establishes the node-to-NeoY MCP tunnel, verifies it, and
-registers the node. For an outbound-only Mac, the user first creates an SSH reverse
-tunnel that exposes the Mac's SSH port on the NeoY machine, then calls the same command
-with that loopback endpoint, for example `cluster add work --ssh chengli@127.0.0.1#port=22022`.
-Reverse-SSH bootstrap uses the session lifecycle, so it does not require LaunchAgent;
-the mini runtime supervisor maintains its own reverse MCP tunnel after bootstrap.
+Remote Macs use the same neo-node protocol with two runtimes: signed universal Rust (default), or Node.js 18+ on a host with an independently authorized Node.js installation. No Node.js binary is bundled or installed by NeoY. The bootstrap contract is:
+
+    cluster add <name> --ssh <user>@<host>[#port=<port>] [--runtime rust|nodejs]
+
+The SSH port defaults to 22. The existing runtime is preserved on subsequent upgrades via NODE_RUNTIME; migration requires an explicit runtime selection. Both implementations use authenticated LAN direct mode by default, and loopback SSH targets on a non-default port select reverse-SSH session mode. NeoY stages and checks the selected runtime before activation and pairs the same MCP protocol. Reverse mode supervises the outbound MCP SSH tunnel; direct mode requires a per-node token. Use an approved runtime and authorized node only. See ClusterTests/contract.py for the shared acceptance suite.
 `cluster pair` remains the low-level operation for an already-running MCP endpoint, and
 `cluster invoke` exposes the canonical `exec` / `fs` contract while adapting to the node
 transport. NeoY-to-NeoY peers are supported separately as `neoy-peer`.
