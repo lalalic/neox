@@ -7,9 +7,10 @@ export default function(pi:ExtensionAPI){
  const sid=process.env.WEBHELM_HEALAGENT_SESSION_ID,cli=process.env.WEBHELM_HEALAGENT_CLI;
  const route=routes[process.env.NEO_SETUP_HEAL_PLATFORM??""],endpoint=process.env.NEO_SETUP_HEAL_ENDPOINT;
  if(!sid||!cli||!route||!endpoint)throw Error("Missing borrowed setup context");
- let calls=0;
+ let calls=0,terminal=false;
  pi.registerTool({name:"neo_setup_browser",label:"Neo setup browser",description:"Inspect connector controls or click one recognized navigation label, or fill only Neo's approved MCP endpoint. No credentials, consent, submit, arbitrary code or tab changes.",parameters:Type.Object({operation:Type.Union([Type.Literal("inspect"),Type.Literal("open_settings"),Type.Literal("click"),Type.Literal("fill_endpoint")]),label:Type.Optional(Type.String())}),async execute(_id,params){
   if(++calls>12)throw Error("Setup tool call budget exhausted");
+  if(terminal&&params.operation!=="inspect")throw Error("Terminal browser state observed; return the handoff JSON now.");
   const inspect=`(() => {const visible=e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height;
    const known=${JSON.stringify(labels)};
    const controls=[...document.querySelectorAll('button,a,[role=button],[role=menuitem]')].filter(visible).map(e=>(e.getAttribute('aria-label')||e.innerText||'').trim());
@@ -42,6 +43,9 @@ export default function(pi:ExtensionAPI){
   });
   const envelope=JSON.parse(stdout);
   if(envelope.ok!==true)throw Error("WebHelm returned no usable evidence");
-  return {content:[{type:"text",text:JSON.stringify(JSON.parse(envelope.stdout.trim().split("\n").at(-1)))}],details:{}};
+  const state=JSON.parse(envelope.stdout.trim().split("\n").at(-1));
+  const names=(state.controls??[]).map((s:string)=>s.toLowerCase());
+  terminal=state.path==="settings"&&(names.includes("neo")||names.includes("neo\nneo")||state.endpointField===true&&state.endpointFilled===true);
+  return {content:[{type:"text",text:JSON.stringify({...state,...(terminal?{instruction:"Terminal setup evidence observed. Return the required handoff JSON now; do not call other tools."}:{})})}],details:{}};
  }});
 }

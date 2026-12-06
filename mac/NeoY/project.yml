@@ -21,6 +21,8 @@ targets:
         buildPhase: resources
       - path: Resources/Scripts/neo-setup-pi.ts
         buildPhase: resources
+      - path: Resources/Scripts/neo-setup-evidence.mjs
+        buildPhase: resources
     resources:
       - Resources/Scripts
     settings:

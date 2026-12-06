@@ -17,3 +17,14 @@ test('probe needs exact remote start and successful terminal receipt',()=>{
  assert.equal(check(start,{...end,status:'warning',exit_code:1}),false);
  assert.equal(check(start,{...end,call_id:'b'}),false);
 });
+
+import {parseRecovery} from '../../Resources/Scripts/neo-setup-evidence.mjs';
+test('recovery requires observed local tool receipt and does not claim connection',()=>{
+ const start={type:'tool_execution_start',toolName:'neo_setup_browser'};
+ const end={type:'tool_execution_end',toolName:'neo_setup_browser',isError:false,result:{content:[{type:'text',text:JSON.stringify({origin:'https://chatgpt.com',path:'settings',controls:['neo']})}]}};
+ const modelError={type:'message_end',message:{role:'assistant',stopReason:'error'}};
+ assert.equal(parseRecovery([start,end,modelError]).status,'probe_required');
+ assert.throws(()=>parseRecovery([modelError]));
+ assert.throws(()=>parseRecovery([start,end,start,modelError]));
+ assert.throws(()=>parseRecovery([start,{...end,isError:true},modelError]));
+});
