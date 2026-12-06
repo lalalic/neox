@@ -19,7 +19,7 @@ test('probe needs exact remote start and successful terminal receipt',()=>{
 });
 
 
-import {parseRecovery,executeSessionJS} from '../../Resources/Scripts/neo-setup-evidence.mjs';
+import {parseRecovery,executeSessionJS,allowedReadPath} from '../../Resources/Scripts/neo-setup-evidence.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -54,4 +54,17 @@ test('JS runner fixes CLI argv and Session; code is passed unchanged on stdin',a
   if(prevToken===undefined)delete process.env.NEO_SETUP_MODEL_TOKEN;else process.env.NEO_SETUP_MODEL_TOKEN=prevToken;
   await fs.rm(d,{recursive:true,force:true});
  }
+});
+
+test('native read canonicalizes Skill paths and rejects escape, non-docs and unrelated context',async()=>{
+ const d=await fs.mkdtemp(path.join(os.tmpdir(),'neo-read-test-'));
+ try{
+  const root=path.join(d,'webhelm'),context=path.join(d,'setup-context.md'),outside=path.join(d,'private.md');
+  await fs.mkdir(root);
+  for(const f of [path.join(root,'SKILL.md'),path.join(root,'script.js'),context,outside])await fs.writeFile(f,'fixture');
+  await fs.symlink(outside,path.join(root,'escape.md'));
+  assert.equal(await allowedReadPath(root,context,path.join(root,'SKILL.md')),await fs.realpath(path.join(root,'SKILL.md')));
+  assert.equal(await allowedReadPath(root,context,context),await fs.realpath(context));
+  for(const f of [outside,path.join(root,'..','private.md'),path.join(root,'escape.md'),path.join(root,'script.js'),root])await assert.rejects(allowedReadPath(root,context,f));
+ }finally{await fs.rm(d,{recursive:true,force:true})}
 });

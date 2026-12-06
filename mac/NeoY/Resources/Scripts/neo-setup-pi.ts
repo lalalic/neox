@@ -1,12 +1,28 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { executeSessionJS } from "./neo-setup-evidence.mjs";
+import { executeSessionJS, allowedReadPath } from "./neo-setup-evidence.mjs";
 
 export default function(pi: ExtensionAPI) {
   // Session identity is supplied by the runtime, never by the model.
   const sid = process.env.WEBHELM_HEALAGENT_SESSION_ID;
   const cli = process.env.WEBHELM_HEALAGENT_CLI;
   if (!sid || !cli) throw Error("Missing borrowed setup Session");
+  const skillRoot = process.env.NEO_SETUP_SKILL_ROOT;
+  const contextFile = process.env.NEO_SETUP_CONTEXT_FILE;
+  if (!skillRoot || !contextFile) throw Error("Missing setup read scope");
+  // Reuse Pi's native read implementation; intercept and canonicalize its path
+  // before execution. No write, edit, bash, or unrestricted read is registered.
+  pi.on("tool_call", async (event) => {
+    if (event.toolName === "read") {
+      try {
+        event.input.path = await allowedReadPath(skillRoot, contextFile, event.input.path);
+      } catch {
+        return {block:true,reason:"Read is restricted to WebHelm Skill Markdown and the current setup context."};
+      }
+    } else if (event.toolName !== "webhelm_exec") {
+      return {block:true,reason:"Tool is outside the setup recovery scope."};
+    }
+  });
   let calls = 0;
   pi.registerTool({
     name: "webhelm_exec",

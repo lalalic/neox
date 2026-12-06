@@ -1,5 +1,24 @@
 import {spawn} from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+
+// Canonicalize before Pi's built-in read executes. The installed Skill may
+// itself be a symlink, but descendants must resolve inside its actual root.
+// The only additional readable file is the adapter-generated context document.
+export async function allowedReadPath(skillRoot, contextFile, requested) {
+ if(typeof requested!=='string'||!requested.trim()||requested.includes('\0'))throw Error('Invalid read path');
+ const expanded=requested.startsWith('~/')?path.join(os.homedir(),requested.slice(2)):requested;
+ const root=await fs.realpath(skillRoot);
+ const context=await fs.realpath(contextFile);
+ const file=await fs.realpath(path.resolve(expanded));
+ const rel=path.relative(root,file);
+ const within=rel!==''&&!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);
+ if(file!==context&&(!within||path.extname(file).toLowerCase()!=='.md'))throw Error('Read outside setup scope');
+ const stat=await fs.stat(file);
+ if(!stat.isFile()||stat.size>32768)throw Error('Invalid setup documentation');
+ return file;
+}
 
 // Only the fixed executable and borrowed Session may be invoked; the model
 // controls the JS on stdin, not command-line arguments, paths or environment.
