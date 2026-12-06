@@ -15,6 +15,12 @@ targets:
       - path: Resources/features.json
         buildPhase: resources
       - path: Resources/Assets.xcassets
+      - path: Resources/Scripts/neo-connect-ai.mjs
+        buildPhase: resources
+      - path: Resources/Scripts/neo-setup-heal.mjs
+        buildPhase: resources
+      - path: Resources/Scripts/neo-setup-pi.ts
+        buildPhase: resources
     resources:
       - Resources/Scripts
     settings:

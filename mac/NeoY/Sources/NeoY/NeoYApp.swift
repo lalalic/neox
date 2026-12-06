@@ -71,6 +71,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let isFirstInstall = !FileManager.default.fileExists(atPath: NeoYDeploymentSettingsStore.file.path)
+            && !UserDefaults.standard.bool(forKey: "NeoConnectAIWelcomeShown")
         NSApp.setActivationPolicy(.accessory)
         // Seed Core synchronously, then validate it without blocking the UI.
         do { try NeoYManagedRustCoreRuntime.bootstrapIfMissing() }
@@ -126,6 +128,10 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         startNativePhoneServices()
         startServer()
+        if isFirstInstall {
+            UserDefaults.standard.set(true, forKey: "NeoConnectAIWelcomeShown")
+            showSetupWindow()
+        }
         observers.append(NotificationCenter.default.addObserver(
             forName: .captureTourStarted, object: nil, queue: .main
         ) { [weak self] _ in

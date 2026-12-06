@@ -690,6 +690,40 @@ final class NeoYSetupModel: ObservableObject {
         result = "Previous token revoked. New token issued."
     }
 
+    func connectAI() {
+        guard !isBusy else { return }
+        do {
+            let current = NeoYDeploymentSettingsStore.load()
+            let missing = NeoConnectAI.requiredRemoteTools.subtracting(current.enabledRemoteTools)
+            if current.tunnelMode == .off || !missing.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Connect your AI to this Mac?"
+                alert.informativeText = "Neo will enable its authenticated Remote MCP tunnel and permit status, shell, and file tools for your authorized WebChat. Shell access can execute commands on this Mac. Review the provider's sign-in and OAuth consent yourself."
+                alert.addButton(withTitle: "Enable and connect")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                let enabled = try current.settingRemoteEnabled(true)
+                    .settingRemoteExposure(tools: current.enabledRemoteTools.union(NeoConnectAI.requiredRemoteTools),
+                                           providers: current.enabledRemoteProviders)
+                try NeoYDeploymentSettingsStore.save(enabled)
+                reload()
+                NotificationCenter.default.post(name: .neoYDeploymentSettingsChanged, object: nil)
+            }
+            isBusy = true
+            result = "Preparing Neo. Continue in the WebHelm browser tab when it opens."
+            Task.detached { [weak self] in
+                let message: String
+                do { message = try NeoConnectAI.run() }
+                catch { message = error.localizedDescription }
+                await MainActor.run {
+                    self?.result = message
+                    self?.isBusy = false
+                    self?.reload()
+                }
+            }
+        } catch { result = error.localizedDescription }
+    }
+
     func testLocal() {
         Task { await probe(localMCPURL, token: nil) }
     }
@@ -876,6 +910,8 @@ struct NeoYSetupView: View {
     private var connectionsTab: some View {
         VStack(alignment: .leading, spacing: 16) {
             heading("MCP", "Neo MCP connection settings.")
+            Button("Connect your AI…") { model.connectAI() }
+                .buttonStyle(.borderedProminent)
 
             GroupBox("Local MCP Server") {
                 VStack(alignment: .leading, spacing: 10) {
