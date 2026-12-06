@@ -18,13 +18,40 @@ test('probe needs exact remote start and successful terminal receipt',()=>{
  assert.equal(check(start,{...end,call_id:'b'}),false);
 });
 
-import {parseRecovery} from '../../Resources/Scripts/neo-setup-evidence.mjs';
-test('recovery requires observed local tool receipt and does not claim connection',()=>{
- const start={type:'tool_execution_start',toolName:'neo_setup_browser'};
- const end={type:'tool_execution_end',toolName:'neo_setup_browser',isError:false,result:{content:[{type:'text',text:JSON.stringify({origin:'https://chatgpt.com',path:'settings',controls:['neo']})}]}};
- const modelError={type:'message_end',message:{role:'assistant',stopReason:'error'}};
- assert.equal(parseRecovery([start,end,modelError]).status,'probe_required');
- assert.throws(()=>parseRecovery([modelError]));
- assert.throws(()=>parseRecovery([start,end,start,modelError]));
- assert.throws(()=>parseRecovery([start,{...end,isError:true},modelError]));
+
+import {parseRecovery,executeSessionJS} from '../../Resources/Scripts/neo-setup-evidence.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+test('only real successful JS receipts plus a settled final handoff qualify',()=>{
+ const start={type:'tool_execution_start',toolName:'webhelm_exec',toolCallId:'a'};
+ const end={type:'tool_execution_end',toolName:'webhelm_exec',toolCallId:'a',isError:false,result:{content:[{type:'text',text:JSON.stringify({ok:true,stdout:'observed connector'})}]}};
+ const value={status:'probe_required',phase:'probe',message:'Verify through Neo'};
+ const final={type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:JSON.stringify(value)}]}};
+ const settled={type:'agent_settled',aborted:false};
+ assert.deepEqual(parseRecovery([start,end,final,settled]),value);
+ assert.throws(()=>parseRecovery([final,settled]));
+ assert.throws(()=>parseRecovery([start,end,final]));
+ assert.throws(()=>parseRecovery([start,end,{...start,toolCallId:'b'},final,settled]));
+ assert.throws(()=>parseRecovery([start,{...end,isError:true},final,settled]));
+ assert.throws(()=>parseRecovery([start,end,{...final,message:{...final.message,content:[{type:'text',text:'{"status":"verified","phase":"probe","message":"no"}'}]}},settled]));
+});
+test('JS runner fixes CLI argv and Session; code is passed unchanged on stdin',async()=>{
+ const d=await fs.mkdtemp(path.join(os.tmpdir(),'neo-js-test-'));
+ const prev=process.env.WEBHELM_HEALAGENT_SESSION_ID,prevToken=process.env.NEO_SETUP_MODEL_TOKEN;
+ process.env.WEBHELM_HEALAGENT_SESSION_ID='test-session';
+ process.env.NEO_SETUP_MODEL_TOKEN='fixture-only';
+ try{
+  const cli=path.join(d,'fixture.mjs');
+  await fs.writeFile(cli,'#!/usr/bin/env node\nlet s="";for await(const c of process.stdin)s+=c;console.log(JSON.stringify({ok:process.argv.slice(2).join(" ")==="session exec test-session"&&!process.env.NEO_SETUP_MODEL_TOKEN,stdout:s}));\n',{mode:0o700});
+  const code='console.log(await js("document.title"));\nawait wait(0.1);';
+  assert.deepEqual(await executeSessionJS(cli,'test-session',code),{ok:true,stdout:code});
+  await assert.rejects(executeSessionJS(cli,'another-session',code));
+  await assert.rejects(executeSessionJS(cli,'test-session','a'.repeat(12001)));
+  await assert.rejects(executeSessionJS(cli,'test-session',' '));
+ }finally{
+  if(prev===undefined)delete process.env.WEBHELM_HEALAGENT_SESSION_ID;else process.env.WEBHELM_HEALAGENT_SESSION_ID=prev;
+  if(prevToken===undefined)delete process.env.NEO_SETUP_MODEL_TOKEN;else process.env.NEO_SETUP_MODEL_TOKEN=prevToken;
+  await fs.rm(d,{recursive:true,force:true});
+ }
 });

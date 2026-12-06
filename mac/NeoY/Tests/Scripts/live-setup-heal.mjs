@@ -10,7 +10,8 @@ try{
  const cli=path.join(dir,'fixture');
  await fs.writeFile(cli,`#!/bin/bash
 [[ "$1" == session && "$2" == exec && "$3" == neo_setup_fixture ]] || exit 1
-cat >/dev/null
+code=$(cat)
+[[ -n "$code" ]] || exit 1
 echo call >> "\${0}.calls"
 n=$(wc -l < "\${0}.calls" | tr -d ' ')
 if [[ "$n" == 1 ]]; then
@@ -24,5 +25,5 @@ fi
  const r=spawnSync(process.execPath,[healer],{env:{...process.env,WEBHELM_HEALAGENT_SESSION_ID:'neo_setup_fixture'},input:JSON.stringify(payload),encoding:'utf8',timeout:145000});
  const calls=(await fs.readFile(cli+'.calls','utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).length;
  console.log(JSON.stringify({exit:r.status,tool_calls:calls,receipt:r.stdout.trim(),error:r.stderr.trim()}));
- assert.equal(r.status,0);assert.ok(calls>=2,'need multiple real Pi tool dispatches');assert.equal(JSON.parse(r.stdout).status,'probe_required');
+ assert.equal(r.status,0);assert.ok(calls>=2,'need multiple real Pi JS dispatches');assert.equal(JSON.parse(r.stdout).status,'probe_required');
 }finally{await fs.rm(dir,{recursive:true,force:true})}
