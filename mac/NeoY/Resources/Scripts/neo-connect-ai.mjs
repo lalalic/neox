@@ -87,14 +87,15 @@ async function main(){
   }
   if(!platform)throw Error('No AI platform selected.');
   await browser(sid,'await goto_url('+JSON.stringify(homes[platform])+'); console.log(await page_info());');
-  const config=path.join(dir,'config.json');await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint}),{mode:0o600});
+  const connectorName='neo-new'; // One-owner setup: create fresh; retire existing connectors only after verification.
+  const config=path.join(dir,'config.json');await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName}),{mode:0o600});
   let result,manualHandoffs=0;
   for(let turn=0;turn<8;turn++){
    let response;
    try { response=await cli(['platform','run',platform,'setup_neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify([process.execPath,path.join(here,'neo-setup-heal.mjs')])],345000); }
    catch {
     if(++manualHandoffs>1)throw Error('Connector setup could not be recovered. Check the platform permissions and Neo setup model authorization.');
-    await userWait(sid,'Automatic setup could not finish. In this tab, create or verify the private connector named neo using OAuth and '+publicEndpoint+'. Do not duplicate or replace an existing connector. Complete any required login/authorization, then click Resume.');
+    await userWait(sid,'Automatic setup could not finish. In this tab, create or verify the private connector named '+connectorName+' using OAuth and '+publicEndpoint+'. Do not duplicate or replace an existing connector. Complete any required login/authorization, then click Resume.');
     continue;
    }
    result=response.result?.value??response.value;
@@ -109,7 +110,7 @@ async function main(){
   const command='neo bootstrap && printf "\\n%s\\n" '+marker;
   const prompt='Use my private Neo connector. Call the Neo shell tool with command=exec and args.command exactly: '+command+'. Read the real bootstrap result. Do not simulate this call.';
   await browser(sid,'await goto_url('+JSON.stringify(homes[platform])+'); console.log(await page_info());');
-  await userWait(sid,'Select your Neo connector in this chat, send the following verification message, and click Resume after its actual tool call completes:\n'+prompt);
+  await userWait(sid,'Select the '+connectorName+' connector in this chat, send the following verification message, and click Resume after its actual tool call completes:\n'+prompt);
   const deadline=Date.now()+30000;
   while(Date.now()<deadline){
    if(hasProbe(await readAudit(audit),command)){
