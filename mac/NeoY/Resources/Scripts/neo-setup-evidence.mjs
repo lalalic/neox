@@ -35,11 +35,10 @@ export async function executeSessionJS(cli, sid, code, signal) {
   let stdout='',size=0,settled=false;
   const finish=(error,value)=>{
    if(settled)return;
-   settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);
+   settled=true;signal?.removeEventListener('abort',abort);
    if(error){child.kill('SIGTERM');reject(error)}else resolve(value);
   };
   const abort=()=>finish(Error('Setup execution cancelled'));
-  const timer=setTimeout(()=>finish(Error('WebHelm Session execution timed out')),32000);
   signal?.addEventListener('abort',abort,{once:true});
   child.stdout.on('data',c=>{size+=c.length;if(size>65536)finish(Error('WebHelm result too large; log only relevant page evidence'));else stdout+=c});
   child.stderr.resume();

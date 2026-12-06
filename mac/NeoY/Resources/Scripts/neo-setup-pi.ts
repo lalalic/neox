@@ -23,14 +23,12 @@ export default function(pi: ExtensionAPI) {
       return {block:true,reason:"Tool is outside the setup recovery scope."};
     }
   });
-  let calls = 0;
   pi.registerTool({
     name: "webhelm_exec",
     label: "WebHelm Session JavaScript",
     description: "Execute JavaScript with the WebHelm Session helpers on the borrowed setup tab. Use console.log for results. Inspect before changing anything; never read credentials, submit authorization, access unrelated pages, or create/switch/close tabs or sessions.",
     parameters: Type.Object({code: Type.String({minLength:1,maxLength:12000})}, {additionalProperties:false}),
     async execute(_id, params, signal) {
-      if (++calls > 12) throw Error("Setup tool call budget exhausted");
       const result = await executeSessionJS(cli, sid, params.code, signal);
       return {content:[{type:"text",text:JSON.stringify(result)}],details:{}};
     }

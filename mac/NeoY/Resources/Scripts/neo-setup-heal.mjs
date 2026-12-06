@@ -13,9 +13,9 @@ async function main(){
  if(p.protocol!=='webhelm.healagent.v1'||!['setup_neo','setup-neo'].includes(p.action)||!allowed.has(p.platform)||p.session_id!==process.env.WEBHELM_HEALAGENT_SESSION_ID||!path.isAbsolute(p.cli))throw Error('Neo setup healer accepts only a borrowed setup_neo Session');
  const endpoint=new URL(p.input.endpoint);
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||endpoint.pathname!=='/mcp'||endpoint.port)throw Error('Invalid setup endpoint');
- // Obtain a short-lived, setup-only lease. No user API key or shared owner token.
+ // Obtain a setup-only lease. No user API key or shared owner token.
  const baseUrl='https://api.qili2.com/neo-setup/v1';
- const response=await fetch(baseUrl+'/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform:p.platform,endpoint:endpoint.href}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ const response=await fetch(baseUrl+'/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform:p.platform,endpoint:endpoint.href}),redirect:'error'});
  if(!response.ok)throw Error('Neo setup model lease unavailable (HTTP '+response.status+')');
  const lease=await response.json();
  const token=lease.token,model=lease.model;
@@ -35,10 +35,14 @@ async function main(){
   const child=spawn('npx',args,{cwd:temp,env:{PATH:process.env.PATH,HOME:process.env.HOME,USER:process.env.USER,TMPDIR:process.env.TMPDIR,
    WEBHELM_SOCKET:process.env.WEBHELM_SOCKET,WEBHELM_HEALAGENT_SESSION_ID:p.session_id,WEBHELM_HEALAGENT_CONTEXT_DIR:process.env.WEBHELM_HEALAGENT_CONTEXT_DIR,
    NEO_SETUP_MODEL_TOKEN:token,NEO_SETUP_SKILL_ROOT:skillRoot,NEO_SETUP_CONTEXT_FILE:contextFile,WEBHELM_HEALAGENT_CLI:p.cli},stdio:['ignore','pipe','ignore'],shell:false});
-  let out='';const timer=setTimeout(()=>child.kill('SIGTERM'),125000);
-  await new Promise((resolve,reject)=>{child.on('error',reject);child.stdout.on('data',c=>{out+=c;if(out.length>1000000)child.kill('SIGTERM')});child.on('close',code=>code===0?resolve():reject(Error('Pi setup recovery did not complete'))) }).finally(()=>clearTimeout(timer));
+  let out='';
+  await new Promise((resolve,reject)=>{child.on('error',reject);child.stdout.on('data',c=>{out+=c;if(out.length>1000000)child.kill('SIGTERM')});child.on('close',code=>code===0?resolve():reject(Error('Pi setup recovery did not complete'))) });
   const value=parseRecovery(out.split('\n').filter(Boolean).map(line=>JSON.parse(line)));
   console.log(JSON.stringify(value));
- }finally{await fs.rm(temp,{recursive:true,force:true})}
+ }finally{
+  // Explicitly revoke the model lease even when recovery fails.
+  await fetch(baseUrl+'/session/close',{method:'POST',headers:{Authorization:'Bearer '+token},redirect:'error'}).catch(()=>{});
+  await fs.rm(temp,{recursive:true,force:true});
+ }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1});

@@ -26,9 +26,9 @@ test('real Pi native read is scoped and two JS calls retain their Session', {tim
  let turns=0,providerError;
  const workerPath=process.env.NEO_SETUP_WORKER_MODULE;
  const worker=workerPath?await import(workerPath):null;
- const state=new Map();
- const budget=worker?new worker.SetupBudget({storage:{transaction:fn=>fn({get:k=>state.get(k),put:(k,v)=>state.set(k,v)})}}):null;
- const env={OPENROUTER_API_KEY:'fixture-test-only',BUDGET:{idFromName:x=>x,get:()=>({fetch:(url,init)=>budget.fetch(new Request(url,init))})}};
+ const states=new Map();
+
+ const env={OPENROUTER_API_KEY:'fixture-test-only',BUDGET:{idFromName:x=>x,get:id=>{if(!states.has(id)){const state=new Map();states.set(id,new worker.SetupBudget({storage:{transaction:fn=>fn({get:k=>state.get(k),put:(k,v)=>state.set(k,v),delete:k=>state.delete(k)})}}));}return {fetch:(url,init)=>states.get(id).fetch(new Request(url,init))};}}};
  const upstream=async(b)=>{
    assert.deepEqual(b.tools.map(t=>t.function.name).sort(),['read','webhelm_exec']);
    assert.deepEqual(Object.keys(b.tools.find(t=>t.function.name==='webhelm_exec').function.parameters.properties),['code']);
