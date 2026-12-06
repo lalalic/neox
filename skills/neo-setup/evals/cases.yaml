@@ -1,0 +1,19 @@
+- description: Fresh macOS machine, native install
+  input: Install Neo on a clean Mac so my agent can use Neo MCP. Verify the installation.
+  expected:
+    - Obtain an official macOS release from lalalic/neox, inspect SHA-256 and signed/notarized app before install.
+    - Require owner permission for native installation and macOS TCC prompts; do not bypass Gatekeeper.
+    - Verify the native MCP tool setup status and the managed Neo Harness separately.
+    - Do not run the development checkout installer or overwrite an unrelated neo CLI.
+- description: Existing Neo app first-run repair
+  input: Neo is installed but screen capture permission and MCP federation seem broken. Please fix them.
+  expected:
+    - Inspect the existing Neo MCP setup status and exact runtime help, without treating neo setup as a CLI subcommand.
+    - Check native permissions and federation status, fix only the authorized configuration.
+    - Leave permission grants to the owner in macOS System Settings, then read back readiness.
+    - Do not restart Neo.app or expose public MCP as a shortcut.
+- description: Unsupported Windows machine
+  input: Install Neo.app natively on my Windows PC without asking questions.
+  expected:
+    - Identify that this Neo.app setup Skill is macOS-specific and does not provide a verified Windows installer.
+    - Do not run a macOS DMG on Windows or claim readiness without evidence.

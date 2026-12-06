@@ -17,6 +17,16 @@ a compatible installed Harness.
 Agents Relay is an external orchestration service; NeoY must not implement a
 second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 
+## Agent-driven first-run setup
+
+Compatible agents can install the public [Neo Setup Skill](../../skills/neo-setup/SKILL.md) and use it to check native readiness, diagnose permissions, and guide the official app installation. The Skill uses Neo.app's existing MCP `setup` tool; it does not invent a `neo setup` CLI or bypass macOS consent.
+
+```sh
+npx skills add lalalic/neox --skill neo-setup
+```
+
+Native app and managed Harness installation remain owned by Neo.app. For distribution requirements and current prerequisites, see [macOS distribution](docs/distribution.md).
+
 ## Runtime endpoints
 
 - MCP: configurable local port (default `http://127.0.0.1:6767/mcp`), Bonjour `_mcp._tcp` / `NeoY`
