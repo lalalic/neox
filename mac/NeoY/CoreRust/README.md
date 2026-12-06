@@ -20,7 +20,7 @@ cargo build --release --locked
 
 Rust owns its compiled tool definitions and help contracts under `fixtures/`.
 The test suite covers MCP negotiation, shell/job lifecycle, filesystem/search,
-patch, read-only Codex, ChatGPT handoff, PTY process-group cleanup, concurrency,
+patch, read-only Codex, ChatGPT self-identification, PTY process-group cleanup, concurrency,
 GUI approval, unlock revocation, and bounded job GC without spawning Node.
 
 `NEO_CORE_FULL_ACCESS_ACK=I_UNDERSTAND_THIS_GRANTS_FULL_ACCESS` (or the matching

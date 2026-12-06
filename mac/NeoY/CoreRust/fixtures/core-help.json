@@ -1837,97 +1837,10 @@
         {
           "command": "self",
           "description": "Identify the calling ChatGPT conversation using a fresh unique marker in this exact MCP call. Read-only best effort through WebHelm Recents; returns thread_id and thread_url only on an exact match."
-        },
-        {
-          "command": "turn",
-          "description": "Submit a ChatGPT turn. Default async queues durable FIFO and returns status=submitted; sync submits immediately in a caller-owned WebHelm Session and returns a verified receipt."
-        },
-        {
-          "command": "thread",
-          "description": "Synchronously create a new ChatGPT thread via Browser Workspace Platform CLI and return its verified thread ID and URL (Temporary Chat has no durable ID)."
         }
       ]
     },
     "named": {
-      "turn": {
-        "command": "turn",
-        "description": "Submit a ChatGPT turn. Default async queues durable FIFO and returns status=submitted; sync submits immediately in a caller-owned WebHelm Session and returns a verified receipt.",
-        "schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Optional stable ChatGPT Project ID. Omit for a standalone thread."
-            },
-            "thread_id": {
-              "type": "string",
-              "description": "Stable current ChatGPT thread ID."
-            },
-            "message": {
-              "type": "string",
-              "description": "Continuation/handoff message for the next turn."
-            },
-            "mode": {
-              "type": "string",
-              "enum": [
-                "async",
-                "sync"
-              ],
-              "description": "async is the default durable queue; sync waits for submission and requires caller-owned session_id."
-            },
-            "mergeable": {
-              "type": "boolean",
-              "description": "Default false. Append to the same thread's pending mergeable turn."
-            },
-            "session_id": {
-              "type": "string",
-              "description": "Required for sync only. Caller creates and closes this WebHelm Session."
-            },
-            "reason": {
-              "type": "string",
-              "description": "Optional diagnostic reason for the control transfer."
-            }
-          },
-          "required": [
-            "thread_id",
-            "message"
-          ]
-        }
-      },
-      "thread": {
-        "command": "thread",
-        "description": "Synchronously create a new ChatGPT thread via Browser Workspace Platform CLI and return its verified thread ID and URL (Temporary Chat has no durable ID).",
-        "schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "project_id": {
-              "type": "string",
-              "description": "Optional stable ChatGPT Project ID. Omit for a normal standalone chat."
-            },
-            "source_thread_id": {
-              "type": "string",
-              "description": "Optional stable source thread ID for provenance."
-            },
-            "temporary": {
-              "type": "boolean",
-              "description": "Create a ChatGPT Temporary Chat. Defaults to false. Cannot be combined with project_id."
-            },
-            "message": {
-              "type": "string",
-              "description": "Continuation/handoff message for the new thread."
-            },
-            "reason": {
-              "type": "string",
-              "description": "Optional diagnostic reason for the control transfer."
-            }
-          },
-          "required": [
-            "message"
-          ]
-        }
-      },
       "self": {
         "command": "self",
         "description": "Identify the calling ChatGPT conversation using a fresh unique marker in this exact MCP call. Read-only best effort through WebHelm Recents; returns thread_id and thread_url only on an exact match.",

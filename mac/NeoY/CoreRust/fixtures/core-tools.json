@@ -253,13 +253,13 @@
   },
   {
     "name": "chatgpt",
-    "description": "Identify your own ChatGPT conversation with command='self' and args.id (generate a fresh unique UUID in the tool call); create a child thread or submit another turn. Self-identification is best effort and requires no open parent tab. Use command='help' for details.",
+    "description": "Identify your own ChatGPT conversation with command='self' and args.id (generate a fresh unique UUID in the tool call). Self-identification is best effort and requires no open parent tab. Use command='help' for details.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "command": {
           "type": "string",
-          "description": "self, turn, thread, or help"
+          "description": "self or help"
         },
         "args": {
           "type": "object",

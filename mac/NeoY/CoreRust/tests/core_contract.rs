@@ -203,91 +203,44 @@ impl Server {
 }
 
 #[test]
-fn chatgpt_lifecycle_validates_and_verifies_submission_receipts() {
-    let temp = std::env::temp_dir().join(format!(
-        "neoy-rust-chatgpt-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&temp).unwrap();
-    let cli = temp.join("fake-webhelm");
-    std::fs::write(
-        &cli,
-        r#"#!/bin/sh
-for arg do config=$arg; done
-[ "$(/usr/bin/stat -f '%Lp' "$config")" = 600 ] || exit 20
-[ "$(/usr/bin/stat -f '%Lp' "$(/usr/bin/dirname "$config")")" = 700 ] || exit 21
-case "$*" in
-  *new-thread*) mode=new-thread; thread=',"thread_id":"thread123","thread_url":"https://chatgpt.com/c/thread123"' ;;
-  *new-turn*) mode=new-turn; thread='' ;;
-  *) exit 22 ;;
-esac
-if grep -q 'reject-receipt' "$config"; then printf '{"status":"rejected","mode":"%s"}\n' "$mode"; exit 0; fi
-if grep -q 'provider-failure' "$config"; then echo provider-failure >&2; exit 7; fi
-printf '{"status":"submitted","mode":"%s"%s}\n' "$mode" "$thread"
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-    let mut server = Server::start_with_webhelm_cli(true, temp.clone(), None, Some(&cli));
+fn chatgpt_submission_commands_are_removed() {
+    let mut server = Server::start(true);
     server.initialize();
-    let invalid = server.call(
-        2,
-        "chatgpt",
-        json!({"command":"thread","args":{"message":"hello","project_id":"bad","temporary":true}}),
-    );
-    assert_eq!(invalid["result"]["isError"], true, "{invalid}");
-    let thread = server.call(
-        3,
-        "chatgpt",
-        json!({"command":"thread","args":{"message":"hello"}}),
+    let help = server.call(2, "chatgpt", json!({"command":"help"}));
+    assert_eq!(
+        help["result"]["structuredContent"]["commands"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
     assert_eq!(
-        thread["result"]["structuredContent"]["thread_id"], "thread123",
-        "{thread}"
+        help["result"]["structuredContent"]["commands"][0]["command"],
+        "self"
     );
-    let turn = server.call(
-        6,
-        "chatgpt",
-        json!({"command":"turn","args":{"thread_id":"thread123","message":"continue"}}),
-    );
-    assert_eq!(
-        turn["result"]["structuredContent"]["mode"], "new-turn",
-        "{turn}"
-    );
-    let rejected = server.call(
-        7,
-        "chatgpt",
-        json!({"command":"thread","args":{"message":"reject-receipt"}}),
-    );
-    assert_eq!(rejected["result"]["isError"], true, "{rejected}");
-    assert!(
-        rejected["result"]["structuredContent"]["error"]
-            .as_str()
-            .unwrap()
-            .contains("did not verify submission"),
-        "{rejected}"
-    );
-    let failed = server.call(
-        8,
-        "chatgpt",
-        json!({"command":"thread","args":{"message":"provider-failure"}}),
-    );
-    assert_eq!(failed["result"]["isError"], true, "{failed}");
-    assert!(
-        failed["result"]["structuredContent"]["error"]
-            .as_str()
-            .unwrap()
-            .contains("code=7"),
-        "{failed}"
-    );
+    for (index, command) in ["thread", "turn", "new-thread", "new-turn"]
+        .iter()
+        .enumerate()
+    {
+        let response = server.call(
+            3 + index as u64,
+            "chatgpt",
+            json!({"command":command,"args":{"message":"not submitted","thread_id":"thread123"}}),
+        );
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(
+            response.to_string().contains("Unknown chatgpt command"),
+            "{response}"
+        );
+        let named_help = server.call(
+            10 + index as u64,
+            "chatgpt",
+            json!({"command":"help","args":{"command":command}}),
+        );
+        assert_eq!(named_help["result"]["isError"], true, "{named_help}");
+    }
     let _ = server.child.kill();
     let _ = server.child.wait();
-    let _ = std::fs::remove_dir_all(temp);
 }
 
 #[test]
