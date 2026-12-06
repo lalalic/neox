@@ -252,22 +252,21 @@
     }
   },
   {
-    "name": "chatgpt",
-    "description": "Identify your own ChatGPT conversation with command='self' and args.id (generate a fresh unique UUID in the tool call). Self-identification is best effort and requires no open parent tab. Use command='help' for details.",
+    "name": "chatgpt_self",
+    "description": "Identify the calling ChatGPT conversation using a fresh unique UUID supplied directly as id in this tool call. Read-only, best effort; returns thread_id and thread_url only on an exact verified match. No open parent tab required.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "command": {
+        "id": {
           "type": "string",
-          "description": "self or help"
-        },
-        "args": {
-          "type": "object",
-          "description": "Subcommand arguments. Use help for the exact schema."
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "Generate a fresh unique UUID for this exact call. Never reuse a marker."
         }
       },
       "required": [
-        "command"
+        "id"
       ],
       "additionalProperties": false
     }

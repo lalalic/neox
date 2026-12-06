@@ -3,7 +3,7 @@ import Foundation
 enum NeoYRemoteToolCatalog {
     static let coreToolNames: Set<String> = [
         "setup", "cluster", "status", "shell", "fs", "apply_file_patch",
-        "codex", "terminal", "chatgpt",
+        "codex", "terminal", "chatgpt_self",
     ]
 
     static let askQuestionsToolNames: Set<String> = [
@@ -54,6 +54,7 @@ enum NeoYRemoteToolCatalog {
     static func normalizeToolNames(_ tools: Set<String>) -> Set<String> {
         var normalized = tools.subtracting(["audit_tail", "apply_patch", "git_apply_patch", "ask_questions.submit", "ask_questions.cancel"])
         if !tools.isDisjoint(with: ["apply_patch", "git_apply_patch"]) { normalized.insert("apply_file_patch") }
+        if normalized.remove("chatgpt") != nil { normalized.insert("chatgpt_self") }
         return normalized
     }
 

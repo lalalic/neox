@@ -352,7 +352,7 @@ fn dispatch(handlers: &Handlers, name: &str, arguments: &Value) -> error::ToolRe
         "apply_file_patch" => handlers.patch(arguments),
         "codex" => handlers.codex(arguments),
         "discord" => handlers.discord(arguments),
-        "chatgpt" => handlers.chatgpt(arguments),
+        "chatgpt_self" => handlers.chatgpt_self(arguments),
         "terminal" => handlers.terminal(arguments),
         _ => Err(error::ToolError::new(format!("Unknown tool: {name}"))),
     }

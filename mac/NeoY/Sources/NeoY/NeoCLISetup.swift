@@ -34,7 +34,7 @@ enum NeoCLISetup {
         "markcut_preview": ["markcut"],
         "markcut.preview": ["markcut"],
         "neo_markcut_preview": ["markcut"],
-        "chatgpt": ["webhelm"],
+        "chatgpt_self": ["webhelm"],
         "webhelm": ["webhelm"],
         "browser-workspace": ["webhelm"],
     ]

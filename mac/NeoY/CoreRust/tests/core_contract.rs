@@ -203,41 +203,20 @@ impl Server {
 }
 
 #[test]
-fn chatgpt_submission_commands_are_removed() {
+fn old_chatgpt_facade_is_removed() {
     let mut server = Server::start(true);
     server.initialize();
-    let help = server.call(2, "chatgpt", json!({"command":"help"}));
-    assert_eq!(
-        help["result"]["structuredContent"]["commands"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        help["result"]["structuredContent"]["commands"][0]["command"],
-        "self"
-    );
-    for (index, command) in ["thread", "turn", "new-thread", "new-turn"]
-        .iter()
-        .enumerate()
-    {
+    for (index, command) in ["help", "self", "thread", "turn"].iter().enumerate() {
         let response = server.call(
             3 + index as u64,
             "chatgpt",
-            json!({"command":command,"args":{"message":"not submitted","thread_id":"thread123"}}),
+            json!({"command":command,"args":{}}),
         );
-        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert_eq!(response["error"]["code"], -32601, "{response}");
         assert!(
-            response.to_string().contains("Unknown chatgpt command"),
+            response.to_string().contains("Unknown tool: chatgpt"),
             "{response}"
         );
-        let named_help = server.call(
-            10 + index as u64,
-            "chatgpt",
-            json!({"command":"help","args":{"command":command}}),
-        );
-        assert_eq!(named_help["result"]["isError"], true, "{named_help}");
     }
     let _ = server.child.kill();
     let _ = server.child.wait();
@@ -271,30 +250,38 @@ esac
     let mut server = Server::start_with_webhelm_cli(true, temp.clone(), None, Some(&cli));
     server.initialize();
     let tools = server.request(2, "tools/list", json!({}));
-    let chatgpt = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
+    let inventory = tools["result"]["tools"].as_array().unwrap();
+    assert!(!inventory.iter().any(|tool| tool["name"] == "chatgpt"));
+    let tool = inventory
         .iter()
-        .find(|tool| tool["name"] == "chatgpt")
+        .find(|tool| tool["name"] == "chatgpt_self")
         .unwrap();
-    assert!(chatgpt["description"]
+    assert_eq!(tool["inputSchema"]["required"], json!(["id"]));
+    assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    assert_eq!(
+        tool["inputSchema"]["properties"].as_object().unwrap().len(),
+        1
+    );
+    assert!(tool["description"]
         .as_str()
         .unwrap()
-        .contains("command='self'"));
-    let help = server.call(
-        3,
-        "chatgpt",
-        json!({"command":"help","args":{"command":"self"}}),
-    );
-    assert!(help.to_string().contains("fresh unique UUID"), "{help}");
-    let invalid = server.call(
-        4,
-        "chatgpt",
-        json!({"command":"self","args":{"id":"short"}}),
-    );
-    assert_eq!(invalid["result"]["isError"], true, "{invalid}");
-    let invalid_extra = server.call(5, "chatgpt", json!({"command":"self","args":{"id":"11111111-1111-4111-8111-111111111111","thread_id":"guess"}}));
-    assert_eq!(invalid_extra["result"]["isError"], true, "{invalid_extra}");
+        .contains("fresh unique UUID"));
+    for (n, args) in [
+        (3, json!({})),
+        (4, json!({"id":"short"})),
+        (
+            5,
+            json!({"id":"11111111-1111-4111-8111-111111111111","thread_id":"guess"}),
+        ),
+        (10, json!({"command":"help"})),
+    ] {
+        let invalid = server.call(n, "chatgpt_self", args);
+        if n >= 5 {
+            assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
+        } else {
+            assert_eq!(invalid["result"]["isError"], true, "{invalid}");
+        }
+    }
     for (n, marker, status, error) in [
         (
             6,
@@ -311,7 +298,7 @@ esac
         (8, "33333333-3333-4333-8333-333333333333", "", true),
         (9, "44444444-4444-4444-8444-444444444444", "", true),
     ] {
-        let result = server.call(n, "chatgpt", json!({"command":"self","args":{"id":marker}}));
+        let result = server.call(n, "chatgpt_self", json!({"id":marker}));
         if error {
             assert_eq!(result["result"]["isError"], true, "{result}");
         } else {
@@ -402,7 +389,7 @@ fn malformed_protocol_and_tool_arguments_return_errors_without_crashing() {
 fn command_facades_reject_unknown_nested_commands_and_invalid_arguments() {
     let mut server = Server::start(true);
     server.initialize();
-    for (id, tool) in ["shell", "fs", "terminal", "codex", "discord", "chatgpt"]
+    for (id, tool) in ["shell", "fs", "terminal", "codex", "discord"]
         .into_iter()
         .enumerate()
     {
@@ -635,7 +622,7 @@ fn mcp_inventory_and_representative_calls() {
             "apply_file_patch",
             "codex",
             "discord",
-            "chatgpt",
+            "chatgpt_self",
             "terminal"
         ]
     );

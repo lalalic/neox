@@ -400,7 +400,7 @@ final class NeoCLISetupTests: XCTestCase {
 
     func testToolDependenciesAndTransitiveRequirements() {
         XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "markcut.preview"), ["markcut"])
-        XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "chatgpt"), ["webhelm", "daemon-service-manage"])
+        XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "chatgpt_self"), ["webhelm", "daemon-service-manage"])
         XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "webhelm.navigate"), ["webhelm", "daemon-service-manage"])
         XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "phone"), [])
         XCTAssertEqual(NeoCLISetup.requiredSkills(forTool: "custom",
@@ -428,12 +428,12 @@ final class NeoCLISetupTests: XCTestCase {
         try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
         try "name: webhelm".write(to: legacy.appendingPathComponent("SKILL.md"),
                                 atomically: true, encoding: .utf8)
-        XCTAssertTrue(NeoCLISetup.missingSkillsOnDisk(forTool: "chatgpt", directory: root).contains("webhelm"))
+        XCTAssertTrue(NeoCLISetup.missingSkillsOnDisk(forTool: "chatgpt_self", directory: root).contains("webhelm"))
         let current = root.appendingPathComponent("webhelm")
         try FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
         try "name: webhelm".write(to: current.appendingPathComponent("SKILL.md"),
                                 atomically: true, encoding: .utf8)
-        XCTAssertFalse(NeoCLISetup.missingSkillsOnDisk(forTool: "chatgpt", directory: root).contains("webhelm"))
+        XCTAssertFalse(NeoCLISetup.missingSkillsOnDisk(forTool: "chatgpt_self", directory: root).contains("webhelm"))
     }
 
     func testWebhelmEnsureNeverCreatesSessionsWhenHealthyOrDeferred() throws {

@@ -228,7 +228,7 @@ final class SetupServiceTests: XCTestCase {
     func testCanonicalCoreToolSetIsSmallAndStable() {
         XCTAssertEqual(NeoYCoreRuntime.toolNames, [
             "setup", "cluster", "status", "shell", "fs", "apply_file_patch",
-            "codex", "terminal", "chatgpt"
+            "codex", "terminal", "chatgpt_self"
         ])
         XCTAssertFalse(NeoYCoreRuntime.toolNames.contains("bridge_status"))
         XCTAssertFalse(NeoYCoreRuntime.toolNames.contains("shell_exec"))
@@ -381,6 +381,8 @@ final class SetupServiceTests: XCTestCase {
             NeoYRemoteToolCatalog.normalizeToolNames(["git_apply_patch", "shell"]),
             Set(["apply_file_patch", "shell"])
         )
+        XCTAssertEqual(NeoYRemoteToolCatalog.normalizeToolNames(["chatgpt", "shell"]), ["chatgpt_self", "shell"])
+        XCTAssertFalse(NeoYRemoteToolCatalog.coreToolNames.contains("chatgpt"))
         XCTAssertFalse(NeoYRemoteToolCatalog.coreToolNames.contains("audit_tail"))
         XCTAssertFalse(NeoYRemoteToolCatalog.coreToolNames.contains("apply_patch"))
     }
@@ -391,7 +393,7 @@ final class SetupServiceTests: XCTestCase {
             Set(["status", "shell", "terminal", "fs", "apply_file_patch", "cluster"])
         )
         let names = Set(NeoYRemoteToolCatalog.availableToolNames(configuration: NeoYControlPlaneConfiguration()))
-        XCTAssertTrue(names.isSuperset(of: ["setup", "cluster", "status", "shell", "fs", "apply_file_patch", "codex", "terminal", "chatgpt"]))
+        XCTAssertTrue(names.isSuperset(of: ["setup", "cluster", "status", "shell", "fs", "apply_file_patch", "codex", "terminal", "chatgpt_self"]))
         XCTAssertTrue(names.contains("computer"))
     }
 

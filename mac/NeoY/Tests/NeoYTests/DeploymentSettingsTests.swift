@@ -34,7 +34,7 @@ final class DeploymentSettingsTests: XCTestCase {
         var applied = NeoYDeploymentSettings()
         applied.tunnelMode = .named
         applied.publicHostname = "neoy.example.com"
-        applied.remoteTools = ["status", "chatgpt"]
+        applied.remoteTools = ["status", "chatgpt_self"]
         applied.remoteProviders = ["markcut"]
         let unchanged = applied
         var providers = applied.enabledRemoteProviders

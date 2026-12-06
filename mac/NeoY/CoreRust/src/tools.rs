@@ -30,7 +30,7 @@ mod tests {
                 "apply_file_patch",
                 "codex",
                 "discord",
-                "chatgpt",
+                "chatgpt_self",
                 "terminal"
             ]
         );

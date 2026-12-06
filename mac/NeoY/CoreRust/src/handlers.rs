@@ -1422,23 +1422,11 @@ impl Handlers {
         Ok(result)
     }
 
-    pub fn chatgpt(&self, arguments: &Value) -> ToolResult {
+    // Core owns the MCP tool; WebHelm owns browser/history inspection.
+    // The marker must appear in the actual tool-call arguments.
+    pub fn chatgpt_self(&self, arguments: &Value) -> ToolResult {
         self.require_unlocked()?;
-        let object = require_object(arguments)?;
-        let command = require_string(object, "command")?;
-        let args = object.get("args").cloned().unwrap_or_else(|| json!({}));
-        if command == "help" {
-            return facade_help("chatgpt", require_object(&args)?);
-        }
-        if command == "self" {
-            return self.chatgpt_self(require_object(&args)?);
-        }
-        Err(unknown_command("chatgpt", &command, &["self"]))
-    }
-
-    // Core owns the MCP facade, not browser/history inspection. The caller
-    // must put the fresh marker in the actual tool-call arguments.
-    fn chatgpt_self(&self, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let args = require_object(arguments)?;
         let id = require_string(args, "id")?;
         if !valid_identifier(&id, "", 16, 128) {
             return Err(ToolError::new(
@@ -1446,13 +1434,17 @@ impl Handlers {
             ));
         }
         if args.keys().any(|key| key != "id") {
-            return Err(ToolError::new("self accepts only id"));
+            return Err(ToolError::new("chatgpt_self accepts only id"));
         }
-        let mut cli =
-            Command::new(std::env::var("WEBHELM_CLI").unwrap_or_else(|_| "npx".to_string()));
-        if std::env::var_os("WEBHELM_CLI").is_none() {
-            cli.arg("--yes").arg("webhelm@latest");
-        }
+        let executable = std::env::var_os("WEBHELM_CLI").unwrap_or_else(|| {
+            let installed = self.context.home.join(".local/bin/webhelm");
+            if installed.is_file() {
+                installed.into_os_string()
+            } else {
+                "webhelm".into()
+            }
+        });
+        let mut cli = Command::new(executable);
         cli.arg("chatgpt").arg("identify").arg(&id);
         let (code, stdout, _) = run_with_timeout(&mut cli, None, Duration::from_secs(180))?;
         let receipt: Value = serde_json::from_slice(&stdout)

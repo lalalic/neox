@@ -171,6 +171,51 @@ extension SystemVoiceSynthesizer: AVSpeechSynthesizerDelegate {
     }
 }
 
+// Voice is a WebHelm caller, not a browser-specific MCP facade.
+enum VoiceWebHelmDelivery {
+    static func acceptsQueueReceipt(_ stdout: String) -> Bool {
+        guard let data = stdout.data(using: .utf8),
+              let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["platform"] as? String == "chatgpt",
+              envelope["action"] as? String == "new-turn",
+              let result = envelope["result"] as? [String: Any],
+              result["ok"] as? Bool == true,
+              result["status"] as? String == "queued",
+              let id = result["queue_id"] else { return false }
+        if let value = id as? String { return !value.isEmpty }
+        if let value = id as? Int { return value > 0 }
+        return false
+    }
+
+    static func enqueue(binding: VoiceThreadBinding, message: String,
+                        correlationID: String) throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("neo-voice-\(UUID().uuidString)")
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: directory) }
+        let config = directory.appendingPathComponent("config.json")
+        var fields: [String: Any] = ["thread_id": binding.threadID, "message": message,
+                                     "idempotency_key": correlationID, "mergeable": true]
+        if let project = binding.projectID { fields["project_id"] = project }
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard fm.createFile(atPath: config.path, contents: data,
+                            attributes: [.posixPermissions: 0o600]) else {
+            throw NSError(domain: "NeoVoice", code: 2)
+        }
+        let bin = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "\(bin):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        let result = try NeoCLISetup.runCLI(executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["webhelm", "platform", "run", "chatgpt", "new-turn", "--config", config.path],
+            environment: environment)
+        guard result.status == 0, acceptsQueueReceipt(result.stdout) else {
+            throw NSError(domain: "NeoVoice", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "WebHelm did not verify voice turn queue acceptance."])
+        }
+    }
+}
+
 enum VoiceCommandRouting {
     static func isGatewayStatus(_ text: String) -> Bool {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

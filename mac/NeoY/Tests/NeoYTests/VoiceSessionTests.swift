@@ -46,6 +46,13 @@ final class VoiceSessionTests: XCTestCase {
         func stop() { pending?(false); pending = nil }
     }
 
+    func testVoiceDeliveryRequiresVerifiedQueueReceipt() {
+        XCTAssertTrue(VoiceWebHelmDelivery.acceptsQueueReceipt(#"{"platform":"chatgpt","action":"new-turn","result":{"ok":true,"status":"queued","queue_id":"abc"}}"#))
+        XCTAssertFalse(VoiceWebHelmDelivery.acceptsQueueReceipt(#"{"platform":"chatgpt","action":"new-turn","result":{"ok":true,"status":"submitted"}}"#))
+        XCTAssertFalse(VoiceWebHelmDelivery.acceptsQueueReceipt(#"{"platform":"chatgpt","action":"new-turn","result":{"ok":false,"status":"queued","queue_id":"abc"}}"#))
+        XCTAssertFalse(VoiceWebHelmDelivery.acceptsQueueReceipt("not json"))
+    }
+
     func testReadOnlyNeoStatusIntentIsConstrained() {
         XCTAssertTrue(VoiceCommandRouting.isGatewayStatus("Neo 状态"))
         XCTAssertTrue(VoiceCommandRouting.isGatewayStatus("Neo status"))

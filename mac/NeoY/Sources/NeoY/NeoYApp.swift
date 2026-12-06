@@ -319,22 +319,14 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 throw NSError(domain: "NeoVoice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open ChatGPT in Chrome and select Refresh in Listen & Talk."])
             }
             let replyEnabled = (UserDefaults.standard.object(forKey: "neo.voice.replyEnabled") as? Bool) ?? true
-            var turnArguments: [String: JSONValue] = [
-                "thread_id": .string(binding.threadID),
-                "message": .string(replyEnabled
-                    ? "Voice request: \(text)\n\nReply using the Neo MCP voice.reply(text) tool to speak your answer."
-                    : text),
-                "mergeable": .bool(true),
-                "reason": .string("Neo voice session \(sessionID), correlation \(correlationID)")
-            ]
-            if let projectID = binding.projectID { turnArguments["project_id"] = .string(projectID) }
-            let response = try await value.invokeRegisteredTool("chatgpt", arguments: .object([
-                "command": .string("turn"),
-                "args": .object(turnArguments),
-            ]))
-            // ChatGPT thread returns a submission acknowledgement, not a Neo command answer.
-            // A submitted turn must never trigger completion TTS.
-            _ = response
+            let message = replyEnabled
+                ? "Voice request: \(text)\n\nReply using the Neo MCP voice.reply(text) tool to speak your answer."
+                : text
+            try await Task.detached(priority: .userInitiated) {
+                try VoiceWebHelmDelivery.enqueue(binding: binding, message: message,
+                                                correlationID: correlationID)
+            }.value
+            // The verified queue receipt is submission, not completion.
             return .submitted
         }
         VoiceSessionTools.register(on: value, controller: voiceController)
