@@ -65,6 +65,8 @@ test('native read canonicalizes Skill paths and rejects escape, non-docs and unr
   await fs.symlink(outside,path.join(root,'escape.md'));
   assert.equal(await allowedReadPath(root,context,path.join(root,'SKILL.md')),await fs.realpath(path.join(root,'SKILL.md')));
   assert.equal(await allowedReadPath(root,context,context),await fs.realpath(context));
+  assert.equal(await allowedReadPath(root,context,'SKILL.md'),await fs.realpath(path.join(root,'SKILL.md')));
+  assert.equal(await allowedReadPath(root,context,'setup-context.md'),await fs.realpath(context));
   for(const f of [outside,path.join(root,'..','private.md'),path.join(root,'escape.md'),path.join(root,'script.js'),root])await assert.rejects(allowedReadPath(root,context,f));
  }finally{await fs.rm(d,{recursive:true,force:true})}
 });

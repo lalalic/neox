@@ -8,7 +8,7 @@ import os from 'node:os';
 // The only additional readable file is the adapter-generated context document.
 export async function allowedReadPath(skillRoot, contextFile, requested) {
  if(typeof requested!=='string'||!requested.trim()||requested.includes('\0'))throw Error('Invalid read path');
- const expanded=requested.startsWith('~/')?path.join(os.homedir(),requested.slice(2)):requested;
+ const expanded=requested==='setup-context.md'?contextFile:!path.isAbsolute(requested)&&!requested.startsWith('~/')?path.resolve(skillRoot,requested):requested.startsWith('~/')?path.join(os.homedir(),requested.slice(2)):requested;
  const root=await fs.realpath(skillRoot);
  const context=await fs.realpath(contextFile);
  const file=await fs.realpath(path.resolve(expanded));
