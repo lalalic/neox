@@ -9,11 +9,25 @@ import {fileURLToPath} from 'node:url';
 const exec=promisify(execFile);
 const here=path.dirname(fileURLToPath(import.meta.url));
 const homes={chatgpt:'https://chatgpt.com/',grok:'https://grok.com/',claude:'https://claude.ai/new',gemini:'https://gemini.google.com/app',z:'https://chat.z.ai/'};
+export function requestedPlatform(raw){
+ if(raw===undefined||raw===null||raw==='')return null;
+ if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))
+  throw Error('Unsupported Connect Neo platform identifier.');
+ return raw;
+}
+export function setupStartURL(platform){
+ if(!platform)return 'https://neo.qili2.com/setup';
+ // Known platforms open their chat directly. Future Official setup-neo
+ // platforms still have a safe scoped handoff until their landing page is
+ // defined by their action, not by another Neo.app allowlist.
+ return Object.hasOwn(homes,platform) ? homes[platform]
+  : 'https://neo.qili2.com/setup?platform='+encodeURIComponent(platform);
+}
 export function selectedPlatform(url){
  const u=new URL(url);
  if(u.origin!=='https://neo.qili2.com'||!['/setup','/setup/'].includes(u.pathname))return null;
  const selected=u.searchParams.getAll('platform');
- return selected.length===1&&Object.hasOwn(homes,selected[0])?selected[0]:null;
+ return selected.length===1 && /^[a-z][a-z0-9_-]{0,62}$/.test(selected[0]) ? selected[0] : null;
 }
 export function hasProbe(lines,command){
  const started=new Set();
@@ -61,6 +75,14 @@ async function userWait(sid,message){
  }
  throw Error('User action timed out. Restart Connect your AI when ready.');
 }
+// The native menu is dynamically populated from WebHelm. Recheck the exact
+// installed Official action before touching an AI account, even when the
+// caller supplied the platform through the menu or the website selector.
+async function requireOfficialSetupAction(platform){
+ const action=await cli(['platform','profile',platform,'setup_neo']);
+ if(action?.platform!==platform||action?.name!=='setup-neo'||action?.source!=='Official')
+  throw Error('Selected platform does not have an installed Official setup-neo Action.');
+}
 async function readAudit(file){
  const folder=path.dirname(file),base=path.basename(file);
  const entries=(await fs.readdir(folder).catch(()=>[])).filter(n=>n.startsWith(base+'.')||n.startsWith('tool-calls-')).sort().slice(-2);
@@ -79,18 +101,23 @@ async function main(){
  dir=await fs.mkdtemp(path.join(os.tmpdir(),'neo-connect-ai-'));await fs.chmod(dir,0o700);
  let sid;
  try{
-  const started=await cli(['session','start','--url','https://neo.qili2.com/setup']);
+  const requested=requestedPlatform(process.argv[5]);
+  if(requested)await requireOfficialSetupAction(requested);
+  const started=await cli(['session','start','--url',setupStartURL(requested)]);
   sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
   await browser(sid,'await activate_tab(); console.log(await page_info());');
-  let platform=null;
-  const until=Date.now()+5*60_000;
-  while(Date.now()<until&&!platform){
-   const info=await browser(sid,'console.log(await page_info());');
-   platform=selectedPlatform(info.url);
-   if(!platform){await cli(['session','heartbeat',sid]);await pause(1000);}
+  let platform=requested;
+  if(!platform){
+   const until=Date.now()+5*60_000;
+   while(Date.now()<until&&!platform){
+    const info=await browser(sid,'console.log(await page_info());');
+    platform=selectedPlatform(info.url);
+    if(!platform){await cli(['session','heartbeat',sid]);await pause(1000);}
+   }
+   if(!platform)throw Error('No AI platform selected.');
+   await requireOfficialSetupAction(platform);
+   await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
   }
-  if(!platform)throw Error('No AI platform selected.');
-  await browser(sid,'await goto_url('+JSON.stringify(homes[platform])+'); console.log(await page_info());');
   const connectorName=connectorNameFromConfig(process.argv[4]);
   const config=path.join(dir,'config.json');await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName}),{mode:0o600});
   let result,manualHandoffs=0;
@@ -113,7 +140,7 @@ async function main(){
   const marker='NEO_SETUP_'+randomBytes(16).toString('hex');
   const command='neo bootstrap && printf "\\n%s\\n" '+marker;
   const prompt='Use my private Neo connector. Call the Neo shell tool with command=exec and args.command exactly: '+command+'. Read the real bootstrap result. Do not simulate this call.';
-  await browser(sid,'await goto_url('+JSON.stringify(homes[platform])+'); console.log(await page_info());');
+  await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
   await userWait(sid,'Select the '+connectorName+' connector in this chat, send the following verification message, and click Resume after its actual tool call completes:\n'+prompt);
   const deadline=Date.now()+30000;
   while(Date.now()<deadline){

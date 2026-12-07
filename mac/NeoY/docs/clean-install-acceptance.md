@@ -13,3 +13,23 @@ first daemon startup emits status lines on stdout and cannot be parsed as JSON.
 7. User-required OAuth consent for third-party AI providers is independent; a signed download, tunnel registration or approved install is not equivalent to successful provider OAuth approval. Quick Tunnels remain ephemeral and Cloudflare's documented limitations still apply.
 
 All cleans are bounded to explicitly known product-owned state on home98, preserving unrelated personal Chrome profiles and the independent `neo-node` management channel. Never claim full E2E without the actual public DMG readback.
+
+## Final connector step and persisted verification status
+
+The Neo.app menu **Connect Neo to** enumerates the installed WebHelm
+`platform list` and `platform profile` Action contracts, displaying only those
+with an exact `setup-neo` name and `Official` source. The list refreshes from
+WebHelm whenever the submenu opens; adding or removing an Official Action
+requires no compiled Neo.app platform allowlist.
+
+Clicking an item first waits for required local Skills, Neo Rust CLI, WebHelm
+and all three PM2 daemons to be healthy. The user approves Remote MCP
+permissions and provider OAuth; no final connector state is inferred from
+install completion, HTTP 401, provider settings pages, `probe_required`, or
+`waiting_user`. A random-marker remote shell tool call with a successful
+audit terminal receipt is the **only** successful verification. The menu has
+**exactly two connection labels**: `已验证连通` and `未连接`. Verified evidence is
+persisted user-locally (endpoint SHA-256 fingerprint and connector name, no
+OAuth secrets or other intermediate states), survives app restarts, and is
+not shown as current connectivity after the remote endpoint/name changes or
+Remote MCP is disabled. Unverified providers remain `未连接`.

@@ -24,34 +24,11 @@ struct NeoYMenuVisibility {
     }
 }
 
-private struct NeoYMenuCommands: View {
-    let appDelegate: NeoYAppDelegate
-    @State private var capabilities = Self.loadCapabilities()
-
-    var body: some View {
-        let visibility = NeoYMenuVisibility(capabilities: capabilities)
-        Group {
-            Button("Setup…") { appDelegate.showSetupWindow() }
-            if visibility.showsVoice {
-                Button("Listen & Talk…") { appDelegate.showVoiceWindow() }
-            }
-            Divider()
-            Button("Quit Neo") { NSApp.terminate(nil) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .neoYFeaturesChanged)) { _ in
-            capabilities = Self.loadCapabilities()
-        }
-    }
-
-    private static func loadCapabilities() -> NeoYCapabilityConfiguration {
-        (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
-            .loadOrCreate().document.configuration.capabilities) ?? NeoYCapabilityConfiguration()
-    }
-}
-
 @MainActor
-final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var legacyStatusItem: NSStatusItem?
+    private weak var platformMenu: NSMenu?
+    private var platformDiscoveryEpoch = 0
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
@@ -59,6 +36,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var server: MCPServer?
     private var window: NSWindow?
     private var setupWindow: NSWindow?
+    // A single model is shared by the setup window and menu action so the
+    // user sees the actual progress/results of the initiated connection.
+    private lazy var setupModel = NeoYSetupModel()
     private var voiceWindow: NSWindow?
     private var voiceAvatarWindow: NSPanel?
     private let voiceController = VoiceSessionController()
@@ -78,6 +58,15 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
+        let connectItem = NSMenuItem(title: "Connect Neo to", action: nil, keyEquivalent: "")
+        let platforms = NSMenu(title: "Connect Neo to")
+        let pending = NSMenuItem(title: "正在读取 WebHelm Official Actions…", action: nil, keyEquivalent: "")
+        pending.isEnabled = false
+        platforms.addItem(pending)
+        platforms.delegate = self
+        platformMenu = platforms
+        connectItem.submenu = platforms
+        menu.addItem(connectItem)
         let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
         if availableVoice?.showsVoice != false, #available(macOS 14.0, *) {
@@ -91,6 +80,48 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func showSetupFromMenu() { showSetupWindow() }
+    @objc private func connectSelectedAIFromMenu(_ sender: NSMenuItem) {
+        guard let platform = sender.representedObject as? NeoAIPlatform else { return }
+        connectAI(to: platform)
+    }
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === platformMenu else { return }
+        menu.removeAllItems()
+        let pending = NSMenuItem(title: "正在读取 WebHelm Official Actions…", action: nil, keyEquivalent: "")
+        pending.isEnabled = false
+        menu.addItem(pending)
+        platformDiscoveryEpoch += 1
+        let generation = platformDiscoveryEpoch
+        Task { [weak self] in
+            let available = await Task.detached(priority: .utility) {
+                (try? NeoAIPlatformCatalog.installed()) ?? []
+            }.value
+            guard let self, self.platformDiscoveryEpoch == generation,
+                  let menu = self.platformMenu else { return }
+            menu.removeAllItems()
+            if available.isEmpty {
+                let empty = NSMenuItem(title: "没有可用的 Official setup-neo Action", action: nil, keyEquivalent: "")
+                empty.isEnabled = false
+                menu.addItem(empty)
+            }
+            for platform in available {
+                let verified = NeoAIConnectionStore.isVerified(platform.id)
+                let state = verified ? "已验证连通" : "未连接"
+                let item = NSMenuItem(title: "\(platform.title) — \(state)",
+                                      action: #selector(connectSelectedAIFromMenu(_:)),
+                                      keyEquivalent: "")
+                item.representedObject = platform
+                item.target = self
+                menu.addItem(item)
+            }
+        }
+    }
+
+    func connectAI(to platform: NeoAIPlatform) {
+        showSetupWindow()
+        setupModel.tab = .connections
+        setupModel.connectAI(platform: platform)
+    }
     @objc private func showVoiceFromMenu() { showVoiceWindow() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 
@@ -248,9 +279,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if setupWindow == nil {
             let controller: NSViewController
             if #available(macOS 14.0, *) {
-                controller = NSHostingController(rootView: NeoYSetupView())
+                controller = NSHostingController(rootView: NeoYSetupView(model: setupModel))
             } else {
-                controller = NSHostingController(rootView: NeoYLegacySetupView())
+                controller = NSHostingController(rootView: NeoYLegacySetupView(model: setupModel))
             }
             let value = NSWindow(contentViewController: controller)
             value.title = "Neo Setup"

@@ -1,0 +1,56 @@
+import Foundation
+
+/// Neo.app only presents the setup-neo Actions actually installed by WebHelm.
+/// A user-owned Local Action does not silently become an official connector.
+struct NeoAIPlatform: Hashable, Sendable, Identifiable {
+    let id: String
+    let title: String
+
+    static func validID(_ id: String) -> Bool {
+        id.range(of: "^[a-z][a-z0-9_-]{0,62}$", options: .regularExpression) != nil
+    }
+}
+
+enum NeoAIPlatformCatalog {
+    static func decode(_ platformList: Data,
+                       profile: (String) throws -> Data) throws -> [NeoAIPlatform] {
+        guard let IDs = try JSONSerialization.jsonObject(with: platformList) as? [String] else {
+            throw NSError(domain: "NeoAIPlatformCatalog", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid WebHelm platform list"])
+        }
+        var result: [NeoAIPlatform] = []
+        for id in Set(IDs).sorted() where NeoAIPlatform.validID(id) {
+            guard let data = try? profile(id),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["platform"] as? String == id,
+                  let actions = object["actions"] as? [[String: Any]],
+                  actions.contains(where: {
+                      $0["name"] as? String == "setup-neo" &&
+                      $0["source"] as? String == "Official" &&
+                      $0["platform"] as? String == id
+                  }) else { continue }
+            let label = (object["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            result.append(NeoAIPlatform(id: id,
+                title: !label.isEmpty && label.count <= 64 ? label : id))
+        }
+        return result
+    }
+
+    static func installed() throws -> [NeoAIPlatform] {
+        let executable = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/webhelm")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else { return [] }
+        let env = ProcessInfo.processInfo.environment.merging(["PATH": NeoCLISetup.nodeEnvironmentPath]) { _, configured in configured }
+        let list = try NeoCLISetup.runCLI(executable: executable,
+                                          arguments: ["platform", "list"], environment: env)
+        guard list.status == 0, let data = list.stdout.data(using: .utf8) else { return [] }
+        return try decode(data) { id in
+            let output = try NeoCLISetup.runCLI(executable: executable,
+                arguments: ["platform", "profile", id], environment: env)
+            guard output.status == 0, let raw = output.stdout.data(using: .utf8) else {
+                throw NSError(domain: "NeoAIPlatformCatalog", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "Cannot inspect WebHelm platform \(id)"])
+            }
+            return raw
+        }
+    }
+}

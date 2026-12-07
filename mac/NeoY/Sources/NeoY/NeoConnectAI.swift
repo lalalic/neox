@@ -4,12 +4,72 @@ import Foundation
 enum NeoConnectAI {
     static let requiredRemoteTools: Set<String> = ["status", "shell", "fs"]
 
-    static func run() async throws -> String {
-        _ = try NeoCLISetup.installIfMissing()
-        guard NeoCLISetup.cliPath() != nil else {
-            throw failure("Neo CLI is not ready. Complete local setup first.")
+    /// Connection is the *last* setup step. Do not enable remote tools or
+    /// navigate to an AI provider before Neo.app's automatic Skills and
+    /// service lifecycle actually reports healthy native and browser services.
+    static func waitUntilReady(for platform: NeoAIPlatform?) async throws {
+        let requiredServices = Set(["events-bus/nats", "events-bus/history", "agents-relay/daemon"])
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let webhelm = home.appendingPathComponent(".local/bin/webhelm")
+        let env = ProcessInfo.processInfo.environment.merging([
+            "PATH": NeoCLISetup.nodeEnvironmentPath
+        ]) { _, configured in configured }
+        var lastIssue = "Neo.app required Skills are still being installed"
+        for attempt in 0..<60 {
+            do {
+                guard NeoCLISetup.cliPath() != nil,
+                      FileManager.default.isExecutableFile(atPath: webhelm.path) else {
+                    throw failure("Rust Neo CLI or WebHelm is not installed yet")
+                }
+                let status = try NeoCLISetup.runCLI(executable: webhelm,
+                    arguments: ["status"], environment: env)
+                guard status.status == 0,
+                      let raw = status.stdout.data(using: .utf8),
+                      let document = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                      let daemon = document["daemon"] as? [String: Any],
+                      daemon["running"] as? Bool == true,
+                      let chrome = document["chrome_guard"] as? [String: Any],
+                      chrome["status"] as? String == "healthy" else {
+                    throw failure("WebHelm daemon or managed Chrome is not healthy")
+                }
+                let inventory = try NeoRequiredSkillServices.pm2Inventory()
+                guard let encoded = inventory.data(using: .utf8),
+                      let services = try JSONSerialization.jsonObject(with: encoded) as? [[String: Any]] else {
+                    throw failure("Skill service inventory is not ready")
+                }
+                let online = Set(services.compactMap { item -> String? in
+                    guard let name = item["name"] as? String,
+                          let info = item["pm2_env"] as? [String: Any],
+                          info["status"] as? String == "online" else { return nil }
+                    return name
+                })
+                guard requiredServices.isSubset(of: online) else {
+                    throw failure("Required NATS, History and Relay services are not all online")
+                }
+                if let platform {
+                    let contract = try NeoCLISetup.runCLI(executable: webhelm,
+                        arguments: ["platform", "profile", platform.id, "setup_neo"],
+                        environment: env)
+                    guard contract.status == 0,
+                          let data = contract.stdout.data(using: .utf8),
+                          let action = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          action["name"] as? String == "setup-neo",
+                          action["platform"] as? String == platform.id,
+                          action["source"] as? String == "Official" else {
+                        throw failure("WebHelm does not have the \(platform.title) setup-neo Action")
+                    }
+                }
+                return
+            } catch {
+                lastIssue = error.localizedDescription
+            }
+            if attempt < 59 { try await NeoYSleep.sleep(for: .seconds(2)) }
         }
-        _ = try NeoCLISetup.ensureToolSkills(["webhelm"])
+        throw failure("Neo local setup did not become ready: \(lastIssue)")
+    }
+
+    static func run(platform: NeoAIPlatform? = nil) async throws -> String {
+        try await waitUntilReady(for: platform)
         guard let resource = Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs")
             ?? Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs", subdirectory: "Scripts") else {
             throw failure("Missing bundled Connect AI workflow.")
@@ -55,17 +115,23 @@ enum NeoConnectAI {
         ]) { _, configured in configured }
         let output = try NeoCLISetup.runCLI(
             executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path, NeoYDeploymentSettingsStore.load().configuredAIConnectorName],
+            arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path,
+                        NeoYDeploymentSettingsStore.load().configuredAIConnectorName,
+                        platform?.id ?? ""],
             environment: env
         )
         guard output.status == 0,
               let data = output.stdout.data(using: .utf8),
               let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               receipt["status"] as? String == "verified",
-              let platform = receipt["platform"] as? String else {
+              let connectedPlatform = receipt["platform"] as? String,
+              NeoAIPlatform.validID(connectedPlatform),
+              platform == nil || connectedPlatform == platform?.id else {
             throw failure(output.stderr.isEmpty ? "Neo connection was not verified." : String(output.stderr.prefix(300)))
         }
-        return "Neo connection verified: \(platform)."
+        try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
+            connectorName: NeoYDeploymentSettingsStore.load().configuredAIConnectorName)
+        return "Neo connection verified: \(connectedPlatform)."
     }
 
     /// The protected-resource metadata must advertise exactly the user-specific

@@ -1,0 +1,34 @@
+import Foundation
+import XCTest
+@testable import NeoY
+
+final class NeoAIPlatformCatalogTests: XCTestCase {
+    func testCatalogIncludesOnlyWebHelmOfficialSetupNeoAction() throws {
+        let ids = Data(#"["local","grok","claude","gemini","z","bad name","grok"]"#.utf8)
+        let profiles: [String: String] = [
+            "grok": #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok"}]}"#,
+            "claude": #"{"platform":"claude","display_name":"Claude","actions":[{"name":"setup-neo","source":"Local","platform":"claude"}]}"#,
+            "gemini": #"{"platform":"gemini","display_name":"Gemini","actions":[{"name":"new-turn","source":"Official","platform":"gemini"}]}"#,
+            "z": #"{"platform":"z","display_name":"Z.ai","actions":[{"name":"setup-neo","source":"Official","platform":"not-z"}]}"#,
+            "local": #"{"platform":"local","display_name":"Local","actions":[]}"#
+        ]
+        let result = try NeoAIPlatformCatalog.decode(ids) { id in Data((profiles[id] ?? "{}").utf8) }
+        XCTAssertEqual(result, [NeoAIPlatform(id: "grok", title: "Grok")])
+    }
+
+    func testNewPlatformAppearsWithoutNeoAppSourceChange() throws {
+        let result = try NeoAIPlatformCatalog.decode(Data(#"["next_ai"]"#.utf8)) { _ in
+            Data(#"{"platform":"next_ai","display_name":"Next AI","actions":[{"name":"setup-neo","source":"Official","platform":"next_ai"}]}"#.utf8)
+        }
+        XCTAssertEqual(result, [NeoAIPlatform(id: "next_ai", title: "Next AI")])
+    }
+
+    func testRejectsMalformedOrUnsafeIdentifiers() throws {
+        for value in ["", "", "bad name", "../../etc", "__proto__", "https://x.com", String(repeating: "a", count: 64)] {
+            XCTAssertFalse(NeoAIPlatform.validID(value))
+        }
+        XCTAssertTrue(NeoAIPlatform.validID("grok"))
+        XCTAssertTrue(NeoAIPlatform.validID("next_ai_2"))
+        XCTAssertThrowsError(try NeoAIPlatformCatalog.decode(Data(#"{"not":"an array"}"#.utf8)) { _ in Data() })
+    }
+}

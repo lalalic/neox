@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectedPlatform,hasProbe,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
+test('menu directly selects exact declared platform without a second selection page',()=>{
+ for(const p of ['chatgpt','grok','claude','gemini','z']){
+  assert.equal(requestedPlatform(p),p);
+  assert.ok(setupStartURL(p).startsWith('https://'));
+  assert.notEqual(setupStartURL(p),'https://neo.qili2.com/setup');
+ }
+ assert.equal(requestedPlatform(''),null);
+ assert.equal(requestedPlatform(undefined),null);
+ assert.equal(setupStartURL(requestedPlatform('')),'https://neo.qili2.com/setup');
+ assert.equal(requestedPlatform('future_provider'),'future_provider');
+ assert.equal(setupStartURL('future_provider'),'https://neo.qili2.com/setup?platform=future_provider');
+ for(const invalid of ['Grok','__proto__','https://grok.com','claude?login','../evil']){
+  assert.throws(()=>requestedPlatform(invalid),/Unsupported/);
+ }
+});
 test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);

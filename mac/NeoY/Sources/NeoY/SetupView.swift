@@ -704,38 +704,53 @@ final class NeoYSetupModel: ObservableObject {
         result = "Previous token revoked. New token issued."
     }
 
-    func connectAI() {
+    /// The menu and Setup button use the same user-visible consent gate.
+    /// Run the local readiness check *first*, without enabling remote access;
+    /// the Setup model reports the result of the actual Neo MCP tool probe.
+    func connectAI(platform: NeoAIPlatform? = nil) {
         guard !isBusy else { return }
-        do {
-            let current = NeoYDeploymentSettingsStore.load()
-            let missing = NeoConnectAI.requiredRemoteTools.subtracting(current.enabledRemoteTools)
-            if current.tunnelMode == .off || !missing.isEmpty {
-                let alert = NSAlert()
-                alert.messageText = "Connect your AI to this Mac?"
-                alert.informativeText = "Neo will enable its authenticated Remote MCP tunnel and permit status, shell, and file tools for your authorized WebChat. Shell access can execute commands on this Mac. Review the provider's sign-in and OAuth consent yourself."
-                alert.addButton(withTitle: "Enable and connect")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                let enabled = try current.settingRemoteEnabled(true)
-                    .settingRemoteExposure(tools: current.enabledRemoteTools.union(NeoConnectAI.requiredRemoteTools),
-                                           providers: current.enabledRemoteProviders)
-                try NeoYDeploymentSettingsStore.save(enabled)
-                reload()
-                NotificationCenter.default.post(name: .neoYDeploymentSettingsChanged, object: nil)
-            }
-            isBusy = true
-            result = "Preparing Neo. Continue in the WebHelm browser tab when it opens."
-            Task.detached { [weak self] in
-                let message: String
-                do { message = try await NeoConnectAI.run() }
-                catch { message = error.localizedDescription }
-                await MainActor.run {
-                    self?.result = message
-                    self?.isBusy = false
-                    self?.reload()
+        isBusy = true
+        result = "Checking local Neo, WebHelm, NATS and Relay before connecting…"
+        Task.detached { [weak self] in
+            let message: String
+            do {
+                try await NeoConnectAI.waitUntilReady(for: platform)
+                let approved = try await MainActor.run { [weak self] () throws -> Bool in
+                    guard let self else { return false }
+                    return try self.approveRemoteConnectionIfNeeded(platform: platform)
                 }
+                if approved {
+                    message = try await NeoConnectAI.run(platform: platform)
+                } else {
+                    message = "Neo connection cancelled. Remote access was not changed."
+                }
+            } catch { message = error.localizedDescription }
+            await MainActor.run {
+                self?.result = message
+                self?.isBusy = false
+                self?.reload()
             }
-        } catch { result = error.localizedDescription }
+        }
+    }
+
+    private func approveRemoteConnectionIfNeeded(platform: NeoAIPlatform?) throws -> Bool {
+        let current = NeoYDeploymentSettingsStore.load()
+        let missing = NeoConnectAI.requiredRemoteTools.subtracting(current.enabledRemoteTools)
+        guard current.tunnelMode == .off || !missing.isEmpty else { return true }
+        let alert = NSAlert()
+        let destination = platform?.title ?? "your AI"
+        alert.messageText = "Connect Neo to \(destination)?"
+        alert.informativeText = "Neo will enable its authenticated Remote MCP tunnel and permit status, shell, and file tools. Shell access can execute commands on this Mac. Review the provider's sign-in and OAuth consent yourself."
+        alert.addButton(withTitle: "Enable and connect")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        let enabled = try current.settingRemoteEnabled(true)
+            .settingRemoteExposure(tools: current.enabledRemoteTools.union(NeoConnectAI.requiredRemoteTools),
+                                   providers: current.enabledRemoteProviders)
+        try NeoYDeploymentSettingsStore.save(enabled)
+        reload()
+        NotificationCenter.default.post(name: .neoYDeploymentSettingsChanged, object: nil)
+        return true
     }
 
     func testLocal() {
@@ -810,7 +825,7 @@ final class NeoYSetupModel: ObservableObject {
 /// Minimal Big Sur setup: use native Neo's existing settings model and
 /// disable only the newer setup features that require macOS 12–14 SwiftUI.
 struct NeoYLegacySetupView: View {
-    @StateObject private var model = NeoYSetupModel()
+    @ObservedObject var model: NeoYSetupModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -864,7 +879,7 @@ struct NeoYLegacySetupView: View {
 
 @available(macOS 14.0, *)
 struct NeoYSetupView: View {
-    @StateObject private var model = NeoYSetupModel()
+    @ObservedObject var model: NeoYSetupModel
 
     var body: some View {
         HStack(spacing: 0) {
