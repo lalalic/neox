@@ -20,3 +20,13 @@ publicHostname=neo.qili2.com and tunnelDNSHostname=neo-origin.qili2.com;
 Neo.app uses the former for public HTTPS and OAuth issuer metadata, but routes
 the named Cloudflare tunnel only to the latter. For non-Worker deployments,
 tunnelDNSHostname may be omitted and defaults to publicHostname.
+
+For fresh Remote MCP installations, Neo.app supports two address modes:
+**Temporary** creates an unauthenticated-to-Cloudflare (not unauthenticated-to-Neo)
+Quick Tunnel without an account or a hostname; **Own Domain** requires a user
+Cloudflare account and user-managed hostname. When `cloudflared` is missing Neo
+automatically downloads a pinned, SHA-256-verified release for the host
+architecture. Both routes terminate at the user's own Neo.app, never the
+owner's `neo.qili2.com/mcp`. Before setup, the coordinator verifies that the
+public OAuth resource metadata matches that endpoint and its issuer. Quick
+Tunnels are temporary and lack Cloudflare SSE/uptime guarantees.

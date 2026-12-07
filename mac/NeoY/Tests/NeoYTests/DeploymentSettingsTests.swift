@@ -19,6 +19,32 @@ final class DeploymentSettingsTests: XCTestCase {
         XCTAssertThrowsError(try settings.validated())
     }
 
+    func testCleanUserNoAccountDefaultsToTemporaryTunnel() throws {
+        let fresh = NeoYDeploymentSettings()
+        XCTAssertEqual(fresh.tunnelMode, .off)
+        XCTAssertNil(fresh.publicMCPURL)
+        let enabled = try fresh.settingRemoteEnabled(true)
+        XCTAssertEqual(enabled.tunnelMode, .quick)
+        XCTAssertEqual(enabled.preferredTunnelMode, .quick)
+        // Quick Tunnel URLs are stored by the live runtime, so don't read
+        // the test host's real public-url file as part of a pure settings test.
+        XCTAssertEqual(enabled.configuredAIConnectorName, "neo")
+        let saved = try JSONDecoder().decode(NeoYDeploymentSettings.self, from: JSONEncoder().encode(enabled))
+        XCTAssertEqual(saved.tunnelMode, .quick)
+        XCTAssertEqual(saved.configuredTunnelDNSHostname, "")
+    }
+
+    func testOwnDomainUsesUsersHostnameNotNeoOwnersMCP() throws {
+        let fresh = NeoYDeploymentSettings()
+        XCTAssertThrowsError(try fresh.applyingRemoteAddress(.named, hostname: "", enabled: true))
+        let named = try fresh.applyingRemoteAddress(.named, hostname: "alice.example.com", enabled: true)
+        XCTAssertEqual(named.publicMCPURL, "https://alice.example.com/mcp")
+        let yaml = try NeoYTunnelRuntime.namedTunnelConfiguration(
+            tunnelID: "alice-tunnel", credentials: "/tmp/alice.json", settings: named)
+        XCTAssertTrue(yaml.contains("hostname: alice.example.com"))
+        XCTAssertFalse(yaml.contains("neo.qili2.com"))
+    }
+
     func testAIConnectorNameDefaultsAndPersists() throws {
         let existing = try JSONEncoder().encode(NeoYDeploymentSettings())
         var oldFields = try XCTUnwrap(JSONSerialization.jsonObject(with: existing) as? [String: Any])

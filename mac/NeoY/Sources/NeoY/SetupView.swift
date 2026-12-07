@@ -593,6 +593,20 @@ final class NeoYSetupModel: ObservableObject {
         } catch { result = error.localizedDescription }
     }
 
+    func signInCloudflare() {
+        guard !isBusy else { return }
+        isBusy = true
+        result = "Complete the Cloudflare sign-in in your browser. Your domain must be in your Cloudflare account."
+        Task {
+            do {
+                try await NeoYCloudflaredDependency.signIn()
+                result = "Cloudflare account connected. Enter your hostname and click Apply."
+                NotificationCenter.default.post(name: .neoYDeploymentSettingsChanged, object: nil)
+            } catch { result = error.localizedDescription }
+            isBusy = false
+        }
+    }
+
     func applyHostname() {
         remoteMode = .ownDomain
         applyRemoteMode()
@@ -713,7 +727,7 @@ final class NeoYSetupModel: ObservableObject {
             result = "Preparing Neo. Continue in the WebHelm browser tab when it opens."
             Task.detached { [weak self] in
                 let message: String
-                do { message = try NeoConnectAI.run() }
+                do { message = try await NeoConnectAI.run() }
                 catch { message = error.localizedDescription }
                 await MainActor.run {
                     self?.result = message
@@ -966,7 +980,7 @@ struct NeoYSetupView: View {
                     .pickerStyle(.segmented)
 
                     if model.remoteMode == .temporary {
-                        Text("No domain is required. The public address can change after Neo or the tunnel restarts, so the MCP app may need to be reconfigured.")
+                        Text("No Cloudflare account or domain required. This temporary address changes after tunnel restarts, may need AI reconnection, and is not guaranteed for long-lived MCP traffic.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -974,6 +988,8 @@ struct NeoYSetupView: View {
                         Text("Use a hostname managed by your Cloudflare account. Once configured, this address remains stable across restarts.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Button("Sign in to Cloudflare") { model.signInCloudflare() }
+                            .disabled(model.isBusy)
                     }
 
                     HStack {

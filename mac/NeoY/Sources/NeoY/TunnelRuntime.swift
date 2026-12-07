@@ -41,18 +41,20 @@ final class NeoYTunnelRuntime {
         stopProcess(removePublicURL: true)
 
         guard enabled, settings.tunnelMode != .off else { return }
-        guard let executable = Self.cloudflaredExecutable() else {
-            NSLog("Neo tunnel unavailable: cloudflared not found")
-            return
-        }
-
         do {
+            // Clean installs do not need Homebrew, a Cloudflare account, or
+            // a preinstalled cloudflared. Downloads are SHA-256 pinned.
+            let executable = try await NeoYCloudflaredDependency.ensureExecutable()
+            guard enabled == desiredEnabled, settings == desiredSettings else { return }
             let arguments: [String]
             switch settings.tunnelMode {
             case .off:
                 return
             case .quick:
-                arguments = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(settings.mcpPort)"]
+                // /dev/null prevents an unrelated ~/.cloudflared/config.yml from
+                // changing Quick Tunnel behavior (or requiring account login).
+                arguments = ["tunnel", "--no-autoupdate", "--config", "/dev/null",
+                             "--url", "http://127.0.0.1:\(settings.mcpPort)"]
             case .named:
                 arguments = try await prepareNamedTunnel(executable: executable, settings: settings)
                 try writePublicURL("https://\(settings.publicHostname)")
@@ -362,15 +364,6 @@ final class NeoYTunnelRuntime {
         let digest = SHA256.hash(data: Data(hostname.lowercased().utf8))
             .map { String(format: "%02x", $0) }.joined().prefix(8)
         return "neoy-\(slug)-\(digest)"
-    }
-
-    nonisolated private static func cloudflaredExecutable() -> URL? {
-        let environment = NeoYProcessEnvironment.childEnvironment()
-        var candidates = (environment["PATH"] ?? "").split(separator: ":")
-            .map { URL(fileURLWithPath: String($0)).appendingPathComponent("cloudflared") }
-        candidates += ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared", "/usr/bin/cloudflared"]
-            .map { URL(fileURLWithPath: $0) }
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
     nonisolated private static func run(executable: URL, arguments: [String]) async throws

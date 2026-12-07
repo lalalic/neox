@@ -38,6 +38,43 @@ The installer is for a clean
 install or an intentional NeoY upgrade; inspect it before using it on a Mac
 that already runs NeoY or legacy services.
 
+## Remote MCP after the app is installed
+
+The **Remote** setup tab supports two independent, per-user routes. Neither
+route passes MCP requests through a Neo-owned relay or through the owner's
+`neo.qili2.com/mcp` endpoint. Public MCP access remains protected by local
+Neo OAuth approval.
+
+- **Temporary (no Cloudflare account, no domain):** Enable Remote MCP, select
+  Temporary, then use the issued `https://<random>.trycloudflare.com/mcp`
+  endpoint. Neo downloads Cloudflare's pinned macOS `cloudflared` binary when
+  one is not already installed. The official archive is verified against a
+  fixed SHA-256 checksum before any executable is launched; Homebrew and a
+  Cloudflare login are not prerequisites for this route. It remains a
+  short-lived connection: the URL changes whenever the tunnel is recreated;
+  Cloudflare does not guarantee uptime or support SSE for Quick Tunnels. Neo
+  MCP serves ordinary JSON responses, but each AI provider's full OAuth and
+  tool-calling path must be tested before claiming it supported.
+- **Own Domain (user Cloudflare account + hostname):** Click **Sign in to
+  Cloudflare** and approve the domain in the browser; enter the desired hostname
+  in Neo and Apply. Neo creates/runs a named tunnel in **the user's own**
+  Cloudflare account. The hostname must be managed by that account. The
+  URL remains stable across tunnel restarts and is independent of
+  `neo.qili2.com`. An arbitrary custom domain outside Cloudflare DNS is not
+  supported by this named-tunnel setup.
+
+The **Connect your AI** coordinator now checks public OAuth metadata for an
+exact resource/issuer match before opening the AI platform. A stale Quick
+Tunnel URL or a misrouted custom domain fails closed. It then verifies a real
+remote Neo shell invocation through the user's selected AI connection. A
+working tunnel alone is not evidence of AI connector authorization.
+
+These runtime changes remove the requirement to preinstall `cloudflared`;
+**they do not remove the separate Node.js/npm, CLI and WebHelm requirements**
+for source builds or the automated Connect your AI action. A truly standalone
+public app installer and verified clean-user platform E2E are separate release
+gates.
+
 ## Copyable instruction for local Codex
 
 Paste this into Codex on the intended Mac, then complete the approval handoffs
@@ -96,3 +133,10 @@ for the current eligibility and creation flow.
 ChatGPT login, workspace administration, and the Neo OAuth approval are explicit
 human handoffs. NeoY remains the authenticated public gateway and MCP capability
 host; the installer does not add a second externally reachable authority.
+
+Compatibility note: official `cloudflared` 2026.12.0 binaries require macOS
+15 or newer. Neo pins that version for macOS 15+ and pins the tested
+2025.11.1 release for macOS 14; the older client has shorter remaining vendor
+support and should be updated once Cloudflare publishes a compatible release.
+The macOS 11 network-only fixture on home98 cannot substitute for macOS 14+
+Neo.app integration coverage.
