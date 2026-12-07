@@ -108,8 +108,20 @@ enum NeoRequiredSkillServices {
         try run(ensurePM2().path, arguments)
     }
 
+    // Cold-starting PM2 may print '[PM2] Spawning PM2 daemon' on stdout,
+    // which is not JSON. Prime exactly one user-owned daemon through `ping`
+    // first; serialize this readback so concurrent initial app observers do
+    // not race to create two PM2 Gods on the same Unix socket.
+    private static let inventoryStartupLock = NSLock()
+    static func pm2Inventory() throws -> String {
+        inventoryStartupLock.lock()
+        defer { inventoryStartupLock.unlock() }
+        _ = try pm2(["ping"])
+        return try pm2(["jlist"])
+    }
+
     private static func records() throws -> [[String: Any]] {
-        let data = Data(try pm2(["jlist"]).utf8)
+        let data = Data(try pm2Inventory().utf8)
         guard let entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw NSError(domain: "NeoSkillServices", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "Invalid PM2 status inventory"])
