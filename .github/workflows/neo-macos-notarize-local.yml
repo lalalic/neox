@@ -40,11 +40,11 @@ jobs:
           DMG="Neo-${VERSION}-macos.dmg"
           echo "NEO_DMG=$DMG" >> "$GITHUB_ENV"
           test -n "$APPLE_KEY" && test -n "$APPLE_KEY_ID" && test -n "$APPLE_ISSUER" && test -n "$EXPECTED_TEAM_ID"
-          gh release view "$RELEASE_TAG" --json isDraft,assets,tagName > "$RUNNER_TEMP/release-state.json"
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,tagName > "$RUNNER_TEMP/release-state.json"
           node -e 'const d=require(process.argv[1]);const f=process.argv[2];if(!d.isDraft||!d.assets.some(x=>x.name===f)||!d.assets.some(x=>x.name==="SHA256SUMS")||!d.assets.some(x=>x.name==="release.json"))process.exit(2)' "$RUNNER_TEMP/release-state.json" "$DMG"
           mkdir -p "$RUNNER_TEMP/local-neo"
           cd "$RUNNER_TEMP/local-neo"
-          gh release download "$RELEASE_TAG" --pattern "$DMG" --pattern SHA256SUMS --pattern release.json
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --pattern "$DMG" --pattern SHA256SUMS --pattern release.json
           shasum -a 256 -c SHA256SUMS
           node -e 'const j=require(process.argv[1]);if(j.version!==process.argv[2]||j.file!==process.argv[3]||j.bundleId!=="com.neox.neoy"||j.notarized!==false)process.exit(3)' "$RUNNER_TEMP/local-neo/release.json" "$VERSION" "$DMG"
 
@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/local-neo"
-          gh release view "$RELEASE_TAG" --json isDraft | node -e 'if(!JSON.parse(require("fs").readFileSync(0,"utf8")).isDraft)process.exit(3)'
-          gh release upload "$RELEASE_TAG" "$NEO_DMG" SHA256SUMS release.json --clobber
-          gh release edit "$RELEASE_TAG" --draft=false --title "Neo $NEO_VERSION" --notes "Locally compiled macOS 11+ Universal Neo.app. Developer ID signed on the owner's Mac, Apple notarized and stapled in the protected release environment. Download SHA256SUMS and verify the DMG before installation."
-          gh release view "$RELEASE_TAG" --json isDraft,assets,url | node -e 'let j=JSON.parse(require("fs").readFileSync(0,"utf8"));if(j.isDraft||!j.assets.some(x=>x.name===process.argv[1])||j.assets.length<3)process.exit(3);console.log("PUBLIC_NOTARIZED_RELEASE",j.url,j.assets.map(x=>x.name))' "$NEO_DMG"
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft | node -e 'if(!JSON.parse(require("fs").readFileSync(0,"utf8")).isDraft)process.exit(3)'
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" "$NEO_DMG" SHA256SUMS release.json --clobber
+          gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --draft=false --title "Neo $NEO_VERSION" --notes "Locally compiled macOS 11+ Universal Neo.app. Developer ID signed on the owner's Mac, Apple notarized and stapled in the protected release environment. Download SHA256SUMS and verify the DMG before installation."
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url | node -e 'let j=JSON.parse(require("fs").readFileSync(0,"utf8"));if(j.isDraft||!j.assets.some(x=>x.name===process.argv[1])||j.assets.length<3)process.exit(3);console.log("PUBLIC_NOTARIZED_RELEASE",j.url,j.assets.map(x=>x.name))' "$NEO_DMG"
