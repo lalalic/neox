@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff,requiresURLReviewBeforeProbe} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('menu directly selects exact declared platform without a second selection page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z']){
   assert.equal(requestedPlatform(p),p);
@@ -86,6 +86,14 @@ test('native read canonicalizes Skill paths and rejects escape, non-docs and unr
  }finally{await fs.rm(d,{recursive:true,force:true})}
 });
 
+test('current Official Action requests URL review without changing binary status',()=>{
+ assert.equal(requiresURLReviewBeforeProbe({status:'probe_required',phase:'probe',url_review_required:true,message:'Update MCP URL'}),true);
+ for(const value of [
+  {status:'probe_required',phase:'probe'},
+  {status:'probe_required',phase:'probe',url_review_required:false,message:'old'},
+  {status:'waiting_user',phase:'connector',url_review_required:true,message:'old'},
+  null])assert.equal(requiresURLReviewBeforeProbe(value),false);
+});
 test('updated MCP URL handoff still requires actual remote tool proof',()=>{
  assert.equal(needsFinalProbeAfterHandoff({status:'waiting_user',phase:'connector'}),true);
  for(const result of [

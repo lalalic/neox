@@ -44,6 +44,10 @@ function endpoint(raw){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||u.port)throw Error('Expected public HTTPS Neo MCP URL.');
  return u.href;
 }
+export function requiresURLReviewBeforeProbe(result){
+ return result?.status==='probe_required' && result?.phase==='probe' &&
+  result?.url_review_required===true && typeof result?.message==='string';
+}
 export function needsFinalProbeAfterHandoff(result){
  // A user-reviewed existing connector URL or newly created connector must
  // be verified by the real remote Neo tool call. Do not equate user Resume
@@ -138,7 +142,13 @@ async function main(){
    result=response.result?.value??response.value;
    if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
    if(result?.status==='unsupported')throw Error(result.message);
-   if(result?.status==='probe_required')break;
+   if(result?.status==='probe_required'){
+    // New Official setup-neo Actions can request a one-time review of an
+    // existing connector's URL. The old Neo.app contract still sees the
+    // same probe_required receipt and remains backward compatible.
+    if(requiresURLReviewBeforeProbe(result))await userWait(sid,result.message);
+    break;
+   }
    if(result?.status!=='waiting_user')throw Error('Unexpected setup Action receipt.');
    await userWait(sid,result.message);
    if(needsFinalProbeAfterHandoff(result)){
