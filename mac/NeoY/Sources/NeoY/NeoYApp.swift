@@ -6,8 +6,9 @@ import SwiftUI
 struct NeoYApp: App {
     @NSApplicationDelegateAdaptor(NeoYAppDelegate.self) private var appDelegate
 
-    // Big Sur has no MenuBarExtra. Native NSStatusItem below keeps the app
-    // resident in the menu bar while this minimal scene stays hidden.
+    // SceneBuilder cannot conditionally construct MenuBarExtra with macOS 11
+    // as the deployment target. The AppKit NSStatusItem below is the shared
+    // menu bar surface on all supported releases.
     var body: some Scene {
         Settings { EmptyView() }
     }
@@ -68,10 +69,20 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func configureLegacyStatusMenu() {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.title = "Neo"
+        if let image = NSImage(named: "NeoStatusBadge") {
+            image.size = NSSize(width: 26, height: 16)
+            status.button?.image = image
+            status.button?.imagePosition = .imageOnly
+        } else {
+            status.button?.title = "Neo"
+        }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Listen & Talk…", action: #selector(showVoiceFromMenu), keyEquivalent: ""))
+        let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
+            .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
+        if availableVoice?.showsVoice != false, #available(macOS 14.0, *) {
+            menu.addItem(NSMenuItem(title: "Listen & Talk…", action: #selector(showVoiceFromMenu), keyEquivalent: ""))
+        }
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Neo", action: #selector(quitFromMenu), keyEquivalent: ""))
         for item in menu.items { item.target = self }

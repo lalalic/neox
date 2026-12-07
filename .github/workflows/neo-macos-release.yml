@@ -17,6 +17,9 @@ jobs:
   macos:
     runs-on: macos-26
     environment: macos-release
+    env:
+      # Intel helpers built with newer macOS SDKs must still run on Big Sur.
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +76,12 @@ jobs:
           test -x "$RUNNER_TEMP/neo-rust-helpers/neoy-file-server"
           test -x "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust"
           lipo "$RUNNER_TEMP/neo-rust-helpers/neo-cluster-rust" -verify_arch arm64 x86_64
+          # Fail the public release if any Intel helper silently targets macOS
+          # newer than the declared 11.0 app deployment minimum.
+          for helper in neoy-core-rust neoy-file-server neo-cluster-rust; do
+            minimum=$(xcrun vtool -arch x86_64 -show-build "$RUNNER_TEMP/neo-rust-helpers/$helper" | awk '/minos/ {print $2;exit}')
+            test "$minimum" = '11.0' || { echo "Unexpected $helper Intel minimum macOS $minimum"; exit 1; }
+          done
           test "$("$RUNNER_TEMP/neo-rust-helpers/neoy-core-rust" --version)" = "$(grep -E '^version = ' CoreRust/Cargo.toml | head -1 | cut -d'"' -f2)"
           lipo "$RUNNER_TEMP/neo-build/Build/Products/Release/NeoY.app/Contents/MacOS/NeoY" -verify_arch arm64 x86_64
       - name: Import Developer ID and notarization credentials
