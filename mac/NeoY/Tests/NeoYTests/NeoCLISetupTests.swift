@@ -420,6 +420,30 @@ final class NeoCLISetupTests: XCTestCase {
         XCTAssertEqual(NeoCLISetup.managedSkillSources["markcut"], "lalalic/markcut")
     }
 
+    func testServiceManagerLauncherRepairsOnlyKnownManagedNpmSymlink() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("neo-serviceman-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let skill = root.appendingPathComponent(".agents/skills/daemon-service-manage/bin/serviceman.mjs")
+        try fm.createDirectory(at: skill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\necho manager\n".write(to: skill, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: skill.path)
+        let link = root.appendingPathComponent(".local/bin/serviceman")
+        try fm.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(try NeoCLISetup.ensureServiceManagerCLI(home: root))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.path), skill.path)
+        let legacy = root.appendingPathComponent(".local/lib/node_modules/@lalalic/neo/skills/daemon-service-manage/bin/serviceman.mjs")
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: legacy)
+        XCTAssertTrue(try NeoCLISetup.ensureServiceManagerCLI(home: root))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.path), skill.path)
+        try fm.removeItem(at: link)
+        let foreign = root.appendingPathComponent("unmanaged/serviceman")
+        try fm.createSymbolicLink(at: link, withDestinationURL: foreign)
+        XCTAssertFalse(try NeoCLISetup.ensureServiceManagerCLI(home: root))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.path), foreign.path)
+    }
+
     func testTrackedMissingGlobalSkillNeverCountsAsInstalled() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("neo-skill-install-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

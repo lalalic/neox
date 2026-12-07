@@ -122,7 +122,14 @@ and accepts a brief catalog-indexing delay before final readback. `npx skills` m
 tracked-but-missing records after cleanup; the actual SKILL.md on disk is the
 installation proof. Node toolchain resolution prefers user-local Node 22+
 so a legacy system Node 18 cannot break Skill setup, and CLI installs must
-not require root access to `/usr/local/lib/node_modules`.
+not require root access to `/usr/local/lib/node_modules`. After installing the
+`daemon-service-manage` Skill, Neo.app replaces **only the known managed old
+npm `serviceman` symlink** with the Skill-owned script. The old npm script
+silently exits with status zero through its symlink; allowing it to run is a
+false-positive service lifecycle result. Custom user-managed launchers are
+preserved. Events Bus itself owns compatible, SHA256-pinned NATS provisioning
+before registering PM2 services; Neo.app must not hardcode a Homebrew NATS
+path or substitute a second service manager.
 
 The `@lalalic/neo@1.0.2` published CLI currently does **not** implement
 `neo bootstrap` from the current source Harness. This remains an explicit

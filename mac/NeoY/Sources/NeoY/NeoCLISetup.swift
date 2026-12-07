@@ -170,12 +170,52 @@ enum NeoCLISetup {
     /// WebHelm owns its browser daemon; initialize it through its public CLI.
     /// Authentication/Chrome Store approvals remain explicitly interactive.
     static func setupInstalledSkills(_ names: Set<String>) throws -> String {
+        if names.contains("daemon-service-manage") {
+            _ = try ensureServiceManagerCLI()
+        }
         guard names.contains("webhelm") else {
             return names.isEmpty ? "No Tool Skill dependencies" :
                 "Installed required Skills: \(names.sorted().joined(separator: ", "))"
         }
         try setupWebhelm()
         return "Installed required Skills: \(names.sorted().joined(separator: ", ")); WebHelm healthy"
+    }
+
+    /// Old @lalalic/neo npm releases link `serviceman` to a script whose
+    /// main guard silently skips execution through a symlink. The updated
+    /// daemon-service-manage Skill fixes that guard and owns the lifecycle.
+    /// Replace *only* this recognized legacy managed link, never another
+    /// user's executable/alias, so first-run Services cannot falsely succeed.
+    static func ensureServiceManagerCLI(home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> Bool {
+        let manager = home.appendingPathComponent(".agents/skills/daemon-service-manage/bin/serviceman.mjs")
+        guard FileManager.default.isExecutableFile(atPath: manager.path) else {
+            throw NSError(domain: "NeoSkillDependency", code: 9,
+                userInfo: [NSLocalizedDescriptionKey: "Missing daemon-service-manage Skill service manager"])
+        }
+        let directory = home.appendingPathComponent(".local/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let link = directory.appendingPathComponent("serviceman")
+        let fm = FileManager.default
+        if let target = try? fm.destinationOfSymbolicLink(atPath: link.path) {
+            let resolved = URL(fileURLWithPath: target, relativeTo: directory).standardizedFileURL
+            if resolved.path == manager.standardizedFileURL.path { return true }
+            let ownedLegacy = home.appendingPathComponent(
+                ".local/lib/node_modules/@lalalic/neo/skills/daemon-service-manage/bin/serviceman.mjs")
+            guard resolved.path == ownedLegacy.standardizedFileURL.path else { return false }
+            let temporary = directory.appendingPathComponent(".serviceman-\(UUID().uuidString)")
+            try fm.createSymbolicLink(at: temporary, withDestinationURL: manager)
+            defer { try? fm.removeItem(at: temporary) }
+            // Rename atomically: never leave a running service manager without
+            // its command while the native app repairs an old managed link.
+            guard rename(temporary.path, link.path) == 0 else {
+                throw NSError(domain: "NeoSkillDependency", code: 10,
+                    userInfo: [NSLocalizedDescriptionKey: "Unable to upgrade managed serviceman link"])
+            }
+            return true
+        }
+        guard !fm.fileExists(atPath: link.path) else { return false }
+        try fm.createSymbolicLink(at: link, withDestinationURL: manager)
+        return true
     }
 
     /// The CLI data channel is stdout only. Warnings on stderr must never corrupt
