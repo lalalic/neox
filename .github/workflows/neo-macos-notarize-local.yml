@@ -1,0 +1,118 @@
+name: Notarize locally built Neo DMG
+
+# Neo.app is compiled and Developer-ID signed on the owner's Mac, then the
+# signed DMG is uploaded to an unpublished GitHub draft release. This workflow
+# only submits *those exact bytes* to Apple, staples, verifies and publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing neo-vX.Y.Z draft release containing locally built signed DMG
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notarize-local-neo-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  notarize:
+    runs-on: macos-26
+    environment: macos-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      APPLE_KEY: ${{ secrets.ASC_API_KEY }}
+      APPLE_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      APPLE_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+      EXPECTED_TEAM_ID: ${{ secrets.NEO_APPLE_TEAM_ID }}
+    steps:
+      - name: Download only the owner's draft release artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^neo-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          VERSION="${RELEASE_TAG#neo-v}"
+          echo "NEO_VERSION=$VERSION" >> "$GITHUB_ENV"
+          DMG="Neo-${VERSION}-macos.dmg"
+          echo "NEO_DMG=$DMG" >> "$GITHUB_ENV"
+          test -n "$APPLE_KEY" && test -n "$APPLE_KEY_ID" && test -n "$APPLE_ISSUER" && test -n "$EXPECTED_TEAM_ID"
+          gh release view "$RELEASE_TAG" --json isDraft,assets,tagName > "$RUNNER_TEMP/release-state.json"
+          node -e 'const d=require(process.argv[1]);const f=process.argv[2];if(!d.isDraft||!d.assets.some(x=>x.name===f)||!d.assets.some(x=>x.name==="SHA256SUMS")||!d.assets.some(x=>x.name==="release.json"))process.exit(2)' "$RUNNER_TEMP/release-state.json" "$DMG"
+          mkdir -p "$RUNNER_TEMP/local-neo"
+          cd "$RUNNER_TEMP/local-neo"
+          gh release download "$RELEASE_TAG" --pattern "$DMG" --pattern SHA256SUMS --pattern release.json
+          shasum -a 256 -c SHA256SUMS
+          node -e 'const j=require(process.argv[1]);if(j.version!==process.argv[2]||j.file!==process.argv[3]||j.bundleId!=="com.neox.neoy"||j.notarized!==false)process.exit(3)' "$RUNNER_TEMP/local-neo/release.json" "$VERSION" "$DMG"
+
+      - name: Verify Developer ID signed universal macOS 11 app from local DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG="$RUNNER_TEMP/local-neo/$NEO_DMG"
+          MOUNT="$RUNNER_TEMP/neo-local-mount"
+          mkdir -p "$MOUNT"
+          hdiutil attach "$DMG" -mountpoint "$MOUNT" -readonly -nobrowse -quiet
+          trap 'hdiutil detach "$MOUNT" -quiet >/dev/null 2>&1 || true' EXIT
+          APP="$MOUNT/Neo.app"
+          codesign --verify --deep --strict "$APP"
+          TEAM=$(codesign -dv --verbose=4 "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)
+          test "$TEAM" = "$EXPECTED_TEAM_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$NEO_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Contents/Info.plist")" = 'com.neox.neoy'
+          lipo "$APP/Contents/MacOS/NeoY" -verify_arch arm64 x86_64
+          lipo "$APP/Contents/Resources/NeoHarness/bin/neo" -verify_arch arm64 x86_64
+          for helper in neoy-core-rust neoy-file-server neo-cluster-rust; do
+            codesign --verify --strict "$APP/Contents/Resources/$helper"
+            lipo "$APP/Contents/Resources/$helper" -verify_arch arm64 x86_64
+            test "$(xcrun vtool -arch x86_64 -show-build "$APP/Contents/Resources/$helper" | awk '/minos/{print $2;exit}')" = '11.0'
+          done
+          hdiutil detach "$MOUNT" -quiet
+          trap - EXIT
+          echo 'LOCAL_SIGNED_UNIVERSAL_APP_ACCEPTED'
+
+      - name: Apple notarize and staple original locally compiled DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_KEY="$RUNNER_TEMP/notary-auth-key.p8"
+          printf '%s' "$APPLE_KEY" > "$AUTH_KEY"
+          chmod 600 "$AUTH_KEY"
+          trap 'rm -f "$AUTH_KEY"' EXIT
+          DMG="$RUNNER_TEMP/local-neo/$NEO_DMG"
+          xcrun notarytool submit "$DMG" --key "$AUTH_KEY" --key-id "$APPLE_KEY_ID" --issuer "$APPLE_ISSUER" --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          rm -f "$AUTH_KEY"
+          trap - EXIT
+          echo 'APPLE_NOTARIZED_STAPLED_LOCAL_DMG'
+
+      - name: Gatekeeper recheck and regenerate exact stapled-DMG SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/local-neo"
+          MOUNT="$RUNNER_TEMP/neo-local-mount"
+          hdiutil attach "$NEO_DMG" -mountpoint "$MOUNT" -readonly -nobrowse -quiet
+          trap 'hdiutil detach "$MOUNT" -quiet >/dev/null 2>&1 || true' EXIT
+          spctl --assess --type execute --verbose=2 "$MOUNT/Neo.app"
+          codesign --verify --deep --strict "$MOUNT/Neo.app"
+          hdiutil detach "$MOUNT" -quiet
+          trap - EXIT
+          shasum -a 256 "$NEO_DMG" > SHA256SUMS
+          SHA=$(shasum -a 256 "$NEO_DMG" | awk '{print $1}')
+          node -e 'const fs=require("fs");const p="release.json";const j=JSON.parse(fs.readFileSync(p));j.sha256=process.argv[1];j.notarized=true;fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n")' "$SHA"
+          shasum -a 256 -c SHA256SUMS
+
+      - name: Replace draft assets with notarized local DMG and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/local-neo"
+          gh release view "$RELEASE_TAG" --json isDraft | node -e 'if(!JSON.parse(require("fs").readFileSync(0,"utf8")).isDraft)process.exit(3)'
+          gh release upload "$RELEASE_TAG" "$NEO_DMG" SHA256SUMS release.json --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --title "Neo $NEO_VERSION" --notes "Locally compiled macOS 11+ Universal Neo.app. Developer ID signed on the owner's Mac, Apple notarized and stapled in the protected release environment. Download SHA256SUMS and verify the DMG before installation."
+          gh release view "$RELEASE_TAG" --json isDraft,assets,url | node -e 'let j=JSON.parse(require("fs").readFileSync(0,"utf8"));if(j.isDraft||!j.assets.some(x=>x.name===process.argv[1])||j.assets.length<3)process.exit(3);console.log("PUBLIC_NOTARIZED_RELEASE",j.url,j.assets.map(x=>x.name))' "$NEO_DMG"
