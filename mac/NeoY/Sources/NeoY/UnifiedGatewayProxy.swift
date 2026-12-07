@@ -290,10 +290,135 @@ private final class UnifiedGatewayNoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+/// macOS 11's URLSession streaming adapter. Unlike `data(for:)`, this does
+/// not buffer a long-lived SSE response. Every callback suspends the upstream
+/// task until its bytes have been acknowledged by NWConnection, preserving
+/// ordered delivery and bounding transient memory to one network chunk.
+private final class UnifiedGatewayLegacyStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let connection: NWConnection
+    private let streaming: Bool
+    private let lock = NSLock()
+    private var session: URLSession?
+    private var dataTask: URLSessionDataTask?
+    private var completion: CheckedContinuation<Void, Error>?
+    private var settled = false
+    private var sentHeaders = false
+
+    init(connection: NWConnection, streaming: Bool) {
+        self.connection = connection
+        self.streaming = streaming
+    }
+
+    var headersSent: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return sentHeaders
+    }
+
+    func run(_ request: URLRequest, configuration: URLSessionConfiguration) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if settled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                completion = continuation
+                let queue = OperationQueue()
+                queue.maxConcurrentOperationCount = 1
+                let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+                self.session = session
+                let task = session.dataTask(with: request)
+                dataTask = task
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: { [weak self] in
+            self?.finish(.failure(CancellationError()))
+        }
+    }
+
+    private func finish(_ value: Result<Void, Error>) {
+        lock.lock()
+        guard !settled else { lock.unlock(); return }
+        settled = true
+        let continuation = completion
+        completion = nil
+        let task = dataTask
+        let session = session
+        dataTask = nil
+        self.session = nil
+        lock.unlock()
+        task?.cancel()
+        session?.invalidateAndCancel()
+        continuation?.resume(with: value)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        // Never forward local Models bearer credentials to a redirect target.
+        completionHandler(nil)
+    }
+
+    private func markHeadersSent() {
+        lock.lock(); defer { lock.unlock() }
+        sentHeaders = true
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            finish(.failure(URLError(.badServerResponse)))
+            return
+        }
+        connection.send(content: UnifiedGatewayStream.header(
+            status: http.statusCode,
+            contentType: http.value(forHTTPHeaderField: "Content-Type"),
+            streaming: streaming), completion: .contentProcessed { [weak self] error in
+                if let error {
+                    completionHandler(.cancel)
+                    self?.finish(.failure(error))
+                } else {
+                    self?.markHeadersSent()
+                    completionHandler(.allow)
+                }
+            })
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !data.isEmpty else { return }
+        // The URLSession delegate queue is private and serial. Waiting here
+        // gives a bounded, ordered send: the next callback cannot overtake
+        // this chunk or the terminal transfer-encoding marker.
+        let acknowledged = DispatchSemaphore(value: 0)
+        connection.send(content: UnifiedGatewayStream.packet(data),
+                        completion: .contentProcessed { [weak self] error in
+            if let error { self?.finish(.failure(error)) }
+            acknowledged.signal()
+        })
+        if acknowledged.wait(timeout: .now() + 60) == .timedOut {
+            finish(.failure(URLError(.timedOut)))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { finish(.failure(error)); return }
+        connection.send(content: Data("0\r\n\r\n".utf8),
+                        completion: .contentProcessed { [weak self] error in
+            if let error { self?.finish(.failure(error)) }
+            else { self?.finish(.success(())) }
+        })
+    }
+}
+
 /// Sends each upstream chunk on completion before reading the next one; this
 /// provides real backpressure rather than buffer-then-sendHTTP behavior.
 enum UnifiedGatewayStream {
-    private static func send(_ data: Data, _ connection: NWConnection) async throws {
+    fileprivate static func send(_ data: Data, _ connection: NWConnection) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error {continuation.resume(throwing: error)}
@@ -301,12 +426,12 @@ enum UnifiedGatewayStream {
             })
         }
     }
-    private static func packet(_ data: Data) -> Data {
+    fileprivate static func packet(_ data: Data) -> Data {
         var output=Data(String(data.count,radix:16).utf8)
         output.append(Data("\r\n".utf8));output.append(data);output.append(Data("\r\n".utf8))
         return output
     }
-    private static func header(status: Int, contentType: String?, streaming: Bool) -> Data {
+    fileprivate static func header(status: Int, contentType: String?, streaming: Bool) -> Data {
         var lines=["HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status))",
                    "Transfer-Encoding: chunked", "Connection: close", "Cache-Control: no-store",
                    "X-Content-Type-Options: nosniff", "X-Frame-Options: DENY"]
@@ -354,23 +479,18 @@ enum UnifiedGatewayStream {
             config.timeoutIntervalForResource=target.streaming ? 3600 : 120
             config.httpShouldSetCookies=false
             config.urlCache=nil
-            let session=URLSession(configuration:config,delegate:UnifiedGatewayNoRedirect(),delegateQueue:nil)
-            defer {session.invalidateAndCancel()}
-            // URLSession.AsyncBytes needs macOS 12. Preserve ordinary proxy
-            // requests on Big Sur; disable only the SSE/streaming routes.
             if #unavailable(macOS 12.0) {
-                guard !target.streaming else { throw URLError(.unsupportedURL) }
-                let (bodyData, response) = try await session.data(for: req)
-                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                try await send(header(status: http.statusCode,
-                                      contentType: http.value(forHTTPHeaderField: "Content-Type"),
-                                      streaming: false), connection)
-                headersSent = true
-                if !bodyData.isEmpty { try await send(packet(bodyData), connection) }
-                try await send(Data("0\r\n\r\n".utf8), connection)
+                let legacy = UnifiedGatewayLegacyStream(connection: connection, streaming: target.streaming)
+                do { try await legacy.run(req, configuration: config) }
+                catch {
+                    headersSent = legacy.headersSent
+                    throw error
+                }
                 connection.cancel()
                 return
             }
+            let session=URLSession(configuration:config,delegate:UnifiedGatewayNoRedirect(),delegateQueue:nil)
+            defer {session.invalidateAndCancel()}
             guard #available(macOS 12.0, *) else { throw URLError(.unsupportedURL) }
             let (bytes,response)=try await session.bytes(for:req)
             guard let http=response as? HTTPURLResponse else {throw URLError(.badServerResponse)}
