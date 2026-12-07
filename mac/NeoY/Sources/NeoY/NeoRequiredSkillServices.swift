@@ -80,8 +80,36 @@ enum NeoRequiredSkillServices {
         return response
     }
 
+    /// First-run PM2 starts a daemon. Running concurrent `npx pm2 jlist`
+    /// calls can fork multiple PM2 Gods against the same Unix socket; use a
+    /// single installed user-local binary throughout the Skill lifecycle.
+    static let pm2Version = "7.0.4"
+    static func pm2Executable(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent(".local/bin/pm2")
+    }
+
+    private static func ensurePM2() throws -> URL {
+        let cli = pm2Executable()
+        if FileManager.default.isExecutableFile(atPath: cli.path) { return cli }
+        guard NeoCLISetup.nodeBinDirectory() != nil else { throw NSError(
+            domain: "NeoSkillServices", code: 15,
+            userInfo: [NSLocalizedDescriptionKey: "Node.js 22 is required for PM2 installation"]) }
+        let prefix = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local")
+        _ = try run("npm", ["install", "--global", "--prefix", prefix.path,
+                            "pm2@\(pm2Version)", "--ignore-scripts", "--no-audit", "--no-fund"],
+                    timeout: 120)
+        guard FileManager.default.isExecutableFile(atPath: cli.path) else { throw NSError(
+            domain: "NeoSkillServices", code: 16,
+            userInfo: [NSLocalizedDescriptionKey: "PM2 installation did not create its CLI"]) }
+        return cli
+    }
+
+    private static func pm2(_ arguments: [String]) throws -> String {
+        try run(ensurePM2().path, arguments)
+    }
+
     private static func records() throws -> [[String: Any]] {
-        let data = Data(try run("npx", ["--yes", "pm2", "jlist"]).utf8)
+        let data = Data(try pm2(["jlist"]).utf8)
         guard let entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw NSError(domain: "NeoSkillServices", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "Invalid PM2 status inventory"])
@@ -168,7 +196,7 @@ enum NeoRequiredSkillServices {
                             "Unexpected legacy events-bus service; migration refused"])
         }
         let wasOnline = environment["status"] as? String == "online"
-        if wasOnline { _ = try run("npx", ["--yes", "pm2", "stop", "events-bus-service"]) }
+        if wasOnline { _ = try pm2(["stop", "events-bus-service"]) }
         do {
             try setup(owner)
             guard try states()["events-bus/history"] == "online" else {
@@ -176,7 +204,7 @@ enum NeoRequiredSkillServices {
                               userInfo: [NSLocalizedDescriptionKey:
                                 "Namespaced history service failed startup"])
             }
-            _ = try run("npx", ["--yes", "pm2", "delete", "events-bus-service"])
+            _ = try pm2(["delete", "events-bus-service"])
             // Old, failed NATS registration may be removed only when it is
             // certainly the same legacy binary and the namespaced NATS is online.
             if try states()["events-bus/nats"] == "online",
@@ -184,13 +212,13 @@ enum NeoRequiredSkillServices {
                let pm = old["pm2_env"] as? [String: Any],
                pm["status"] as? String == "errored",
                (pm["pm_exec_path"] as? String)?.hasSuffix("/nats-server") == true {
-                _ = try run("npx", ["--yes", "pm2", "delete", "events-bus"])
+                _ = try pm2(["delete", "events-bus"])
             }
         } catch {
             if (try? states()["events-bus/history"]) != nil {
-                _ = try? run("npx", ["--yes", "pm2", "delete", "events-bus/history"])
+                _ = try? pm2(["delete", "events-bus/history"])
             }
-            if wasOnline { _ = try? run("npx", ["--yes", "pm2", "restart", "events-bus-service"]) }
+            if wasOnline { _ = try? pm2(["restart", "events-bus-service"]) }
             throw error
         }
     }
@@ -223,7 +251,7 @@ enum NeoRequiredSkillServices {
                                   userInfo: [NSLocalizedDescriptionKey:
                                     "Refusing to migrate \(id): owner setup does not declare @latest"])
                 }
-                _ = try run("npx", ["--yes", "pm2", "delete", id])
+                _ = try pm2(["delete", id])
                 try setup(owner)
                 guard let updated = try records().first(where: { $0["name"] as? String == id }),
                       !usesPinnedPublishedPackage(updated, ownerName: owner.name),
@@ -314,7 +342,7 @@ enum NeoRequiredSkillServices {
         // NATS/history recovery above must precede starting its subscriber.
         do { if try reconcilePackagePublicationWatcher() { installedService = true } }
         catch { NSLog("Neo publication watcher recovery: %@", error.localizedDescription) }
-        if installedService { _ = try run("npx", ["--yes", "pm2", "save"]) }
+        if installedService { _ = try pm2(["save"]) }
         let verified = try states()
         let unhealthy = selected.flatMap { owner in
             unhealthyServices(for: owner, states: verified).map { "\(owner.name)/\($0)" }

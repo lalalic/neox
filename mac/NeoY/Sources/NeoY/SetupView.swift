@@ -490,7 +490,7 @@ final class NeoYSetupModel: ObservableObject {
         guard !isBusy, toolkitUninstallable else { return }
         let alert = NSAlert()
         alert.messageText = "Uninstall Neo Project Toolkit?"
-        alert.informativeText = "Remove the global @lalalic/neo npm package. Developer links and mandatory Neo Skills are preserved."
+        alert.informativeText = "Remove the legacy @lalalic/neo npm Project Toolkit only. The required native Rust Neo Harness, developer links, and mandatory Neo Skills are preserved."
         alert.addButton(withTitle: "Uninstall")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

@@ -25,6 +25,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      - name: Checkout immutable native Neo Harness owner
+        uses: actions/checkout@v4
+        with:
+          repository: lalalic/neo
+          ref: 5660041a5c22904886cb8e1129da96fa67881eb1
+          path: .release-source/neo
+          persist-credentials: false
       - name: Verify release identity
         shell: bash
         run: |
@@ -84,6 +91,9 @@ jobs:
           done
           test "$("$RUNNER_TEMP/neo-rust-helpers/neoy-core-rust" --version)" = "$(grep -E '^version = ' CoreRust/Cargo.toml | head -1 | cut -d'"' -f2)"
           lipo "$RUNNER_TEMP/neo-build/Build/Products/Release/NeoY.app/Contents/MacOS/NeoY" -verify_arch arm64 x86_64
+      - name: Build current native Rust Harness distribution
+        run: |
+          mac/NeoY/scripts/stage-native-harness.sh "$GITHUB_WORKSPACE/.release-source/neo" "$RUNNER_TEMP/neo-harness"
       - name: Import Developer ID and notarization credentials
         env:
           CERTIFICATE: ${{ secrets.NEO_DEVELOPER_ID_P12_BASE64 }}
@@ -118,6 +128,9 @@ jobs:
             codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$RUNNER_TEMP/neo-stage/Neo.app/Contents/Resources/$helper"
             codesign --verify --strict "$RUNNER_TEMP/neo-stage/Neo.app/Contents/Resources/$helper"
           done
+          ditto "$RUNNER_TEMP/neo-harness" "$RUNNER_TEMP/neo-stage/Neo.app/Contents/Resources/NeoHarness"
+          codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$RUNNER_TEMP/neo-stage/Neo.app/Contents/Resources/NeoHarness/bin/neo"
+          codesign --verify --strict "$RUNNER_TEMP/neo-stage/Neo.app/Contents/Resources/NeoHarness/bin/neo"
           codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$RUNNER_TEMP/neo-stage/Neo.app"
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/neo-stage/Neo.app"
           hdiutil create -volname Neo -srcfolder "$RUNNER_TEMP/neo-stage" -format UDZO -ov "$RUNNER_TEMP/dist/Neo-${NEO_VERSION}-macos.dmg"

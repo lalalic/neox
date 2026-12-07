@@ -85,11 +85,19 @@ replaced by a managed install. Independent projects live under their selected
 root, each with its own `.git`; the app lists them via the Harness CLI rather
 than a second hardcoded project enumeration.
 
-**Current deployment limitation:** the managed CLI uses Node.js/npm and the
-clean-source installer requires a local toolchain. A completely standalone
-Neo.app package that provisions a runtime with zero prerequisites is not yet
-verified. `@lalalic/neo@1.0.2` is the currently published, pinned package; publishing any newer version is a
-release prerequisite, not an accomplished step.
+**Current native deployment:** Neo.app ships a signed, pinned Rust Harness
+built from the independent `lalalic/neo` source. Its owner controls the
+CLI, Agents and Skills. On first launch the app copies it to
+`~/.neo/versions/harness/versions/<revision>` and atomically activates the
+managed `~/.local/bin/neo`. It migrates only the recognized old
+`@lalalic/neo` npm command symlink, preserving unknown/user-owned launchers.
+`neo bootstrap` reads versioned Harness assets and the user's existing
+`~/.agents/AGENTS.md`, or a minimal starter created only when absent.
+The app verifies and installs Node.js 22 user-locally if the required
+WebHelm/Skills toolchain is missing; no Homebrew/root prerequisite.
+Agents Relay independently provisions its Apple-notarized CLI, daemon and
+matching prompt/workflow resource bundle via its own Skill. Neo.app never
+owns its worker engine, service code or PM2 registrations.
 
 ## Generic Relay boundary
 
@@ -103,8 +111,8 @@ references are inventoried in the Relay source repository's
 
 ## Acceptance
 
-- Fresh app setup prepares `neo` and shared Skills; users do not need a Neo
-  source checkout (subject to the documented Node/npm prerequisite).
+- Fresh app setup prepares native Rust `neo bootstrap`, node22, and shared Skills;
+  users do not need a Neo source checkout, preinstalled Node, Homebrew or Cargo.
 - App and CLI share the canonical saved Workspace setting; the CLI honors the effective environment override. Test app-to-CLI readback, malformed canonical files, and explicit migration without changing the legacy file.
 - Project discovery lists independent Git roots, not legacy `neo/<project>`
   aliases; a local-only repository works.
@@ -131,7 +139,7 @@ preserved. Events Bus itself owns compatible, SHA256-pinned NATS provisioning
 before registering PM2 services; Neo.app must not hardcode a Homebrew NATS
 path or substitute a second service manager.
 
-The `@lalalic/neo@1.0.2` published CLI currently does **not** implement
-`neo bootstrap` from the current source Harness. This remains an explicit
-release blocker for complete new-user AI setup until the next CLI package is
-published and pinned; installing the old CLI must not be called full E2E.
+The historical `@lalalic/neo@1.0.2` npm CLI does not implement native
+`neo bootstrap`; it must never be silently selected in place of the bundled
+Rust distribution. All native distribution assets and the signed app bundle
+must pass source revision, SHA256/notarization and live installed readbacks.

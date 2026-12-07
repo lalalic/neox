@@ -13,6 +13,7 @@ enum NeoCLISetup {
     static func nodeBinDirectory(candidates: [URL]? = nil) -> URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let directories = candidates ?? [
+            home.appendingPathComponent(".local/opt/neo-node22/bin"),
             home.appendingPathComponent(".local/bin"),
             URL(fileURLWithPath: "/opt/homebrew/bin"),
             URL(fileURLWithPath: "/usr/local/bin"),
@@ -132,6 +133,7 @@ enum NeoCLISetup {
     /// Install and read back every trusted transitive Skill requirement.
     /// The caller must run this off the main actor (npx may access the network).
     static func ensureSkills(_ names: Set<String>) throws -> Set<String> {
+        if nodeBinDirectory() == nil { _ = try NeoNodeDependency.ensure() }
         let available = managedSkillSources
         let expanded = names.reduce(into: Set<String>()) { result, name in
             result.formUnion(requiredSkills(forTool: "", advertised: [name]))
@@ -750,6 +752,8 @@ enum NeoCLISetup {
     static let latestNpmCLI = "@lalalic/neo@latest"
 
     static func managedToolkitInstalled() -> Bool {
+        // Only the historical npm package can be explicitly uninstalled here;
+        // the required Rust Harness is a managed Neo.app dependency.
         guard let npm = nodeTool("npm"),
               let installed = try? installedNPMPackages(using: npm),
               installed[npmPackage] != nil else { return false }
@@ -758,6 +762,9 @@ enum NeoCLISetup {
     }
 
     static func uninstallManagedToolkit() throws -> String {
+        if NeoHarnessInstaller.installedLauncher() != nil {
+            return "Native Neo Harness is required by Neo.app and cannot be uninstalled here."
+        }
         guard managedToolkitInstalled() else {
             return "No managed Neo Project Toolkit installation. Developer links are preserved."
         }
@@ -810,44 +817,27 @@ enum NeoCLISetup {
               let dependencies = root["dependencies"] as? [String: [String: Any]] else { return [:] }
         return dependencies.compactMapValues { $0["version"] as? String }
     }
-    /// CLI is an independently published npm release, never a build-machine checkout.
+    /// The Rust Harness is version-pinned in the signed application bundle;
+    /// npm's historical @lalalic/neo is NOT the Harness and must not be used
+    /// as a substitute for `neo bootstrap` on new Macs.
     static func installIfMissing(update: Bool = false) throws -> String {
-        guard let npm = nodeTool("npm") else {
-            return "CLI needs setup: npm unavailable"
+        if let native = NeoHarnessInstaller.installedLauncher(), !update,
+           let bundle = NeoHarnessInstaller.bundledRoot(),
+           let revision = try? NeoHarnessInstaller.validatedRevision(at: bundle),
+           (try? NeoHarnessInstaller.validatedRevision(at: native.resolvingSymlinksInPath()
+               .deletingLastPathComponent().deletingLastPathComponent())) == revision {
+            return "Native Neo Harness already installed: \(revision)"
         }
-        let existing = cliPath()
-        if let path = existing, isDevelopmentLink(path) {
-            return "Developer CLI retained: \(path.path)"
+        // Developer-owned Rust launcher on the main workstation is not a new
+        // customer install; preserve it when no distributable payload exists.
+        if NeoHarnessInstaller.bundledRoot() == nil, let existing = cliPath(),
+           existing.path != FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/bin/neo").path {
+            return "Developer-owned Neo CLI retained: \(existing.path)"
         }
-        let decision = packageDecision(installed: try installedNPMPackages(using: npm), executableExists: existing != nil)
-        if decision == "ready" && !update { return "CLI already installed: \(npmCLI)" }
-        if update && !managedToolkitInstalled() {
-            return "Neo CLI update skipped: only managed npm installations may be updated."
-        }
-        // Only the known managed npm package may be updated without user action.
-        // Never replace unknown commands, legacy packages, or developer links.
-        if decision != "ready" && decision != "install" && !decision.hasPrefix("upgrade_required:") {
-            return "CLI needs setup: \(decision)"
-        }
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: npm)
-        task.arguments = ["install", "--global", update ? latestNpmCLI : npmCLI, "--ignore-scripts", "--no-audit", "--no-fund"]
-        task.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
-        let output = Pipe()
-        task.standardOutput = output
-        task.standardError = output
-        try task.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0, cliPath() != nil else {
-            return "CLI npm install failed (exit \(task.terminationStatus)): \(String(decoding: data, as: UTF8.self).suffix(300))"
-        }
-        let version = try installedNPMPackages(using: npm)[npmPackage] ?? "unknown"
-        return "CLI installed from npm \(npmPackage)@\(version)"
+        return try NeoHarnessInstaller.install()
     }
-    static func updateManagedToolkit() throws -> String {
-        try installIfMissing(update: true)
-    }
+    static func updateManagedToolkit() throws -> String { try installIfMissing(update: true) }
     /// Required Skill dependencies are installed and initialized at launch.
     /// Only approved sources are eligible for automatic installation.
     static func setupMissingGlobalSkills() throws -> String {
