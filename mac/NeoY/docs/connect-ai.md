@@ -13,3 +13,10 @@ Development checks: `node --test mac/NeoY/Tests/Scripts/connect-ai.test.mjs` fro
 The AI connector display name is configured through `$NEO_HOME/data/app/deployment.json` as `aiConnectorName` (default `neo`). It is not the network endpoint. For a temporary parallel ChatGPT rollout, set this to `neo-new` until a real remote Neo MCP tool call has verified the replacement. Do not remove the existing active connector before that verification.
 
 Public Neo MCP endpoint: `https://neo.qili2.com/mcp`. The same hostname hosts the public `/setup/` selector; the Cloudflare Worker routes MCP and OAuth endpoints to the authenticated Neo tunnel origin.
+
+The public Neo homepage hostname is fronted by the Cloudflare Worker and must not
+be claimed by the tunnel DNS manager. Neo Master deployment.json sets
+publicHostname=neo.qili2.com and tunnelDNSHostname=neo-origin.qili2.com;
+Neo.app uses the former for public HTTPS and OAuth issuer metadata, but routes
+the named Cloudflare tunnel only to the latter. For non-Worker deployments,
+tunnelDNSHostname may be omitted and defaults to publicHostname.

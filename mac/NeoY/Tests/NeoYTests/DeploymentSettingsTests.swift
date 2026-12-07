@@ -2,6 +2,23 @@ import XCTest
 @testable import NeoY
 
 final class DeploymentSettingsTests: XCTestCase {
+    func testWorkerFrontedDomainKeepsPublicAndTunnelDNSSeparate() throws {
+        var settings = NeoYDeploymentSettings()
+        settings.tunnelMode = .named
+        settings.publicHostname = "neo.qili2.com"
+        settings.tunnelDNSHostname = "neo-origin.qili2.com"
+        XCTAssertEqual(settings.publicMCPURL, "https://neo.qili2.com/mcp")
+        XCTAssertEqual(settings.configuredTunnelDNSHostname, "neo-origin.qili2.com")
+        let yaml = try NeoYTunnelRuntime.namedTunnelConfiguration(
+            tunnelID: "fixture", credentials: "/tmp/fixture.json", settings: settings)
+        XCTAssertTrue(yaml.contains("hostname: neo-origin.qili2.com"))
+        XCTAssertFalse(yaml.contains("hostname: neo.qili2.com"))
+        let decoded = try JSONDecoder().decode(NeoYDeploymentSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded.tunnelDNSHostname, "neo-origin.qili2.com")
+        settings.tunnelDNSHostname = "https://evil.example"
+        XCTAssertThrowsError(try settings.validated())
+    }
+
     func testAIConnectorNameDefaultsAndPersists() throws {
         let existing = try JSONEncoder().encode(NeoYDeploymentSettings())
         var oldFields = try XCTUnwrap(JSONSerialization.jsonObject(with: existing) as? [String: Any])

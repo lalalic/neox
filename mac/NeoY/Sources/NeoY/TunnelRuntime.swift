@@ -252,7 +252,7 @@ final class NeoYTunnelRuntime {
     }
 
     private func prepareNamedTunnel(executable: URL, settings: NeoYDeploymentSettings) async throws -> [String] {
-        let hostname = settings.publicHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostname = settings.configuredTunnelDNSHostname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !hostname.isEmpty else {
             throw NeoYRuntimeControlError.federation("named tunnel requires a public hostname")
         }
@@ -311,7 +311,7 @@ final class NeoYTunnelRuntime {
             "tunnel: \(tunnelID)",
             "credentials-file: \(credentials)",
             "ingress:",
-            "  - hostname: \(validSettings.publicHostname)",
+            "  - hostname: \(validSettings.configuredTunnelDNSHostname)",
             "    service: http://127.0.0.1:\(validSettings.mcpPort)",
         ]
         lines.append("  - service: http_status:404")

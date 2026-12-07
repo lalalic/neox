@@ -11,6 +11,11 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     var tunnelMode: NeoYTunnelMode = .off
     var tunnelName: String = ""
     var publicHostname: String = ""
+    /// Optional DNS routing alias for Worker-fronted public hostnames.
+    /// For the Neo homepage, publicHostname=neo.qili2.com and
+    /// tunnelDNSHostname=neo-origin.qili2.com. Never claim the Worker domain.
+    var tunnelDNSHostname: String? = nil
+    var configuredTunnelDNSHostname: String { tunnelDNSHostname ?? publicHostname }
     /// The user-configured display name for the AI connector (not the MCP hostname).
     /// Optional for backwards-compatible decoding of existing deployment.json files.
     var aiConnectorName: String? = nil
@@ -96,10 +101,10 @@ struct NeoYDeploymentSettings: Codable, Equatable {
             throw NSError(domain: "NeoY", code: 6, userInfo: [NSLocalizedDescriptionKey: "AI connector name must start with a lowercase letter and contain only lowercase letters, digits, hyphens, or underscores."])
         }
         if tunnelMode == .named {
-            if !publicHostname.isEmpty {
-                guard publicHostname.contains("."), !publicHostname.contains("://"), !publicHostname.contains("/") else {
+            for hostname in [publicHostname, configuredTunnelDNSHostname] where !hostname.isEmpty {
+                guard hostname.contains("."), !hostname.contains("://"), !hostname.contains("/") else {
                     throw NSError(domain: "NeoY", code: 3,
-                                  userInfo: [NSLocalizedDescriptionKey: "Public hostname must look like neo.example.com"])
+                                  userInfo: [NSLocalizedDescriptionKey: "Hostname must look like neo.example.com"])
                 }
             }
         }
