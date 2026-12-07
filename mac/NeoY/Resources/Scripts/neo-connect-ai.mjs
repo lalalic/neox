@@ -29,6 +29,14 @@ export function selectedPlatform(url){
  const selected=u.searchParams.getAll('platform');
  return selected.length===1 && /^[a-z][a-z0-9_-]{0,62}$/.test(selected[0]) ? selected[0] : null;
 }
+export function setupHealagentTemplate(executable,adapter){
+ const quote=value=>'"'+value.replace(/["\\]/g,'\\$&')+'"';
+ return {
+  template:quote(executable)+' '+quote(adapter)+' --system-prompt "{system_prompt}" --user-prompt "{user_prompt}"',
+  instructions:'Recover only the private Neo connector setup. Use the configured name, endpoint, OAuth and All tools contract. Preserve the existing controlling connector; do not submit consent or delete connectors. Continue actual setup in the borrowed tab. Return a verifiable Action result or a genuine user authorization handoff.'
+ };
+}
+
 export function hasProbe(lines,command){
  const started=new Set();
  for(const line of lines){
@@ -133,7 +141,7 @@ async function main(){
   let result,manualHandoffs=0;
   for(let turn=0;turn<8;turn++){
    let response;
-   try { response=await cli(['platform','run',platform,'setup_neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify([process.execPath,path.join(here,'neo-setup-heal.mjs')])],345000); }
+   try { response=await cli(['platform','run',platform,'setup_neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],345000); }
    catch {
     if(++manualHandoffs>1)throw Error('Connector setup could not be recovered. Check the platform permissions and Neo setup model authorization.');
     await userWait(sid,'Automatic setup could not finish. In this tab, create or verify the private connector named '+connectorName+' using OAuth and '+publicEndpoint+'. Do not duplicate or replace an existing connector. Complete any required login/authorization, then click Resume.');

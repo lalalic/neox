@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff,requiresURLReviewBeforeProbe} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {setupHealagentTemplate,requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff,requiresURLReviewBeforeProbe} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('menu directly selects exact declared platform without a second selection page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z']){
   assert.equal(requestedPlatform(p),p);
@@ -105,4 +105,22 @@ test('updated MCP URL handoff still requires actual remote tool proof',()=>{
 test('AI connector name is a validated configuration input, not hardcoded',()=>{
  for(const name of ['neo','neo-new','neo_dev'])assert.equal(connectorNameFromConfig(name),name);
  for(const name of ['',undefined,'Neo',' bad','neo/new','a'.repeat(64)])assert.throws(()=>connectorNameFromConfig(name));
+});
+
+test('Neo setup accepts composed HealAgent prompts and minimizes model context',async()=>{
+ const {setupPromptContext}=await import('../../Resources/Scripts/neo-setup-evidence.mjs');
+ const config=setupHealagentTemplate('/path with spaces/node','/path/adapter.mjs');
+ assert.match(config.template,/--system-prompt "\{system_prompt\}"/);
+ assert.match(config.template,/--user-prompt "\{user_prompt\}"/);
+ const payload={protocol:'webhelm.healagent.v1',instructions:'Use the existing Session.',input:{endpoint:'https://neo.example/mcp',connector_name:'neo'},platform:'chatgpt',action:'neo_setup',metadata:{output:{type:'object'}},source:'PRIVATE_SOURCE',logs:['PRIVATE_LOG']};
+ const system='Mandatory WebHelm HealAgent contract: '+payload.instructions;
+ const user=config.instructions+'\n\nCurrent Action context (JSON):\n'+JSON.stringify(payload);
+ const result=setupPromptContext(['--system-prompt',system,'--user-prompt',user]);
+ assert.deepEqual(result.payload,payload);
+ assert.equal(result.systemPrompt,system);
+ assert.match(result.contextText,/"connector_name": "neo"/);
+ assert.match(result.contextText,/Continue actual setup/);
+ assert.doesNotMatch(result.contextText,/PRIVATE_SOURCE|PRIVATE_LOG/);
+ assert.throws(()=>setupPromptContext(['--system-prompt','custom only','--user-prompt',user]));
+ assert.throws(()=>setupPromptContext(['--system-prompt',system,'--user-prompt','invalid']));
 });

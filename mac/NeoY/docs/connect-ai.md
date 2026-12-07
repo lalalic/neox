@@ -30,3 +30,5 @@ architecture. Both routes terminate at the user's own Neo.app, never the
 owner's `neo.qili2.com/mcp`. Before setup, the coordinator verifies that the
 public OAuth resource metadata matches that endpoint and its issuer. Quick
 Tunnels are temporary and lack Cloudflare SSE/uptime guarantees.
+
+The setup Heal Agent uses the WebHelm runtime-owned system prompt and a single extra instructions field. The scoped adapter reads only relevant Skill documentation and runs WebHelm code on the borrowed Session. Raw logs and source remain local.

@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
-import {parseRecovery} from './neo-setup-evidence.mjs';
+import {parseRecovery,setupPromptContext} from './neo-setup-evidence.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const allowed=new Set(['chatgpt','grok','claude','gemini','z']);
 async function main(){
- let raw='';for await(const chunk of process.stdin){raw+=chunk;if(raw.length>1_000_000)throw Error('Invalid handoff')}
- const p=JSON.parse(raw);
- if(p.protocol!=='webhelm.healagent.v1'||!['setup_neo','setup-neo'].includes(p.action)||!allowed.has(p.platform)||p.session_id!==process.env.WEBHELM_HEALAGENT_SESSION_ID||!path.isAbsolute(p.cli))throw Error('Neo setup healer accepts only a borrowed setup_neo Session');
+ const composed=setupPromptContext(process.argv.slice(2));
+ const p=composed.payload;
+ if(p.protocol!=='webhelm.healagent.v1'||!['setup_neo','setup-neo','neo_setup','neo-setup'].includes(p.action)||!allowed.has(p.platform)||p.session_id!==process.env.WEBHELM_HEALAGENT_SESSION_ID||!path.isAbsolute(p.cli))throw Error('Neo setup healer accepts only a borrowed setup_neo Session');
  const endpoint=new URL(p.input.endpoint);
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||endpoint.pathname!=='/mcp'||endpoint.port)throw Error('Invalid setup endpoint');
  // Obtain a setup-only lease. No user API key or shared owner token.
@@ -29,9 +29,9 @@ async function main(){
   await fs.access(skillFile);
   const contextFile=path.join(temp,'setup-context.md');
   // Do not copy raw exception, logs, provider environment or user credentials.
-  await fs.writeFile(contextFile, 'Setup recovery context\n'+JSON.stringify({platform:p.platform,action:p.action,endpoint:endpoint.href,output:p.metadata.output},null,2),{mode:0o600});
+  await fs.writeFile(contextFile, composed.contextText,{mode:0o600});
   const prompt='neo_setup_v1';
-  const args=['--yes','--ignore-scripts','@earendil-works/pi-coding-agent@1.8.0','--agent-dir',agent,'--no-session','--no-extensions','--no-mcp','--no-skills','--no-context-files','--no-prompt-templates','--tools','read,webhelm_exec','--no-approve','--offline','--extension',path.join(here,'neo-setup-pi.ts'),'--provider','neo-setup','--model',model,'--thinking','off','--system-prompt','Neo setup protocol (server-owned instructions).','--mode','json',prompt];
+  const args=['--yes','--ignore-scripts','@earendil-works/pi-coding-agent@1.8.0','--agent-dir',agent,'--no-session','--no-extensions','--no-mcp','--no-skills','--no-context-files','--no-prompt-templates','--tools','read,webhelm_exec','--no-approve','--offline','--extension',path.join(here,'neo-setup-pi.ts'),'--provider','neo-setup','--model',model,'--thinking','off','--system-prompt',composed.systemPrompt,'--mode','json',prompt];
   const child=spawn('npx',args,{cwd:temp,env:{PATH:process.env.PATH,HOME:process.env.HOME,USER:process.env.USER,TMPDIR:process.env.TMPDIR,
    WEBHELM_SOCKET:process.env.WEBHELM_SOCKET,WEBHELM_HEALAGENT_SESSION_ID:p.session_id,WEBHELM_HEALAGENT_CONTEXT_DIR:process.env.WEBHELM_HEALAGENT_CONTEXT_DIR,
    NEO_SETUP_MODEL_TOKEN:token,NEO_SETUP_SKILL_ROOT:skillRoot,NEO_SETUP_CONTEXT_FILE:contextFile,WEBHELM_HEALAGENT_CLI:p.cli},stdio:['ignore','pipe','ignore'],shell:false});

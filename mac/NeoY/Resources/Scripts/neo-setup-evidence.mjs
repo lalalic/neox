@@ -84,3 +84,19 @@ export function parseRecovery(events){
  }catch{}
  throw Error('Pi recovery returned an invalid handoff');
 }
+
+// Parse the runtime-composed prompts, retaining only setup-specific context
+// for the scoped model. Raw logs, Action source and credentials stay local.
+export function setupPromptContext(args){
+ if(args.length!==4||args[0]!=='--system-prompt'||args[2]!=='--user-prompt')throw Error('Expected HealAgent system and user prompts');
+ const systemPrompt=args[1],userPrompt=args[3],marker='Current Action context (JSON):\n';
+ const offset=userPrompt.lastIndexOf(marker);
+ if(offset<0||!systemPrompt.startsWith('Mandatory WebHelm HealAgent contract'))throw Error('Invalid composed HealAgent prompts');
+ const payload=JSON.parse(userPrompt.slice(offset+marker.length));
+ if(typeof payload.instructions!=='string'||!payload.instructions||!systemPrompt.includes(payload.instructions))throw Error('Missing mandatory HealAgent instructions');
+ const endpoint=new URL(payload.input.endpoint),name=String(payload.input.connector_name??'neo');
+ if(!/^[a-z][a-z0-9_-]{0,62}$/.test(name))throw Error('Invalid configured Neo connector name');
+ const context={platform:payload.platform,action:payload.action,connector_name:name,endpoint:endpoint.href,output:payload.metadata.output};
+ const customUser=userPrompt.slice(0,offset).trim();
+ return {payload,systemPrompt,contextText:customUser+'\n\nCurrent Action context (setup-only; raw logs and source excluded):\n'+JSON.stringify(context,null,2)};
+}
