@@ -88,7 +88,7 @@ than a second hardcoded project enumeration.
 **Current deployment limitation:** the managed CLI uses Node.js/npm and the
 clean-source installer requires a local toolchain. A completely standalone
 Neo.app package that provisions a runtime with zero prerequisites is not yet
-verified. `@lalalic/neo@1.0.3` is the next pinned package; publishing it is a
+verified. `@lalalic/neo@1.0.2` is the currently published, pinned package; publishing any newer version is a
 release prerequisite, not an accomplished step.
 
 ## Generic Relay boundary
@@ -113,3 +113,18 @@ references are inventoried in the Relay source repository's
   checkout.
 - Release requires verified read-back, tests and explicit owner approval;
   no CLI package publication, app install or migration is implied by docs.
+
+On clean installation, Neo must use the installed **Node.js WebHelm Skill**
+(`skills/webhelm/scripts/install-global-cli.sh` and `webhelm setup/ensure`),
+not `npx webhelm@latest` (the npm Rust channel). The first-run initializer
+installs and verifies the signed Official Action Pack, including `setup_neo`,
+and accepts a brief catalog-indexing delay before final readback. `npx skills` may retain
+tracked-but-missing records after cleanup; the actual SKILL.md on disk is the
+installation proof. Node toolchain resolution prefers user-local Node 22+
+so a legacy system Node 18 cannot break Skill setup, and CLI installs must
+not require root access to `/usr/local/lib/node_modules`.
+
+The `@lalalic/neo@1.0.2` published CLI currently does **not** implement
+`neo bootstrap` from the current source Harness. This remains an explicit
+release blocker for complete new-user AI setup until the next CLI package is
+published and pinned; installing the old CLI must not be called full E2E.

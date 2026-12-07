@@ -271,12 +271,12 @@ final class NeoCLISetupTests: XCTestCase {
     }
 
     func testPublishedNeoCLIDistributionIdentity() {
-        XCTAssertEqual(NeoCLISetup.npmCLI, "@lalalic/neo@1.0.3")
+        XCTAssertEqual(NeoCLISetup.npmCLI, "@lalalic/neo@1.0.2")
     }
 
     func testCLIInstalledPackageIdentity() {
         XCTAssertEqual(NeoCLISetup.packageDecision(installed: ["@lalalic/neo": "1.0.3"], executableExists: true), "ready")
-        XCTAssertTrue(NeoCLISetup.packageDecision(installed: ["@lalalic/neo": "1.0.2"], executableExists: true).hasPrefix("upgrade_required:"))
+        XCTAssertEqual(NeoCLISetup.packageDecision(installed: ["@lalalic/neo": "1.0.2"], executableExists: true), "ready")
         XCTAssertTrue(NeoCLISetup.packageDecision(installed: ["@lalalic/neo": "1.0.3"], executableExists: false).hasPrefix("upgrade_required:"))
     }
 
@@ -420,6 +420,22 @@ final class NeoCLISetupTests: XCTestCase {
         XCTAssertEqual(NeoCLISetup.managedSkillSources["markcut"], "lalalic/markcut")
     }
 
+    func testTrackedMissingGlobalSkillNeverCountsAsInstalled() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("neo-skill-install-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let skill = root.appendingPathComponent("webhelm")
+        try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+        let records: [[String: Any]] = [
+            ["name": "webhelm", "path": NSNull(), "status": "missing"],
+            ["name": "daemon-service-manage", "status": "tracked", "path": root.appendingPathComponent("daemon-service-manage").path]
+        ]
+        XCTAssertTrue(NeoCLISetup.presentGlobalSkills(records, directory: root).isEmpty)
+        try "name: webhelm".write(to: skill.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(NeoCLISetup.presentGlobalSkills(records, directory: root).isEmpty)
+        let installed = [["name": "webhelm", "status": "tracked", "path": skill.path]]
+        XCTAssertEqual(NeoCLISetup.presentGlobalSkills(installed, directory: root), ["webhelm"])
+    }
+
     func testLegacySkillFolderDoesNotSatisfyWebhelmRequirement() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("webhelm-skill-check-\(UUID().uuidString)", isDirectory: true)
@@ -442,9 +458,10 @@ final class NeoCLISetupTests: XCTestCase {
             var calls: [[String]] = []
             try NeoCLISetup.setupWebhelm { args in
                 calls.append(args)
-                return response
+                return args == ["platform", "list"] ? #"["chatgpt","claude","gemini","grok"]"# : response
             }
-            XCTAssertEqual(calls, [["ensure"]], "Healthy or busy WebHelm must not be re-provisioned")
+            XCTAssertEqual(calls, [["ensure"], ["platform", "list"]],
+                           "Healthy or busy WebHelm must not be re-provisioned")
         }
     }
 
@@ -453,11 +470,25 @@ final class NeoCLISetupTests: XCTestCase {
         try NeoCLISetup.setupWebhelm { args in
             calls.append(args)
             if calls.count == 1 { throw NSError(domain: "test", code: 1) }
+            if args == ["platform", "list"] { return calls.count == 4 ? "[]" : #"["chatgpt","claude","gemini","grok"]"# }
             return args == ["setup"] ? #"{"status":"ready"}"# : #"{"ok":true}"#
         }
-        XCTAssertEqual(calls, [["ensure"], ["setup"], ["ensure"]])
+        XCTAssertEqual(calls, [["ensure"], ["setup"], ["ensure"], ["platform", "list"],
+                               ["pack", "install", "--all"], ["platform", "list"]])
         XCTAssertThrowsError(try NeoCLISetup.setupWebhelm { args in
             return args == ["setup"] ? #"{"status":"ready"}"# : "warning not JSON"
+        })
+    }
+
+    func testWebhelmOfficialActionsCannotBeClaimedWithoutReadback() throws {
+        XCTAssertFalse(NeoCLISetup.webhelmHasActions(#"[{"name":"chatgpt"}]"#))
+        XCTAssertFalse(NeoCLISetup.webhelmHasActions(#"["chatgpt"]"#))
+        XCTAssertFalse(NeoCLISetup.webhelmHasActions("[]"))
+        XCTAssertFalse(NeoCLISetup.webhelmHasActions("not json"))
+        XCTAssertTrue(NeoCLISetup.webhelmHasActions(#"["chatgpt","claude","gemini","grok"]"#))
+        XCTAssertThrowsError(try NeoCLISetup.setupWebhelm { args in
+            if args == ["ensure"] { return #"{"ok":true}"# }
+            return "[]" // even after a purported pack install
         })
     }
 
@@ -490,8 +521,9 @@ final class NeoCLISetupTests: XCTestCase {
         let code = try String(contentsOf: sources, encoding: .utf8)
         XCTAssertTrue(code.contains("npx"))
         XCTAssertTrue(code.contains("--yes"))
-        XCTAssertTrue(code.contains("webhelm@latest"))
-        XCTAssertFalse(code.contains("webhelm/scripts/install-global-cli.sh"))
+        XCTAssertTrue(code.contains("scripts/install-global-cli.sh"))
+        XCTAssertTrue(code.contains("webhelmHasActions"))
+        XCTAssertTrue(code.contains(#"["pack", "install", "--all"]"#))
         XCTAssertFalse(code.contains("ensureGlobalWebhelmLauncher"))
         XCTAssertFalse(code.contains("installed.insert(\"webhelm\")"))
         XCTAssertFalse(code.contains("globalWebhelmCLI"))

@@ -41,12 +41,25 @@ enum NeoRequiredSkillServices {
         process.arguments = [command] + arguments
         process.currentDirectoryURL = directory
         process.environment = ProcessInfo.processInfo.environment.merging([
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "PATH": NeoCLISetup.nodeEnvironmentPath,
             "npm_config_prefer_online": "true"
         ]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = output
+        // npm/PM2 emit installation notices on stderr even when `pm2 jlist`
+        // writes a valid JSON array to stdout. Keep diagnostics separate or
+        // fresh-install PM2 inventories will always appear malformed.
+        let diagnosticURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-skill-service-stderr-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: diagnosticURL.path, contents: Data(),
+                                              attributes: [.posixPermissions: 0o600]) else {
+            throw NSError(domain: "NeoSkillServices", code: 14,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to capture service diagnostics"])
+        }
+        defer { try? FileManager.default.removeItem(at: diagnosticURL) }
+        let diagnosticFile = try FileHandle(forWritingTo: diagnosticURL)
+        defer { try? diagnosticFile.close() }
+        process.standardError = diagnosticFile
         try process.run()
         let deadline = DispatchWorkItem {
             if process.isRunning { process.terminate() }
@@ -58,9 +71,11 @@ enum NeoRequiredSkillServices {
         deadline.cancel()
         let response = String(decoding: data, as: UTF8.self)
         guard process.terminationStatus == 0 else {
+            try? diagnosticFile.synchronize()
+            let diagnostic = (try? String(contentsOf: diagnosticURL, encoding: .utf8)) ?? ""
             throw NSError(domain: "NeoSkillServices", code: Int(process.terminationStatus),
                           userInfo: [NSLocalizedDescriptionKey:
-                            "\(command) \(arguments.first ?? "") exited \(process.terminationStatus)"])
+                            "\(command) \(arguments.first ?? "") exited \(process.terminationStatus): \(diagnostic.prefix(180))"])
         }
         return response
     }
@@ -230,11 +245,10 @@ enum NeoRequiredSkillServices {
     private static func reconcilePackagePublicationWatcher() throws -> Bool {
         let script = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Workspace/neo/.bin/package-service-updater.mjs")
-        guard FileManager.default.isReadableFile(atPath: script.path) else {
-            throw NSError(domain: "NeoSkillServices", code: 11,
-                          userInfo: [NSLocalizedDescriptionKey:
-                            "Neo package publication watcher is not installed"])
-        }
+        // Source-only publisher on the developer's Neo Master. A user who
+        // installs just Neo.app has no ~/Workspace/neo checkout and should
+        // not be blocked by the publisher deployment watcher.
+        guard FileManager.default.isReadableFile(atPath: script.path) else { return false }
         let current = try states()[publicationWatcher]
         if current == nil {
             _ = try run("node", [script.path, "install"], timeout: 120)
@@ -305,7 +319,10 @@ enum NeoRequiredSkillServices {
         let unhealthy = selected.flatMap { owner in
             unhealthyServices(for: owner, states: verified).map { "\(owner.name)/\($0)" }
         }
-        if try states()[publicationWatcher] != "online" {
+        let publisher = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Workspace/neo/.bin/package-service-updater.mjs")
+        if FileManager.default.isReadableFile(atPath: publisher.path),
+           try states()[publicationWatcher] != "online" {
             throw NSError(domain: "NeoSkillServices", code: 13,
                           userInfo: [NSLocalizedDescriptionKey: "Publication watcher is not online"])
         }
@@ -364,7 +381,20 @@ enum NeoProjectLifecycleServices {
         ]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = output
+        // npm/PM2 emit installation notices on stderr even when `pm2 jlist`
+        // writes a valid JSON array to stdout. Keep diagnostics separate or
+        // fresh-install PM2 inventories will always appear malformed.
+        let diagnosticURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-skill-service-stderr-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: diagnosticURL.path, contents: Data(),
+                                              attributes: [.posixPermissions: 0o600]) else {
+            throw NSError(domain: "NeoSkillServices", code: 14,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to capture service diagnostics"])
+        }
+        defer { try? FileManager.default.removeItem(at: diagnosticURL) }
+        let diagnosticFile = try FileHandle(forWritingTo: diagnosticURL)
+        defer { try? diagnosticFile.close() }
+        process.standardError = diagnosticFile
         try process.run()
         let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: deadline)

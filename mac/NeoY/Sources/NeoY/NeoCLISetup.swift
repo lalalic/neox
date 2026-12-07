@@ -6,6 +6,51 @@ enum NeoCLISetup {
     static let requiredGlobalSkills = ["events-bus", "daemon-service-manage", "webhelm", "agents-relay", "markcut"]
     static func globalSkills() -> [String] { requiredGlobalSkills }
 
+    /// Use a real Node 22+ toolchain. The older /usr/local/bin/node can be
+    /// Node 18 even when a compatible user-local Node already exists; modern
+    /// `npx skills` and WebHelm both need newer Node APIs. A fresh install must
+    /// not require root access to /usr/local/lib/node_modules.
+    static func nodeBinDirectory(candidates: [URL]? = nil) -> URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let directories = candidates ?? [
+            home.appendingPathComponent(".local/bin"),
+            URL(fileURLWithPath: "/opt/homebrew/bin"),
+            URL(fileURLWithPath: "/usr/local/bin"),
+        ]
+        return directories.first { directory in
+            let node = directory.appendingPathComponent("node")
+            let npm = directory.appendingPathComponent("npm")
+            let npx = directory.appendingPathComponent("npx")
+            guard [node, npm, npx].allSatisfy({ FileManager.default.isExecutableFile(atPath: $0.path) }) else { return false }
+            let process = Process()
+            process.executableURL = node
+            process.arguments = ["--version"]
+            let out = Pipe()
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                let version = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                process.waitUntilExit()
+                return process.terminationStatus == 0 && Int(version.dropFirst().split(separator: ".").first ?? "") ?? 0 >= 22
+            } catch { return false }
+        }
+    }
+
+    static var nodeEnvironmentPath: String {
+        let preferred = nodeBinDirectory()?.path
+        return ([preferred] + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
+            .compactMap { $0 }.reduce(into: [String]()) { items, part in
+                if !items.contains(part) { items.append(part) }
+            }.joined(separator: ":")
+    }
+
+    private static func nodeTool(_ name: String) -> String? {
+        guard let directory = nodeBinDirectory() else { return nil }
+        return directory.appendingPathComponent(name).path
+    }
+
     // Required/built-in Global Skills never get a user-facing Features toggle.
     static let optionalSkillSources = [
         "wechat-bro": "lalalic/wechat-bro",
@@ -163,15 +208,40 @@ enum NeoCLISetup {
         return (String(decoding: data, as: UTF8.self), diagnostic, process.terminationStatus)
     }
 
+    private static func ensureWebhelmCLI() throws -> URL {
+        let skill = skillsDirectory.appendingPathComponent("webhelm")
+        let script = skill.appendingPathComponent("scripts/install-global-cli.sh")
+        guard FileManager.default.fileExists(atPath: skill.appendingPathComponent("SKILL.md").path),
+              FileManager.default.isExecutableFile(atPath: skill.appendingPathComponent("bin/webhelm").path),
+              FileManager.default.fileExists(atPath: script.path) else {
+            throw NSError(domain: "NeoSkillDependency", code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "WebHelm Skill must be installed before Runtime setup"])
+        }
+        // The published `webhelm@latest` npm package is the older Rust channel;
+        // the installed WebHelm Skill is the authoritative Node.js installer.
+        let output = try runCLI(executable: URL(fileURLWithPath: "/bin/sh"),
+                                arguments: [script.path],
+                                environment: ProcessInfo.processInfo.environment.merging([
+                                    "PATH": nodeEnvironmentPath]) { _, configured in configured })
+        guard output.status == 0 else {
+            throw NSError(domain: "NeoSkillDependency", code: Int(output.status),
+                userInfo: [NSLocalizedDescriptionKey: "WebHelm CLI installation failed: \((output.stderr.isEmpty ? output.stdout : output.stderr).prefix(250))"])
+        }
+        let cli = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/webhelm")
+        guard FileManager.default.isExecutableFile(atPath: cli.path) else {
+            throw NSError(domain: "NeoSkillDependency", code: 7,
+                userInfo: [NSLocalizedDescriptionKey: "WebHelm CLI is missing after Skill installer"])
+        }
+        return cli
+    }
+
     private static func runWebhelm(_ arguments: [String]) throws -> String {
-        let bin = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/bin").path
+        let cli = try ensureWebhelmCLI()
         let env = ProcessInfo.processInfo.environment.merging([
-            "PATH": "\(bin):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            "PATH": nodeEnvironmentPath
         ]) { _, configured in configured }
-        let result = try runCLI(executable: URL(fileURLWithPath: "/usr/bin/env"),
-                                arguments: ["npx", "--yes", "webhelm@latest"] + arguments,
-                                environment: env)
+        let result = try runCLI(executable: cli,
+                                arguments: arguments, environment: env)
         guard result.status == 0 else {
             let detail = (result.stderr.isEmpty ? result.stdout : result.stderr)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -199,15 +269,48 @@ enum NeoCLISetup {
         return true
     }
 
+    static func webhelmHasActions(_ output: String) -> Bool {
+        // `webhelm platform list` returns an array of platform *names*, not
+        // objects. Check the platforms needed by Connect AI so a partially
+        // installed pack is not reported as ready.
+        guard let data = output.data(using: .utf8),
+              let platforms = try? JSONSerialization.jsonObject(with: data) as? [String] else { return false }
+        return Set(["chatgpt", "claude", "gemini", "grok"]).isSubset(of: Set(platforms))
+    }
+
     static func setupWebhelm(run: ([String]) throws -> String = { try runWebhelm($0) }) throws {
-        // The periodic NeoY dependency reconciliation must not create browser
-        // Sessions or repeatedly reinstall an already healthy WebHelm runtime.
-        if let result = try? run(["ensure"]), webhelmEnsureSucceeded(result) { return }
-        // First-use / failed health bootstrap belongs entirely to WebHelm.
-        _ = try run(["setup"])
-        guard webhelmEnsureSucceeded(try run(["ensure"])) else {
-            throw NSError(domain: "NeoSkillDependency", code: 5,
-                          userInfo: [NSLocalizedDescriptionKey: "WebHelm ensure did not confirm healthy browser and daemon"])
+        // No browser Session is created here. Keep the existing daemon and
+        // active user tabs; setup runs only if the first health probe fails.
+        if let result = try? run(["ensure"]), webhelmEnsureSucceeded(result) {
+            // Recovered or healthy installations still need the signed Official
+            // Actions; Connect your AI invokes the setup_neo Action from this pack.
+        } else {
+            _ = try run(["setup"])
+            guard webhelmEnsureSucceeded(try run(["ensure"])) else {
+                throw NSError(domain: "NeoSkillDependency", code: 5,
+                              userInfo: [NSLocalizedDescriptionKey: "WebHelm ensure did not confirm healthy browser and daemon"])
+            }
+        }
+        let inventory = try run(["platform", "list"])
+        if !webhelmHasActions(inventory) {
+            // WebHelm owns signed Action resolution and verification. The
+            // command is idempotent and leaves local user Actions untouched.
+            _ = try run(["pack", "install", "--all"])
+            // The signed pack is downloaded atomically, but the daemon's
+            // platform catalog can lag selection briefly. Wait for the real
+            // readback rather than falsely marking a healthy install failed.
+            var ready = false
+            for attempt in 0..<20 {
+                if let visible = try? run(["platform", "list"]), webhelmHasActions(visible) {
+                    ready = true
+                    break
+                }
+                if attempt < 19 { Thread.sleep(forTimeInterval: 1) }
+            }
+            guard ready else {
+                throw NSError(domain: "NeoSkillDependency", code: 8,
+                    userInfo: [NSLocalizedDescriptionKey: "Official WebHelm Actions are missing after installation"])
+            }
         }
     }
 
@@ -380,7 +483,19 @@ enum NeoCLISetup {
             throw NSError(domain: "NeoCLISetup", code: 6,
                           userInfo: [NSLocalizedDescriptionKey: "Invalid global Skills inventory"])
         }
-        return Set(records.compactMap { $0["name"] as? String })
+        return presentGlobalSkills(records)
+    }
+
+    /// The skills inventory may retain tracked, missing records after a Skill
+    /// is deleted. Only an actual on-disk SKILL.md satisfies first install.
+    static func presentGlobalSkills(_ records: [[String: Any]], directory: URL = skillsDirectory) -> Set<String> {
+        Set(records.compactMap { record in
+            guard let name = record["name"] as? String,
+                  record["status"] as? String != "missing",
+                  FileManager.default.fileExists(atPath: directory
+                    .appendingPathComponent(name).appendingPathComponent("SKILL.md").path) else { return nil }
+            return name
+        })
     }
 
     static func projectNames() -> [String] {
@@ -388,7 +503,7 @@ enum NeoCLISetup {
         let process = Process()
         process.executableURL = executable
         process.arguments = ["project", "list"]
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
         process.standardError = Pipe()
@@ -411,7 +526,7 @@ enum NeoCLISetup {
         let resolver = Process()
         resolver.executableURL = cli
         resolver.arguments = ["project", "resolve", name]
-        resolver.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+        resolver.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         resolver.standardOutput = output
         resolver.standardError = Pipe()
@@ -451,7 +566,7 @@ enum NeoCLISetup {
         let process = Process()
         process.executableURL = cli
         process.arguments = ["project", "setup-agent", name]
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
@@ -516,7 +631,7 @@ enum NeoCLISetup {
         process.arguments = [command]
         process.currentDirectoryURL = root
         process.environment = ProcessInfo.processInfo.environment.merging(
-            ["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+            ["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
@@ -560,13 +675,12 @@ enum NeoCLISetup {
     }
 
     static func runSkills(_ arguments: [String]) throws -> String {
-        guard let npx = ["/opt/homebrew/bin/npx", "/usr/local/bin/npx"]
-                .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let npx = nodeTool("npx") else {
             throw NSError(domain: "NeoCLISetup", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "npx unavailable"])
         }
         let env = ProcessInfo.processInfo.environment.merging([
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            "PATH": nodeEnvironmentPath
         ]) { _, configured in configured }
         let result = try runCLI(executable: URL(fileURLWithPath: npx),
                                 arguments: ["--yes", "skills"] + arguments,
@@ -581,19 +695,22 @@ enum NeoCLISetup {
     }
 
     static func cliPath() -> URL? {
-        ["/opt/homebrew/bin/neo", "/usr/local/bin/neo"].first { FileManager.default.isExecutableFile(atPath: $0) }.map(URL.init(fileURLWithPath:))
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [home.appendingPathComponent(".local/bin/neo").path,
+                "/opt/homebrew/bin/neo", "/usr/local/bin/neo"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }.map(URL.init(fileURLWithPath:))
     }
     static func isDevelopmentLink(_ path: URL) -> Bool {
         guard let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: path.path) else { return false }
         return URL(fileURLWithPath: dest, relativeTo: path.deletingLastPathComponent()).standardizedFileURL.path.contains("/Workspace/neo/")
     }
-    static let npmCLI = "@lalalic/neo@1.0.3"
+    static let npmCLI = "@lalalic/neo@1.0.2"
     static let npmPackage = "@lalalic/neo"
-    static let expectedVersion = "1.0.3"
+    static let expectedVersion = "1.0.2"
     static let latestNpmCLI = "@lalalic/neo@latest"
 
     static func managedToolkitInstalled() -> Bool {
-        guard let npm = ["/opt/homebrew/bin/npm", "/usr/local/bin/npm"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+        guard let npm = nodeTool("npm"),
               let installed = try? installedNPMPackages(using: npm),
               installed[npmPackage] != nil else { return false }
         if let cli = cliPath(), isDevelopmentLink(cli) { return false }
@@ -604,7 +721,7 @@ enum NeoCLISetup {
         guard managedToolkitInstalled() else {
             return "No managed Neo Project Toolkit installation. Developer links are preserved."
         }
-        guard let npm = ["/opt/homebrew/bin/npm", "/usr/local/bin/npm"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let npm = nodeTool("npm") else {
             throw NSError(domain: "NeoCLISetup", code: 5, userInfo: [NSLocalizedDescriptionKey: "npm unavailable"])
         }
         let process = Process()
@@ -642,7 +759,7 @@ enum NeoCLISetup {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: npm)
         process.arguments = ["list", "--global", "--depth=0", "--json"]
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         process.standardOutput = output
         process.standardError = Pipe()
@@ -655,7 +772,7 @@ enum NeoCLISetup {
     }
     /// CLI is an independently published npm release, never a build-machine checkout.
     static func installIfMissing(update: Bool = false) throws -> String {
-        guard let npm = ["/opt/homebrew/bin/npm", "/usr/local/bin/npm"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let npm = nodeTool("npm") else {
             return "CLI needs setup: npm unavailable"
         }
         let existing = cliPath()
@@ -675,7 +792,7 @@ enum NeoCLISetup {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: npm)
         task.arguments = ["install", "--global", update ? latestNpmCLI : npmCLI, "--ignore-scripts", "--no-audit", "--no-fund"]
-        task.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, configured in configured }
+        task.environment = ProcessInfo.processInfo.environment.merging(["PATH": nodeEnvironmentPath]) { _, configured in configured }
         let output = Pipe()
         task.standardOutput = output
         task.standardError = output
