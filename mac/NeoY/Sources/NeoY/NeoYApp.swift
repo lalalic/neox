@@ -104,6 +104,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 empty.isEnabled = false
                 menu.addItem(empty)
             }
+            let settings = NeoYDeploymentSettingsStore.load()
+            if let endpoint = settings.publicMCPURL {
+                try? NeoAIConnectionStore.rebind(to: endpoint,
+                    connectorName: settings.configuredAIConnectorName)
+            }
             for platform in available {
                 let verified = NeoAIConnectionStore.isVerified(platform.id)
                 let state = verified ? "已验证连通" : "未连接"

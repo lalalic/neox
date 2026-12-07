@@ -33,3 +33,14 @@ persisted user-locally (endpoint SHA-256 fingerprint and connector name, no
 OAuth secrets or other intermediate states), survives app restarts, and is
 not shown as current connectivity after the remote endpoint/name changes or
 Remote MCP is disabled. Unverified providers remain `未连接`.
+
+URL rotation: The per-platform saved proof is bound to the SHA-256 of the
+exact active public `https://…/mcp` URL **and** connector name. When the
+owner edits the endpoint or a Quick Tunnel acquires a different hostname,
+Neo automatically rewrites previously known provider bindings to the new
+URL with `verified=false`. The menu continues to show only `未连接` until a
+new authenticated remote tool call succeeds for each provider. Upgrades
+accept the previous v1 proof file without fabricating new verification. A
+long-running OAuth flow that finishes after an endpoint change cannot
+revalidate or rebind the stale address. The provider's existing connector
+must be updated through its Official `setup-neo` Action and explicit consent.

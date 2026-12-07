@@ -169,6 +169,18 @@ enum NeoYDeploymentSettingsStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(value).write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        // Reconcile URL-bound connection proofs on an explicit address change.
+        // Never claim remote verification when the MCP host/name has changed.
+        if let endpoint = value.publicMCPURL {
+            do {
+                try NeoAIConnectionStore.rebind(to: endpoint,
+                                                connectorName: value.configuredAIConnectorName)
+            } catch {
+                // The validated deployment setting has already been saved.
+                // A corrupt user-owned proof file must not disable Remote MCP.
+                NSLog("Neo AI URL proof reconciliation failed: %@", error.localizedDescription)
+            }
+        }
     }
 
     static func quickTunnelURL() -> String? {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('menu directly selects exact declared platform without a second selection page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z']){
   assert.equal(requestedPlatform(p),p);
@@ -86,6 +86,14 @@ test('native read canonicalizes Skill paths and rejects escape, non-docs and unr
  }finally{await fs.rm(d,{recursive:true,force:true})}
 });
 
+test('updated MCP URL handoff still requires actual remote tool proof',()=>{
+ assert.equal(needsFinalProbeAfterHandoff({status:'waiting_user',phase:'connector'}),true);
+ for(const result of [
+  {status:'waiting_user',phase:'authorization'},
+  {status:'probe_required',phase:'probe'},
+  {status:'unsupported',phase:'unsupported'},
+  undefined])assert.equal(needsFinalProbeAfterHandoff(result),false);
+});
 test('AI connector name is a validated configuration input, not hardcoded',()=>{
  for(const name of ['neo','neo-new','neo_dev'])assert.equal(connectorNameFromConfig(name),name);
  for(const name of ['',undefined,'Neo',' bad','neo/new','a'.repeat(64)])assert.throws(()=>connectorNameFromConfig(name));

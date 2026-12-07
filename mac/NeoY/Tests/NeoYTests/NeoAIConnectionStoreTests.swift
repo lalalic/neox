@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import NeoY
@@ -21,6 +22,52 @@ final class NeoAIConnectionStoreTests: XCTestCase {
         XCTAssertFalse(persisted.contains("waiting_user"))
         XCTAssertFalse(persisted.contains("probe_required"))
         XCTAssertFalse(persisted.contains("token"))
+    }
+
+    func testURLChangeRebindsRecordsButNeverClaimsSuccessWithoutNewToolCall() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-ai-url-change-\(UUID())")
+        let file = dir.appendingPathComponent("verification.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let oldURL = "https://previous.trycloudflare.com/mcp"
+        let newURL = "https://next.trycloudflare.com/mcp"
+        try NeoAIConnectionStore.markVerified("grok", endpoint: oldURL, connectorName: "neo", at: file)
+        try NeoAIConnectionStore.markVerified("claude", endpoint: oldURL, connectorName: "neo", at: file)
+        XCTAssertTrue(NeoAIConnectionStore.isVerified("grok", endpoint: oldURL, connectorName: "neo", at: file))
+        try NeoAIConnectionStore.rebind(to: newURL, connectorName: "neo", at: file)
+        for provider in ["grok", "claude"] {
+            XCTAssertFalse(NeoAIConnectionStore.isVerified(provider, endpoint: oldURL, connectorName: "neo", at: file))
+            XCTAssertFalse(NeoAIConnectionStore.isVerified(provider, endpoint: newURL, connectorName: "neo", at: file))
+        }
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(saved.contains(oldURL))
+        XCTAssertFalse(saved.contains(newURL))
+        XCTAssertTrue(saved.contains("\"verified\":false"))
+        // Successful proof from only Grok cannot turn Claude into 'verified'.
+        try NeoAIConnectionStore.markVerified("grok", endpoint: newURL, connectorName: "neo", at: file)
+        XCTAssertTrue(NeoAIConnectionStore.isVerified("grok", endpoint: newURL, connectorName: "neo", at: file))
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("claude", endpoint: newURL, connectorName: "neo", at: file))
+        // An unchanged address must not reset valid proof.
+        try NeoAIConnectionStore.rebind(to: newURL, connectorName: "neo", at: file)
+        XCTAssertTrue(NeoAIConnectionStore.isVerified("grok", endpoint: newURL, connectorName: "neo", at: file))
+        // A connector name change also requires re-verification.
+        try NeoAIConnectionStore.rebind(to: newURL, connectorName: "neo-new", at: file)
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("grok", endpoint: newURL, connectorName: "neo-new", at: file))
+    }
+
+    func testMigratesExistingVerifiedProofWithoutInventingNewProofs() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-ai-legacy-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("verification.json")
+        let url = "https://original.example.com/mcp"
+        let digest = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+        let old = "{\"version\":1,\"verified\":{\"claude\":{\"endpointFingerprint\":\"\(digest)\",\"connectorName\":\"neo\"}}}"
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(NeoAIConnectionStore.isVerified("claude", endpoint: url, connectorName: "neo", at: file))
+        try NeoAIConnectionStore.rebind(to: "https://changed.example.com/mcp", connectorName: "neo", at: file)
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("claude", endpoint: url, connectorName: "neo", at: file))
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("claude", endpoint: "https://changed.example.com/mcp", connectorName: "neo", at: file))
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("\"version\":2"))
     }
 
     func testBadOrUnsupportedRecordsNeverBecomeVerifiedOrOverwritten() throws {

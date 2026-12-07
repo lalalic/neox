@@ -113,10 +113,11 @@ enum NeoConnectAI {
         let env = ProcessInfo.processInfo.environment.merging([
             "PATH": "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         ]) { _, configured in configured }
+        let connectorName = NeoYDeploymentSettingsStore.load().configuredAIConnectorName
         let output = try NeoCLISetup.runCLI(
             executable: URL(fileURLWithPath: "/usr/bin/env"),
             arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path,
-                        NeoYDeploymentSettingsStore.load().configuredAIConnectorName,
+                        connectorName,
                         platform?.id ?? ""],
             environment: env
         )
@@ -129,8 +130,16 @@ enum NeoConnectAI {
               platform == nil || connectedPlatform == platform?.id else {
             throw failure(output.stderr.isEmpty ? "Neo connection was not verified." : String(output.stderr.prefix(300)))
         }
+        // A provider may finish OAuth after Quick Tunnel restarted or the
+        // owner changed domains. Never bind yesterday's successful probe to a
+        // different live URL or connector identity.
+        let current = NeoYDeploymentSettingsStore.load()
+        guard current.publicMCPURL == endpoint,
+              current.configuredAIConnectorName == connectorName else {
+            throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
+        }
         try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
-            connectorName: NeoYDeploymentSettingsStore.load().configuredAIConnectorName)
+            connectorName: connectorName)
         return "Neo connection verified: \(connectedPlatform)."
     }
 

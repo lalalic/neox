@@ -44,6 +44,12 @@ function endpoint(raw){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||u.port)throw Error('Expected public HTTPS Neo MCP URL.');
  return u.href;
 }
+export function needsFinalProbeAfterHandoff(result){
+ // A user-reviewed existing connector URL or newly created connector must
+ // be verified by the real remote Neo tool call. Do not equate user Resume
+ // with success, and do not keep looping through the same connector form.
+ return result?.status==='waiting_user' && result?.phase==='connector';
+}
 export function connectorNameFromConfig(raw){
  if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))throw Error('Expected an AI connector name from deployment.json.');
  return raw;
@@ -135,6 +141,10 @@ async function main(){
    if(result?.status==='probe_required')break;
    if(result?.status!=='waiting_user')throw Error('Unexpected setup Action receipt.');
    await userWait(sid,result.message);
+   if(needsFinalProbeAfterHandoff(result)){
+    result={status:'probe_required',phase:'probe'};
+    break;
+   }
   }
   if(result?.status!=='probe_required')throw Error('Connector setup did not reach verification.');
   const marker='NEO_SETUP_'+randomBytes(16).toString('hex');

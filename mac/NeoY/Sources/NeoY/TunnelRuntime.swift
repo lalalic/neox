@@ -354,6 +354,15 @@ final class NeoYTunnelRuntime {
         try? FileManager.default.setAttributes(
             [.posixPermissions: 0o600], ofItemAtPath: NeoYDeploymentSettingsStore.publicURLFile.path
         )
+        // Temporary Quick Tunnels rotate their hostname. Rebind provider
+        // records immediately, but leave them unverified until remote proof.
+        do {
+            try NeoAIConnectionStore.rebind(to: value + "/mcp",
+                connectorName: NeoYDeploymentSettingsStore.load().configuredAIConnectorName)
+        } catch {
+            // Do not claim the Tunnel itself failed after its URL was saved.
+            NSLog("Neo quick tunnel AI URL rebind failed: %@", error.localizedDescription)
+        }
     }
 
     nonisolated static func defaultTunnelName(hostname: String) -> String {
