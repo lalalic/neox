@@ -30,7 +30,7 @@ enum NeoConnectAI {
                 endpoint = address
                 break
             }
-            try await Task.sleep(for: .seconds(1))
+            try await NeoYSleep.sleep(for: .seconds(1))
         }
         guard let endpoint else {
             throw failure("Remote MCP is not ready. Check the existing tunnel in Setup.")
@@ -46,7 +46,7 @@ enum NeoConnectAI {
                 break
             } catch {
                 verificationError = error
-                if attempt < 19 { try await Task.sleep(for: .seconds(3)) }
+                if attempt < 19 { try await NeoYSleep.sleep(for: .seconds(3)) }
             }
         }
         guard verified else { throw verificationError }
@@ -89,6 +89,9 @@ enum NeoConnectAI {
         // OAuth discovery alone is insufficient: the HTTP MCP endpoint must
         // also be up and require authentication (no tools exposed anonymously).
         var mcpRequest = URLRequest(url: url)
+        mcpRequest.httpMethod = "POST"
+        mcpRequest.httpBody = #"{"jsonrpc":"2.0","id":"neo-public-auth-probe","method":"tools/list","params":{}}"#.data(using: .utf8)
+        mcpRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         mcpRequest.cachePolicy = .reloadIgnoringLocalCacheData
         mcpRequest.timeoutInterval = 8
         let (_, mcpResponse) = try await URLSession.shared.data(for: mcpRequest)

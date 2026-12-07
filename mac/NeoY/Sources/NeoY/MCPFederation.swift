@@ -107,8 +107,8 @@ actor NeoYMCPStdioClient {
     private let executable: String
     private let arguments: [String]
     private let environment: [String: String]
-    private let retryDelays: [Duration]
-    private let requestTimeout: Duration
+    private let retryDelays: [NeoYDelay]
+    private let requestTimeout: NeoYDelay
     private let onEvent: @Sendable (NeoYMCPStdioEvent) async -> Void
     private var process: Process?
     private var input: FileHandle?
@@ -124,8 +124,8 @@ actor NeoYMCPStdioClient {
     private var stopping = false
 
     init(executable: String, arguments: [String], environment: [String: String] = [:],
-         retryDelays: [Duration] = [.zero, .milliseconds(250), .seconds(1), .seconds(5)],
-         requestTimeout: Duration = .seconds(660),
+         retryDelays: [NeoYDelay] = [.zero, .milliseconds(250), .seconds(1), .seconds(5)],
+         requestTimeout: NeoYDelay = .seconds(660),
          onEvent: @escaping @Sendable (NeoYMCPStdioEvent) async -> Void = { _ in }) {
         self.executable = executable
         self.arguments = arguments
@@ -288,7 +288,7 @@ actor NeoYMCPStdioClient {
                 }
                 let timeout = requestTimeout
                 timeouts[id] = Task { [weak self] in
-                    try? await Task.sleep(for: timeout)
+                    try? await NeoYSleep.sleep(for: timeout)
                     guard !Task.isCancelled else { return }
                     await self?.requestTimedOut(id: id, generation: generation)
                 }
@@ -381,7 +381,7 @@ actor NeoYMCPStdioClient {
         defer { recoveryTask = nil }
         while !Task.isCancelled, !stopping {
             let delay = retryDelays[min(attempt, retryDelays.count - 1)]
-            if delay != .zero { try? await Task.sleep(for: delay) }
+            if delay != .zero { try? await NeoYSleep.sleep(for: delay) }
             guard !Task.isCancelled, !stopping else { return }
             attempt += 1
             await onEvent(.restarting(attempt, lastError))

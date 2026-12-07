@@ -305,7 +305,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         guard handsFreeEnabled else { return }
         restartTask?.cancel()
         restartTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            do { try await NeoYSleep.sleep(for: .milliseconds(350)) } catch { return }
             guard let self, self.handsFreeEnabled else { return }
             await self.start()
         }
@@ -386,7 +386,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         }
         // A turn is bounded even after an explicit start; start again for another turn.
         stopTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(60))
+            try? await NeoYSleep.sleep(for: .seconds(60))
             guard !Task.isCancelled else { return }
             await self?.stop()
         }
@@ -404,7 +404,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         // After endAudio, Speech needs time to emit its final transcription.
         // A bounded grace period prevents losing the last words if it never does.
         for _ in 0..<20 where !finalResultReceived && !didSubmitTurn {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await NeoYSleep.sleep(for: .milliseconds(100))
         }
         await finishTurn()
     }
@@ -556,7 +556,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         if handsFreeEnabled, changed, !muted, !isFinal, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             silenceTask?.cancel()
             silenceTask = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(1800)) } catch { return }
+                do { try await NeoYSleep.sleep(for: .milliseconds(1800)) } catch { return }
                 guard let self, self.handsFreeEnabled, self.state == .listening else { return }
                 await self.stop()
             }
@@ -781,6 +781,7 @@ private enum VoiceToolError: LocalizedError {
 }
 
 @MainActor
+@available(macOS 14.0, *)
 struct VoiceSessionView: View {
     @ObservedObject var controller: VoiceSessionController
     @ObservedObject var selection: VoiceThreadSelection
@@ -830,6 +831,7 @@ struct VoiceSessionView: View {
 }
 
 @MainActor
+@available(macOS 14.0, *)
 struct VoiceAvatarView: View {
     @ObservedObject var controller: VoiceSessionController
     let openWindow: () -> Void

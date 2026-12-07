@@ -217,7 +217,7 @@ enum AskQuestions {
             purgeExpired()
             records[id] = SessionRecord(id: id, prompt: prompt, answer: nil, principal: principal)
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(AskQuestions.sessionTTL))
+                try? await NeoYSleep.sleep(for: .seconds(AskQuestions.sessionTTL))
                 await self?.expire(id: id)
             }
         }

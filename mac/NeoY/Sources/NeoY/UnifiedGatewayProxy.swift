@@ -356,6 +356,22 @@ enum UnifiedGatewayStream {
             config.urlCache=nil
             let session=URLSession(configuration:config,delegate:UnifiedGatewayNoRedirect(),delegateQueue:nil)
             defer {session.invalidateAndCancel()}
+            // URLSession.AsyncBytes needs macOS 12. Preserve ordinary proxy
+            // requests on Big Sur; disable only the SSE/streaming routes.
+            if #unavailable(macOS 12.0) {
+                guard !target.streaming else { throw URLError(.unsupportedURL) }
+                let (bodyData, response) = try await session.data(for: req)
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                try await send(header(status: http.statusCode,
+                                      contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                                      streaming: false), connection)
+                headersSent = true
+                if !bodyData.isEmpty { try await send(packet(bodyData), connection) }
+                try await send(Data("0\r\n\r\n".utf8), connection)
+                connection.cancel()
+                return
+            }
+            guard #available(macOS 12.0, *) else { throw URLError(.unsupportedURL) }
             let (bytes,response)=try await session.bytes(for:req)
             guard let http=response as? HTTPURLResponse else {throw URLError(.badServerResponse)}
             try await send(header(status:http.statusCode,contentType:http.value(forHTTPHeaderField:"Content-Type"),streaming:target.streaming),connection)

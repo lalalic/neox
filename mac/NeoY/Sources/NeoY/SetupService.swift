@@ -563,7 +563,7 @@ actor NeoYSetupService {
             if let onCapabilitiesChanged {
                 let configuration = await controlPlane.currentConfiguration()
                 Task {
-                    try? await Task.sleep(for: .milliseconds(150))
+                    try? await NeoYSleep.sleep(for: .milliseconds(150))
                     await onCapabilitiesChanged(configuration)
                 }
             }
@@ -592,7 +592,7 @@ actor NeoYSetupService {
             let token = NeoYCoreAuth.rotateToken()
             if let onDeploymentChanged {
                 Task {
-                    try? await Task.sleep(for: .milliseconds(150))
+                    try? await NeoYSleep.sleep(for: .milliseconds(150))
                     await onDeploymentChanged()
                 }
             }
@@ -613,7 +613,7 @@ actor NeoYSetupService {
             try NeoYDeploymentSettingsStore.save(settings)
             if let onDeploymentChanged {
                 Task {
-                    try? await Task.sleep(for: .milliseconds(250))
+                    try? await NeoYSleep.sleep(for: .milliseconds(250))
                     await onDeploymentChanged()
                 }
             }

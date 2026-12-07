@@ -807,6 +807,62 @@ final class NeoYSetupModel: ObservableObject {
 
 }
 
+/// Minimal Big Sur setup: use native Neo's existing settings model and
+/// disable only the newer setup features that require macOS 12–14 SwiftUI.
+struct NeoYLegacySetupView: View {
+    @StateObject private var model = NeoYSetupModel()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Neo Setup (macOS 11)").font(.title2)
+            Text("Local MCP: \(model.localMCPURL)")
+            HStack {
+                Button("Test Local MCP") { model.testLocal() }
+                Button("Copy OAuth Token") { model.copy(model.oauthToken) }
+                Button("Copy OAuth Client ID") { model.copy(model.oauthClientID) }
+            }
+            Divider()
+            Toggle("Enable Remote MCP", isOn: Binding(
+                get: { model.remoteEnabled },
+                set: { model.setRemoteEnabled($0) }
+            ))
+            HStack {
+                Button("Temporary Tunnel (no account)") {
+                    model.setRemoteMode(.temporary)
+                    model.applyRemoteMode()
+                }
+                Button("Own Domain") { model.setRemoteMode(.ownDomain) }
+            }
+            if model.remoteMode == .ownDomain {
+                TextField("mcp.example.com", text: $model.publicHostname)
+                HStack {
+                    Button("Sign in to Cloudflare") { model.signInCloudflare() }
+                    Button("Apply Own Domain") { model.applyRemoteMode() }
+                }
+            }
+            Text("Remote MCP: \(model.remoteMCPURL)")
+                .font(.system(.body, design: .monospaced))
+            HStack {
+                Button("Copy MCP URL") { model.copy(model.remoteMCPURL) }
+                Button("Test Remote MCP") { model.testRemote() }
+                Button("Refresh") { model.reload() }
+            }
+            Divider()
+            Text("Remote tool access requires explicit approval. Shell executes commands on this Mac.")
+                .font(.caption)
+            HStack {
+                Button("Connect your AI (approve shell/file tools)") { model.connectAI() }
+                    .disabled(model.isBusy)
+            }
+            Text(model.result).font(.caption).lineLimit(4)
+            Spacer()
+        }
+        .padding(20)
+        .frame(width: 640, height: 470)
+    }
+}
+
+@available(macOS 14.0, *)
 struct NeoYSetupView: View {
     @StateObject private var model = NeoYSetupModel()
 

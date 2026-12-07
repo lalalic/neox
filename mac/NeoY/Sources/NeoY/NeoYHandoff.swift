@@ -116,7 +116,7 @@ final class NativeNeoYPhoneHandoffReceiver: NeoYPhoneHandoffReceiver, @unchecked
             if Date() >= deadline {
                 return HTTPRouteResponse(status: 204)
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await NeoYSleep.sleep(for: .milliseconds(250))
         }
     }
 
@@ -135,7 +135,7 @@ final class NativeNeoYPhoneHandoffReceiver: NeoYPhoneHandoffReceiver, @unchecked
                 options: .regularExpression
               ),
               let url = URL(string: String(text[range])) else { return }
-        targetStore.set(.http(url), name: url.host(percentEncoded: false), replaceBonjour: true)
+        targetStore.set(.http(url), name: url.host, replaceBonjour: true)
     }
 
     private func updateState(_ body: (inout State) -> Void) {

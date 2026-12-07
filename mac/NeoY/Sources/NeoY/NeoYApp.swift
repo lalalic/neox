@@ -6,18 +6,12 @@ import SwiftUI
 struct NeoYApp: App {
     @NSApplicationDelegateAdaptor(NeoYAppDelegate.self) private var appDelegate
 
+    // Big Sur has no MenuBarExtra. Native NSStatusItem below keeps the app
+    // resident in the menu bar while this minimal scene stays hidden.
     var body: some Scene {
-        MenuBarExtra {
-            NeoYMenuCommands(appDelegate: appDelegate)
-        } label: {
-            Image("NeoStatusBadge")
-                .renderingMode(.original)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 26, height: 16)
-                .accessibilityLabel("Neo")
-        }
+        Settings { EmptyView() }
     }
+
 }
 
 struct NeoYMenuVisibility {
@@ -56,6 +50,8 @@ private struct NeoYMenuCommands: View {
 
 @MainActor
 final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var legacyStatusItem: NSStatusItem?
+
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
     private let runner = CaptureRunner()
@@ -70,10 +66,28 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let coreNodes = NeoYNodeService()
     private var observers: [NSObjectProtocol] = []
 
+    private func configureLegacyStatusMenu() {
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.title = "Neo"
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Listen & Talk…", action: #selector(showVoiceFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Quit Neo", action: #selector(quitFromMenu), keyEquivalent: ""))
+        for item in menu.items { item.target = self }
+        status.menu = menu
+        legacyStatusItem = status
+    }
+
+    @objc private func showSetupFromMenu() { showSetupWindow() }
+    @objc private func showVoiceFromMenu() { showVoiceWindow() }
+    @objc private func quitFromMenu() { NSApp.terminate(nil) }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isFirstInstall = !FileManager.default.fileExists(atPath: NeoYDeploymentSettingsStore.file.path)
             && !UserDefaults.standard.bool(forKey: "NeoConnectAIWelcomeShown")
         NSApp.setActivationPolicy(.accessory)
+        configureLegacyStatusMenu()
         // Seed Core synchronously, then validate it without blocking the UI.
         do { try NeoYManagedRustCoreRuntime.bootstrapIfMissing() }
         catch { NSLog("Neo Core bootstrap failed: %@", error.localizedDescription) }
@@ -122,7 +136,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 do { try NeoProjectLifecycleServices.reconcile() }
                 catch { NSLog("Neo Project lifecycle configuration unavailable: %@", error.localizedDescription) }
                 NeoCLISetup.autoUpdateIfDue()
-                do { try await Task.sleep(for: .seconds(5 * 60)) }
+                do { try await NeoYSleep.sleep(for: .seconds(5 * 60)) }
                 catch { break }
             }
         }
@@ -142,7 +156,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ) { [weak self] note in
             let sessionID = note.userInfo?["session_id"] as? String
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
+                try? await NeoYSleep.sleep(for: .seconds(3))
                 guard let self,
                       self.store.session?.sessionID == sessionID,
                       self.store.session?.state == "completed" else { return }
@@ -221,7 +235,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showSetupWindow() {
         if setupWindow == nil {
-            let controller = NSHostingController(rootView: NeoYSetupView())
+            let controller: NSViewController
+            if #available(macOS 14.0, *) {
+                controller = NSHostingController(rootView: NeoYSetupView())
+            } else {
+                controller = NSHostingController(rootView: NeoYLegacySetupView())
+            }
             let value = NSWindow(contentViewController: controller)
             value.title = "Neo Setup"
             value.styleMask = [.titled, .closable, .miniaturizable]
@@ -234,6 +253,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showVoiceWindow() {
+        guard #available(macOS 14.0, *) else {
+            let alert = NSAlert()
+            alert.messageText = "Listen & Talk needs macOS 14 or newer"
+            alert.runModal()
+            return
+        }
         if [.idle, .completed, .error].contains(voiceController.state) {
             voiceThreadSelection.refreshFromChrome()
         }
@@ -253,6 +278,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateVoiceAvatar() {
+        guard #available(macOS 14.0, *) else { return }
         guard voiceController.handsFreeEnabled else {
             voiceAvatarWindow?.orderOut(nil)
             return
@@ -542,7 +568,7 @@ final class CaptureRunner: NSObject, ObservableObject, AVCaptureFileOutputRecord
         Task { @MainActor [weak self] in
             while let self, self.isRecording {
                 self.elapsed = Date().timeIntervalSince(self.recordingStartedAt ?? Date())
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await NeoYSleep.sleep(for: .milliseconds(100))
             }
         }
     }
@@ -650,15 +676,15 @@ struct CaptureTourView: View {
             if let session = store.session {
                 Text(session.manifest.title).font(.title2)
                 if session.state == "completed" {
-                    Label("Tour complete", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Tour complete", systemImage: "checkmark.circle.fill").foregroundColor(.green)
                 } else if session.currentIndex < session.manifest.shots.count {
                     let shot = session.manifest.shots[session.currentIndex]
                     Text("Shot \(session.currentIndex + 1) of \(session.manifest.shots.count): \(shot.title)").font(.headline)
-                    if let instruction = shot.instruction { Text(instruction).foregroundStyle(.secondary) }
+                    if let instruction = shot.instruction { Text(instruction).foregroundColor(.secondary) }
                     CameraPreview(session: runner.session).clipShape(RoundedRectangle(cornerRadius: 12)).frame(minHeight: 360)
                     if let target = shot.targetDurationS {
                         ProgressView(value: min(runner.elapsed / max(target, 0.1), 1))
-                            .tint(runner.elapsed >= target ? .green : .accentColor)
+                            .accentColor(runner.elapsed >= target ? .green : .accentColor)
                         HStack {
                             Text("\(runner.elapsed, specifier: "%.1f") / \(target, specifier: "%.0f")s")
                                 .font(.caption.monospacedDigit())
@@ -666,11 +692,11 @@ struct CaptureTourView: View {
                             if runner.isRecording && runner.elapsed >= target {
                                 Text("Target reached — keep recording or stop")
                                     .font(.caption.bold())
-                                    .foregroundStyle(.green)
+                                    .foregroundColor(.green)
                             } else if runner.isRecording {
                                 Text("Recording")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                         }
                     } else {
@@ -686,12 +712,12 @@ struct CaptureTourView: View {
                         Button("Skip") { runner.skipCurrent() }.disabled(runner.isRecording)
                     }
                 }
-                Text("Accepted \(session.results.filter { $0.status == "accepted" }.count)  ·  Skipped \(session.results.filter { $0.status == "skipped" }.count)").foregroundStyle(.secondary)
+                Text("Accepted \(session.results.filter { $0.status == "accepted" }.count)  ·  Skipped \(session.results.filter { $0.status == "skipped" }.count)").foregroundColor(.secondary)
             } else {
-                Text("Start a tour with tour.start from your MCP client.").foregroundStyle(.secondary)
+                Text("Start a tour with tour.start from your MCP client.").foregroundColor(.secondary)
                 Spacer()
             }
-            if let error = runner.previewError { Text(error).foregroundStyle(.red) }
+            if let error = runner.previewError { Text(error).foregroundColor(.red) }
         }
         .padding(24)
     }

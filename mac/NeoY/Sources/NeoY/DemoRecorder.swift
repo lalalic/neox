@@ -14,18 +14,23 @@ final class DemoRecorder: NSObject {
     private(set) var displayHeight = 0
     private(set) var lastError: String?
 
-    private var stream: SCStream?
-    private var videoWriter: DemoVideoWriter?
+    // Erase the unavailable ScreenCaptureKit types on macOS 11.
+    private var stream: AnyObject?
+    private var videoWriter: AnyObject?
     private var systemRecording: AnyObject?
     private let captureQueue = DispatchQueue(label: "neox-demo-recorder.capture")
     private var outputURL: URL?
     private var startedAt: Date?
-    private var display: SCDisplay?
+    private var display: AnyObject?
     let timeline = DemoTimeline()
     private var lastEvents: [DemoEvent] = []
     private let speech = DemoSpeechSpeaker()
 
     func start() async -> String {
+        guard #available(macOS 12.3, *) else {
+            fail(DemoRecorderError.message("Screen recording requires macOS 12.3 or newer"))
+            return statusJSON()
+        }
         guard state != "recording" else { return statusJSON() }
         if state == "completed" || state == "error" { reset() }
 
@@ -55,8 +60,10 @@ final class DemoRecorder: NSObject {
             configuration.showsCursor = true
             // demo.say speaks from NeoY itself, so keep current-process audio in the
             // system capture and persist narration in the resulting MOV.
-            configuration.capturesAudio = true
-            configuration.excludesCurrentProcessAudio = false
+            if #available(macOS 13.0, *) {
+                configuration.capturesAudio = true
+                configuration.excludesCurrentProcessAudio = false
+            }
 
             guard let outputURL else { throw DemoRecorderError.message("Missing demo output URL") }
             let value = SCStream(filter: filter, configuration: configuration, delegate: nil)
@@ -83,13 +90,14 @@ final class DemoRecorder: NSObject {
     }
 
     func stop() async -> String {
+        guard #available(macOS 12.3, *) else { return statusJSON() }
         guard state == "recording" else { return statusJSON() }
         do {
-            if let stream { try await stream.stopCapture() }
+            if let stream = stream as? SCStream { try await stream.stopCapture() }
             self.stream = nil
             if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
                 elapsed = try await systemRecording.finish()
-            } else if let videoWriter {
+            } else if let videoWriter = videoWriter as? DemoVideoWriter {
                 elapsed = try await videoWriter.finish()
             } else {
                 throw DemoRecorderError.message("No screen recording backend was configured")
@@ -105,7 +113,11 @@ final class DemoRecorder: NSObject {
     }
 
     func cancel() async -> String {
-        if let stream {
+        guard #available(macOS 12.3, *) else {
+            reset()
+            return statusJSON()
+        }
+        if let stream = stream as? SCStream {
             try? await stream.stopCapture()
         }
         self.stream = nil
@@ -113,7 +125,7 @@ final class DemoRecorder: NSObject {
             systemRecording.cancel()
         }
         systemRecording = nil
-        videoWriter?.cancel()
+        (videoWriter as? DemoVideoWriter)?.cancel()
         videoWriter = nil
         DemoOverlayController.shared.clear(width: displayWidth, height: displayHeight)
         if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
@@ -162,7 +174,7 @@ final class DemoRecorder: NSObject {
             return statusJSON()
         case .wait:
             let milliseconds = try durationMS ?? { throw DemoRecorderError.message("wait requires duration_ms") }()
-            try await Task.sleep(for: .milliseconds(max(0, milliseconds)))
+            try await NeoYSleep.sleep(for: .milliseconds(max(0, milliseconds)))
             try timeline.record(.wait, durationMS: milliseconds)
             return statusJSON()
         case .startRecording, .stopRecording:
@@ -209,6 +221,7 @@ final class DemoRecorder: NSObject {
         return CaptureTourStore.json(object)
     }
 
+    @available(macOS 12.3, *)
     private func mainDisplay(in displays: [SCDisplay]) -> SCDisplay? {
         guard let mainID = NSScreen.main?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
             return displays.first
@@ -223,7 +236,7 @@ final class DemoRecorder: NSObject {
         outputReference = nil
         outputURL = nil
         startedAt = nil
-        display = nil
+        if #available(macOS 12.3, *) { display = nil }
         displayWidth = 0
         displayHeight = 0
         lastEvents = []
@@ -275,13 +288,15 @@ final class DemoRecorder: NSObject {
     private func fail(_ error: Error) {
         state = "error"
         elapsed = Date().timeIntervalSince(startedAt ?? Date())
-        stream = nil
+        if #available(macOS 12.3, *) { stream = nil }
         if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
             systemRecording.cancel()
         }
         systemRecording = nil
-        videoWriter?.cancel()
-        videoWriter = nil
+        if #available(macOS 12.3, *) {
+            (videoWriter as? DemoVideoWriter)?.cancel()
+            videoWriter = nil
+        }
         outputReference = nil
         lastError = error.localizedDescription
         NSLog("NeoY demo recorder error: %@", error.localizedDescription)
@@ -337,6 +352,7 @@ private final class DemoSystemRecording: NSObject, SCRecordingOutputDelegate, @u
     }
 }
 
+@available(macOS 12.3, *)
 private final class DemoVideoWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     private let outputURL: URL
     private var writer: AVAssetWriter?
@@ -452,7 +468,7 @@ final class DemoOverlayController {
         clearTasks[kind]?.cancel()
         if let durationMS, durationMS > 0 {
             clearTasks[kind] = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(durationMS))
+                try? await NeoYSleep.sleep(for: .milliseconds(durationMS))
                 guard !Task.isCancelled else { return }
                 self?.items.removeValue(forKey: kind)
                 self?.redraw(width: width, height: height)

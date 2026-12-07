@@ -2,7 +2,7 @@ name: NeoY
 options:
   bundleIdPrefix: com.neox
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "11.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 

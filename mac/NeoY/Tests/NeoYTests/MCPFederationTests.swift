@@ -100,14 +100,13 @@ final class MCPFederationTests: XCTestCase {
                 "command": .string("exec"), "args": .object(["command": .string("delay:250:slow")])
             ]))
         }
-        try await Task.sleep(for: .milliseconds(20))
-        let clock = ContinuousClock()
-        let started = clock.now
+        try await NeoYSleep.sleep(for: .milliseconds(20))
+        let started = Date()
         let fast = try await client.call(name: "shell", arguments: .object([
             "command": .string("exec"), "args": .object(["command": .string("delay:10:fast")])
         ]))
         XCTAssertTrue(try Self.text(fast).contains("fast"))
-        XCTAssertLessThan(started.duration(to: clock.now), .milliseconds(150))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.15)
         let slowResult = try await slow.value
         XCTAssertTrue(try Self.text(slowResult).contains("slow"))
     }
@@ -460,7 +459,7 @@ final class MCPFederationTests: XCTestCase {
     private static func waitForPID(_ client: NeoYMCPStdioClient) async throws -> Int32 {
         for _ in 0..<100 {
             if let pid = await client.processIdentifier() { return pid }
-            try await Task.sleep(for: .milliseconds(20))
+            try await NeoYSleep.sleep(for: .milliseconds(20))
         }
         XCTFail("stdio provider did not recover")
         throw CocoaError(.coderReadCorrupt)
@@ -469,7 +468,7 @@ final class MCPFederationTests: XCTestCase {
     private static func waitForPID(_ client: NeoYMCPStdioClient, unlike oldPID: Int32) async throws -> Int32 {
         for _ in 0..<100 {
             if let pid = await client.processIdentifier(), pid != oldPID { return pid }
-            try await Task.sleep(for: .milliseconds(20))
+            try await NeoYSleep.sleep(for: .milliseconds(20))
         }
         XCTFail("stdio provider did not restart")
         throw CocoaError(.coderReadCorrupt)
@@ -479,7 +478,7 @@ final class MCPFederationTests: XCTestCase {
     private static func waitForPID(_ federation: NeoYMCPFederation, name: String, unlike oldPID: Int32) async throws -> Int32 {
         for _ in 0..<100 {
             if let pid = await federation.stdioProcessIdentifier(name), pid != oldPID { return pid }
-            try await Task.sleep(for: .milliseconds(20))
+            try await NeoYSleep.sleep(for: .milliseconds(20))
         }
         XCTFail("federated stdio provider did not recover")
         throw CocoaError(.coderReadCorrupt)

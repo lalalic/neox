@@ -550,6 +550,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
     }
 
     private func captureWindowScreenshot(for app: NSRunningApplication) async -> ComputerWindowCapture? {
+        guard #available(macOS 14.0, *) else { return nil }
         guard CGPreflightScreenCaptureAccess() else { return nil }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return nil }
         let windows = content.windows.filter { $0.owningApplication?.processID == app.processIdentifier }

@@ -20,7 +20,7 @@ final class MobileDeviceNotificationsIntegrationTests: XCTestCase {
         NeoYMobileDeviceNotifications.register(on: server)
         try server.start()
         defer { server.stop() }
-        try await Task.sleep(for: .milliseconds(200))
+        try await NeoYSleep.sleep(for: .milliseconds(200))
         let origin = "http://127.0.0.1:\(port)"
         let session = URLSession(configuration: .ephemeral)
         func call(_ path: String, bearer: String? = nil, json: [String: Any]? = nil) async throws -> (Int, [String: Any]) {

@@ -103,7 +103,7 @@ final class NeoYTunnelRuntime {
         activeConfigDigest = initialDigest
         configWatchTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) }
+                do { try await NeoYSleep.sleep(for: .seconds(1)) }
                 catch { return }
                 guard !Task.isCancelled, let self else { return }
                 await self.reloadIfConfigChanged(executable: executable)
@@ -190,7 +190,7 @@ final class NeoYTunnelRuntime {
         guard desiredEnabled, desiredSettings.tunnelMode != .off, restartTask == nil else { return }
         let settings = desiredSettings
         restartTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await NeoYSleep.sleep(for: .seconds(2))
             guard !Task.isCancelled, let self else { return }
             self.restartTask = nil
             await self.reconcile(settings: settings, enabled: true)
@@ -245,7 +245,7 @@ final class NeoYTunnelRuntime {
                 }
                 return
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await NeoYSleep.sleep(for: .milliseconds(250))
         }
         guard expectedGeneration == generation else { return }
         NSLog("Neo quick tunnel URL was not discovered")

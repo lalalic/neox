@@ -167,7 +167,7 @@ actor NeoYNodeService {
             accumulator.update(results)
         }
         browser.start(queue: queue)
-        try? await Task.sleep(for: .seconds(seconds))
+        try? await NeoYSleep.sleep(for: .seconds(seconds))
         browser.cancel()
         return NeoYCoreJSON.encode(accumulator.snapshot())
     }
@@ -342,7 +342,7 @@ actor NeoYNodeService {
                 return try await pair(["pair", name, mcpURL] + (directToken.map { [$0] } ?? []))
             } catch {
                 lastError = error.localizedDescription
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await NeoYSleep.sleep(for: .milliseconds(250))
             }
         }
         _ = try? NeoYSSHBootstrap.ssh(ssh, command: rollback)

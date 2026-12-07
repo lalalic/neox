@@ -215,7 +215,7 @@ actor NeoYFeatureManager {
                 }
                 lastError = "MCP returned an unhealthy response"
             } catch { lastError = error.localizedDescription }
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await NeoYSleep.sleep(for: .milliseconds(500))
         }
         return NeoYFeatureActionResult(id: id, action: "complete", ok: false, output: lastError, state: record.state)
     }

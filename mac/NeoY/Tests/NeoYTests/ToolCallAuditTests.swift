@@ -41,7 +41,7 @@ final class ToolCallAuditTests: XCTestCase {
         await MainActor.run {
             server.register(name: "audit.success", description: "success") { _ in "ok" }
             server.register(name: "audit.delay", description: "delayed success") { _ async throws -> String in
-                try await Task.sleep(for: .milliseconds(50))
+                try await NeoYSleep.sleep(for: .milliseconds(50))
                 return "delayed-ok"
             }
             server.register(name: "audit.failure", description: "failure") { _ in

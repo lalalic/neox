@@ -38,7 +38,7 @@ final class VNCTunnelTests: XCTestCase {
             let greeting = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
                 group.addTask { try await raw.receive() }
                 group.addTask {
-                    try await Task.sleep(for: .seconds(3))
+                    try await NeoYSleep.sleep(for: .seconds(3))
                     throw CancellationError()
                 }
                 let result = try await group.next()!

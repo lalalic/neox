@@ -209,7 +209,7 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         server.setPrivilegedAccessToken(master)
         server.configureOAuth(clientID:"fixture",consentToken:master,stateURL:root.appendingPathComponent("oauth.json"))
         try server.start();defer{server.stop()}
-        try await Task.sleep(for:.milliseconds(200))
+        try await NeoYSleep.sleep(for:.milliseconds(200))
         let config=URLSessionConfiguration.ephemeral;config.httpShouldSetCookies=false
         let session=URLSession(configuration:config,delegate:DashboardNoRedirect(),delegateQueue:nil)
         defer{session.invalidateAndCancel()}

@@ -26,7 +26,7 @@ final class MCPRestRouteTests: XCTestCase {
         }
         try await MainActor.run { try server.start() }
         defer { Task { @MainActor in server.stop() } }
-        try await Task.sleep(for: .milliseconds(150))
+        try await NeoYSleep.sleep(for: .milliseconds(150))
 
         func request(_ path: String) async throws -> [String: Any] {
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)"))

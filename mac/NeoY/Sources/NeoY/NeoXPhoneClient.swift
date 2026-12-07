@@ -137,13 +137,28 @@ enum NeoXHTTPTransport {
             }
             var request = URLRequest(url: url, timeoutInterval: timeout)
             request.setValue("bytes=0-", forHTTPHeaderField: "Range")
-            let (fileURL, response) = try await URLSession.shared.download(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                throw NeoYClientError.http(status)
+            // URLSession.download(for:) requires macOS 12. On Big Sur use the
+            // completion API and move the temporary file before the callback
+            // returns (URLSession removes it once that callback completes).
+            let response: URLResponse = try await withCheckedThrowingContinuation { continuation in
+                URLSession.shared.downloadTask(with: request) { fileURL, response, error in
+                    if let error { continuation.resume(throwing: error); return }
+                    guard let fileURL, let response else {
+                        continuation.resume(throwing: NeoYClientError.invalidURL(url.absoluteString))
+                        return
+                    }
+                    guard let http = response as? HTTPURLResponse,
+                          (200..<300).contains(http.statusCode) else {
+                        continuation.resume(throwing: NeoYClientError.http((response as? HTTPURLResponse)?.statusCode ?? -1))
+                        return
+                    }
+                    do {
+                        try? FileManager.default.removeItem(at: destination)
+                        try FileManager.default.moveItem(at: fileURL, to: destination)
+                        continuation.resume(returning: response)
+                    } catch { continuation.resume(throwing: error) }
+                }.resume()
             }
-            try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.moveItem(at: fileURL, to: destination)
             let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
             let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
             return size
@@ -395,7 +410,7 @@ final class NeoXPhoneClient: NeoYPhoneClient, @unchecked Sendable {
     }
 
     func setHandoffURL(_ url: URL) {
-        targetStore.set(.http(url), name: url.host(percentEncoded: false), replaceBonjour: true)
+        targetStore.set(.http(url), name: url.host, replaceBonjour: true)
     }
 
     func targetSummary() -> [String: Any] {
