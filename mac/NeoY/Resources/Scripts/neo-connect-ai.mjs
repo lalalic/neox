@@ -30,6 +30,10 @@ function endpoint(raw){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||u.port)throw Error('Expected public HTTPS Neo MCP URL.');
  return u.href;
 }
+export function connectorNameFromConfig(raw){
+ if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))throw Error('Expected an AI connector name from deployment.json.');
+ return raw;
+}
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const webhelm=process.env.NEO_SETUP_WEBHELM_BIN||path.join(os.homedir(),'.local/bin/webhelm');
 async function cli(args,timeout=45000){
@@ -87,7 +91,7 @@ async function main(){
   }
   if(!platform)throw Error('No AI platform selected.');
   await browser(sid,'await goto_url('+JSON.stringify(homes[platform])+'); console.log(await page_info());');
-  const connectorName='neo-new'; // One-owner setup: create fresh; retire existing connectors only after verification.
+  const connectorName=connectorNameFromConfig(process.argv[4]);
   const config=path.join(dir,'config.json');await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName}),{mode:0o600});
   let result,manualHandoffs=0;
   for(let turn=0;turn<8;turn++){

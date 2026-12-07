@@ -11,6 +11,10 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     var tunnelMode: NeoYTunnelMode = .off
     var tunnelName: String = ""
     var publicHostname: String = ""
+    /// The user-configured display name for the AI connector (not the MCP hostname).
+    /// Optional for backwards-compatible decoding of existing deployment.json files.
+    var aiConnectorName: String? = nil
+    var configuredAIConnectorName: String { aiConnectorName ?? "neo" }
     var preferredTunnelMode: NeoYTunnelMode? = nil
     var remoteTools: Set<String>? = nil
     var remoteFeatures: Set<String>? = nil // legacy; migrated to remoteTools on load
@@ -87,11 +91,15 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     }
 
     func validated() throws -> NeoYDeploymentSettings {
+        let name = configuredAIConnectorName
+        guard name.range(of: #"^[a-z][a-z0-9_-]{0,62}$"#, options: .regularExpression) != nil else {
+            throw NSError(domain: "NeoY", code: 6, userInfo: [NSLocalizedDescriptionKey: "AI connector name must start with a lowercase letter and contain only lowercase letters, digits, hyphens, or underscores."])
+        }
         if tunnelMode == .named {
             if !publicHostname.isEmpty {
                 guard publicHostname.contains("."), !publicHostname.contains("://"), !publicHostname.contains("/") else {
                     throw NSError(domain: "NeoY", code: 3,
-                                  userInfo: [NSLocalizedDescriptionKey: "Public hostname must look like neoy.example.com"])
+                                  userInfo: [NSLocalizedDescriptionKey: "Public hostname must look like neo.example.com"])
                 }
             }
         }

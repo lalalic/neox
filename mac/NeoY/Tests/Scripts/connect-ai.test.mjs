@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectedPlatform,hasProbe} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {selectedPlatform,hasProbe,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);
@@ -69,4 +69,9 @@ test('native read canonicalizes Skill paths and rejects escape, non-docs and unr
   assert.equal(await allowedReadPath(root,context,'setup-context.md'),await fs.realpath(context));
   for(const f of [outside,path.join(root,'..','private.md'),path.join(root,'escape.md'),path.join(root,'script.js'),root])await assert.rejects(allowedReadPath(root,context,f));
  }finally{await fs.rm(d,{recursive:true,force:true})}
+});
+
+test('AI connector name is a validated configuration input, not hardcoded',()=>{
+ for(const name of ['neo','neo-new','neo_dev'])assert.equal(connectorNameFromConfig(name),name);
+ for(const name of ['',undefined,'Neo',' bad','neo/new','a'.repeat(64)])assert.throws(()=>connectorNameFromConfig(name));
 });

@@ -970,7 +970,7 @@ struct NeoYSetupView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        TextField("Hostname, e.g. neoy.qili2.com", text: $model.publicHostname)
+                        TextField("Hostname, e.g. neo.qili2.com", text: $model.publicHostname)
                         Text("Use a hostname managed by your Cloudflare account. Once configured, this address remains stable across restarts.")
                             .font(.caption)
                             .foregroundStyle(.secondary)

@@ -40,7 +40,7 @@ enum NeoConnectAI {
         ]) { _, configured in configured }
         let output = try NeoCLISetup.runCLI(
             executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path],
+            arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path, NeoYDeploymentSettingsStore.load().configuredAIConnectorName],
             environment: env
         )
         guard output.status == 0,

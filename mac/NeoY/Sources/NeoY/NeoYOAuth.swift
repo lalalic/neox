@@ -679,7 +679,13 @@ final class NeoYOAuthService: @unchecked Sendable {
 
     private func publicOrigin(headers: [String: String]) -> String? {
         guard let rawHost = headers["host"], rawHost.range(of: #"^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$"#, options: .regularExpression) != nil else { return nil }
-        let proto = headers["x-forwarded-proto"]?.lowercased() == "https" || headers["cf-ray"] != nil ? "https" : "http"
+        // Cloudflare's Worker forwards to a separate tunnel-origin hostname.
+        // The public OAuth issuer and resource must remain the canonical host.
+        if (headers["cf-ray"] != nil || headers["cf-connecting-ip"] != nil),
+           let canonical = NeoYDeploymentSettingsStore.load().publicOrigin {
+            return canonical
+        }
+        let proto = headers["x-forwarded-proto"]?.lowercased() == "https" ? "https" : "http"
         return "\(proto)://\(rawHost)"
     }
 

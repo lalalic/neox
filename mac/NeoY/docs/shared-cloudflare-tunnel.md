@@ -19,12 +19,17 @@ never commit credentials or the live private file into Git.
 
 | Public hostname | Loopback origin | Purpose |
 | --- | --- | --- |
-| `neoy.qili2.com` | `127.0.0.1:6767` | Authenticated Neo MCP |
+| `neo-origin.qili2.com` | `127.0.0.1:6767` | Tunnel upstream for authenticated Neo MCP/OAuth via the homepage Worker |
 | `models.qili2.com` | `127.0.0.1:8769` | Model gateway |
 | `compute.qili2.com` | `127.0.0.1:8798` | Compute gateway |
 
 `gpu.qili2.com` and `agents.qili2.com` are retired; never recreate their ingress or DNS records.
-The Relay Dashboard is available at the authenticated `neoy.qili2.com/dashboard/` path.
+The canonical public endpoint is https://neo.qili2.com/mcp (and
+the authenticated dashboard at https://neo.qili2.com/dashboard/).
+neo.qili2.com is owned by the homepage Cloudflare Worker custom domain,
+not a tunnel CNAME. The Worker serves homepage and /setup/ locally and proxies
+other paths to neo-origin.qili2.com. OAuth metadata and challenge issuer URLs
+must use neo.qili2.com. Never replace the homepage DNS with a tunnel CNAME.
 The existing application security/authentication policies remain responsible
 for each service. A tunnel route does *not* confer authentication.
 
@@ -34,7 +39,7 @@ for each service. A tunnel route does *not* confer authentication.
    loopback service and its authentication. Verify the hostname belongs in the
    intended Cloudflare account/zone. Never expose a service without reviewing
    whether its existing auth is appropriate for public use. Do not edit the
-   tunnel ID, credential path, or `neoy.qili2.com` primary origin casually.
+   tunnel ID, credential path, or `neo-origin.qili2.com` tunnel-origin route casually.
 2. **Backup and edit YAML atomically.** Keep existing routes and the terminal
    `- service: http_status:404`. To add a hostname, add `- hostname: NAME`
    and `service: http://127.0.0.1:PORT` above the fallback. To change a route,
@@ -46,8 +51,8 @@ for each service. A tunnel route does *not* confer authentication.
    even when the editor replaces it atomically. Do not manually restart the
    connector or Neo.app. Watch `cloudflared.pid` for the new connector PID.
    Invalid YAML is rejected without stopping the currently running connector.
-4. **DNS is separate from YAML.** Adding a new public hostname requires a
-   Cloudflare DNS CNAME to the existing `neoy` tunnel. After checking that no
+4. **DNS is separate from YAML.** Adding a new tunnel-origin hostname requires a
+   Cloudflare DNS CNAME to the existing `neoy` tunnel. The public neo.qili2.com host remains owned by the Worker; do not replace its DNS. After checking that no
    conflicting DNS entry exists, use
    `cloudflared tunnel route dns neoy NAME` (or the Cloudflare DNS API).
    If a name already points to this tunnel, no DNS change is necessary.

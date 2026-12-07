@@ -555,8 +555,9 @@ public final class MCPServer {
         if !isDirectLoopback, path == "/mcp", !isPrivileged, let oauth = _snapshotOAuthService {
             let scheme = headers["x-forwarded-proto"]?.lowercased() == "https" || isCloudflareProxy ? "https" : "http"
             if let host = headers["host"] {
+                let canonical = isCloudflareProxy ? NeoYDeploymentSettingsStore.load().publicOrigin : nil
                 sendHTTP(connection: connection, status: 401, body: nil,
-                         extraHeaders: oauth.challengeHeaders(origin: "\(scheme)://\(host)"))
+                         extraHeaders: oauth.challengeHeaders(origin: canonical ?? "\(scheme)://\(host)"))
                 return
             }
         }

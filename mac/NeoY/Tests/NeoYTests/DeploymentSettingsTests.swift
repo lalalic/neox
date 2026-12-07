@@ -2,13 +2,29 @@ import XCTest
 @testable import NeoY
 
 final class DeploymentSettingsTests: XCTestCase {
+    func testAIConnectorNameDefaultsAndPersists() throws {
+        let existing = try JSONEncoder().encode(NeoYDeploymentSettings())
+        var oldFields = try XCTUnwrap(JSONSerialization.jsonObject(with: existing) as? [String: Any])
+        oldFields.removeValue(forKey: "aiConnectorName")
+        let olderJSON = try JSONSerialization.data(withJSONObject: oldFields)
+        let old = try JSONDecoder().decode(NeoYDeploymentSettings.self, from: olderJSON)
+        XCTAssertEqual(old.configuredAIConnectorName, "neo")
+        var configured = old
+        configured.aiConnectorName = "neo-new"
+        XCTAssertNoThrow(try configured.validated())
+        let decoded = try JSONDecoder().decode(NeoYDeploymentSettings.self, from: JSONEncoder().encode(configured))
+        XCTAssertEqual(decoded.configuredAIConnectorName, "neo-new")
+        configured.aiConnectorName = "Neo New!"
+        XCTAssertThrowsError(try configured.validated())
+    }
+
     func testNamedTunnelBootstrapsOnlyPrimaryHostAndVerifiesExistingConfig() throws {
         var settings = NeoYDeploymentSettings()
         settings.tunnelMode = .named
-        settings.publicHostname = "neoy.qili2.com"
+        settings.publicHostname = "neo.qili2.com"
         let initial = try NeoYTunnelRuntime.namedTunnelConfiguration(
             tunnelID: "test-tunnel", credentials: "/tmp/test.json", settings: settings)
-        XCTAssertTrue(initial.contains("hostname: neoy.qili2.com"))
+        XCTAssertTrue(initial.contains("hostname: neo.qili2.com"))
         XCTAssertFalse(initial.contains("gpu.qili2.com"))
         XCTAssertTrue(initial.hasSuffix("  - service: http_status:404\n"))
 
