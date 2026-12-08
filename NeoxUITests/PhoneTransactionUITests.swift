@@ -11,6 +11,9 @@ final class PhoneTransactionUITests: XCTestCase {
     func testPhoneTransactionStartAndEndAreVisibleToUser() async throws {
         let app = XCUIApplication()
         app.launch()
+        let connector = app.buttons["neoTopTabConnector"]
+        XCTAssertTrue(connector.waitForExistence(timeout: 12))
+        connector.tap()
 
         let startText = try await callTool(
             "phone.transaction.start",
@@ -42,6 +45,12 @@ final class PhoneTransactionUITests: XCTestCase {
             ].exists
         )
         XCTAssertFalse(app.staticTexts["Keep NeoX in the foreground while phone work is active."].exists)
+        // Leave Connector before the completed banner expires. Returning
+        // later must not start another display interval.
+        app.buttons["neoTopTabChat"].tap()
+        try await Task.sleep(for: .seconds(6))
+        connector.tap()
+        XCTAssertFalse(app.staticTexts["Phone work complete"].exists)
     }
 
     private func callTool(_ name: String, arguments: [String: Any]) async throws -> String {

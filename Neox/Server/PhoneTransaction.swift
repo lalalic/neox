@@ -35,6 +35,11 @@ struct PhoneTransactionSnapshot: Equatable {
         state = .active
     }
 
+    func bannerRemaining(at now: Date = .now) -> TimeInterval? {
+        guard let endedAt, state != .active else { return nil }
+        return max(0, endedAt.addingTimeInterval(state == .completed ? 5 : 10).timeIntervalSince(now))
+    }
+
     func isExpired(at now: Date) -> Bool {
         state == .active && now >= expiresAt
     }

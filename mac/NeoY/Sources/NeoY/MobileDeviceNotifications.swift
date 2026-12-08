@@ -6,7 +6,8 @@ import CryptoKit
 enum NeoYMobileDeviceNotifications {
     static let registration = "/mobile/device/register"
     static let notify = "/mobile/notify"
-    static let actions = [("POST", registration), ("POST", notify)]
+    static let acquireEscalations = "/mobile/escalations/acquire"
+    static let actions = [("POST", registration), ("POST", notify), ("POST", acquireEscalations)]
     private static let store = DeviceStore()
 
     nonisolated static func allowed(path: String, isLocal: Bool,
@@ -19,7 +20,7 @@ enum NeoYMobileDeviceNotifications {
                 && headers["x-forwarded-for"] == nil && headers["x-forwarded-proto"] == nil
                 && headers["cf-ray"] == nil && headers["cf-connecting-ip"] == nil
         }
-        if path==registration && registeredMobileBearer{return true}
+        if (path == registration || path == acquireEscalations) && registeredMobileBearer { return true }
         guard let masterAccessCode, !masterAccessCode.isEmpty,
               let authorization = headers["authorization"], authorization.hasPrefix("Bearer ") else { return false }
         return String(authorization.dropFirst("Bearer ".count)) == masterAccessCode
@@ -30,20 +31,72 @@ enum NeoYMobileDeviceNotifications {
         server.registerHTTPRoute(method: "POST", path: registration) { _, _, _, body in
             await store.registerDevice(body)
         }
+        server.registerHTTPRoute(method: "POST", path: acquireEscalations) { _, _, _, body in
+            await store.acquireEscalations(body)
+        }
         server.registerHTTPRoute(method: "POST", path: notify) { _, _, _, body in
             await store.sendNotification(body)
         }
     }
 }
 
-private actor DeviceStore {
+actor DeviceStore {
+    private let overrideBase: URL?
+    init(base: URL? = nil) { overrideBase = base }
+
+    private struct Escalation: Codable {
+        let id: String
+        let title: String
+        let body: String
+        let at: String
+        var acknowledged: Set<String> = []
+        var wire: [String: String] { ["id": id, "title": title, "body": body, "at": at] }
+    }
+
     private var base: URL {
+        if let overrideBase { return overrideBase }
         let override = ProcessInfo.processInfo.environment["NEO_APNS_HOME"]
         return override.map { URL(fileURLWithPath: $0, isDirectory: true) } ??
           NeoYPaths.supportDirectory.appendingPathComponent("apns", isDirectory: true)
     }
     private var devicesURL: URL { base.appendingPathComponent("devices.json") }
     private var configURL: URL { base.appendingPathComponent("config.json") }
+    private var escalationsURL: URL { base.appendingPathComponent("escalations.json") }
+
+    private func loadEscalations() throws -> [String: Escalation] {
+        guard FileManager.default.fileExists(atPath: escalationsURL.path) else { return [:] }
+        return try JSONDecoder().decode([String: Escalation].self, from: Data(contentsOf: escalationsURL))
+    }
+
+    private func saveEscalations(_ records: [String: Escalation]) throws {
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(records).write(to: escalationsURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: escalationsURL.path)
+    }
+
+    func acquireEscalations(_ body: Data?) -> HTTPRouteResponse {
+        guard let input = decode(body), let raw = input["deviceId"] as? String,
+              let deviceID = UUID(uuidString: raw)?.uuidString.lowercased(),
+              let ack = input["ackIds"] as? [String], ack.count <= 100,
+              ack.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+            return response(400, ["error": "invalid_escalation_acquisition"])
+        }
+        guard let devices = deviceRecords()["devices"] as? [String: Any],
+              devices[deviceID] != nil else { return response(403, ["error": "device_not_registered"]) }
+        do {
+            var records = try loadEscalations()
+            let ids = Set(ack.map { $0.lowercased() })
+            guard ids.allSatisfy({ records[$0] != nil }) else {
+                return response(400, ["error": "unknown_escalation_ack"])
+            }
+            for id in ids { records[id]?.acknowledged.insert(deviceID) }
+            if !ids.isEmpty { try saveEscalations(records) }
+            let pending = records.values.filter { !$0.acknowledged.contains(deviceID) }
+                .sorted { ($0.at, $0.id) < ($1.at, $1.id) }.prefix(100)
+            return response(200, ["messages": pending.map(\.wire), "acked": Array(ids).sorted()])
+        } catch { return response(503, ["error": "escalation_store_unavailable"]) }
+    }
 
     private func response(_ status: Int, _ data: [String: Any]) -> HTTPRouteResponse {
         HTTPRouteResponse(status: status, body: try? JSONSerialization.data(withJSONObject: data),
@@ -112,6 +165,22 @@ private actor DeviceStore {
                   key.range(of: "^[A-Za-z][A-Za-z0-9_]{0,63}$", options: .regularExpression) != nil &&
                   !["aps", "__proto__", "constructor"].contains(key) && value.count <= 256
               }) else { return response(400, ["error": "invalid_notification"]) }
+        // Persist the owner-visible, non-secret notification before attempting
+        // APNs. Retries use the same ID and never reset existing acknowledgements.
+        if let escalationID = payload["escalationId"] {
+            guard UUID(uuidString: escalationID) == UUID(uuidString: id) else {
+                return response(400, ["error": "invalid_escalation_identity"])
+            }
+            do {
+                var records = try loadEscalations()
+                let key = id.lowercased()
+                if records[key] == nil {
+                    records[key] = Escalation(id: key, title: title, body: message,
+                        at: ISO8601DateFormatter().string(from: Date()))
+                    try saveEscalations(records)
+                }
+            } catch { return response(503, ["error": "escalation_store_unavailable"]) }
+        }
         let config = load(configURL, fallback: [:])
         guard let keyId = config["keyId"] as? String, keyId.count == 10,
               let teamId = config["teamId"] as? String, teamId.count == 10,

@@ -3,7 +3,7 @@ import SwiftUI
 /// The master selected on the home screen owns both Desktop and Commands.
 struct RemoteControlView: View {
     @EnvironmentObject private var bridge: ServerController
-    @StateObject private var remote = RemoteMCPClient()
+    @EnvironmentObject private var remote: RemoteMCPClient
     @StateObject private var desktopViewer = VNCViewerController()
     @StateObject private var desktopResources = RemoteDesktopResources()
     @Environment(\.dismiss) private var dismiss

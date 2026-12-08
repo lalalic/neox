@@ -2,6 +2,7 @@
 @preconcurrency import UserNotifications
 
 extension Notification.Name {
+    static let neoEscalationNotification = Notification.Name("neoEscalationNotification")
     static let markcutReviewNotificationTapped = Notification.Name("markcutReviewNotificationTapped")
 }
 
@@ -37,12 +38,29 @@ final class MarkcutReviewNotificationDelegate: NSObject, UIApplicationDelegate, 
            UUID(uuidString: id) != nil {
             await ReviewPushCoordinator.shared.syncPending(requestID: id)
         }
+        if Self.isEscalation(notification.request.content.userInfo) {
+            await MainActor.run {
+                NotificationCenter.default.post(name: .neoEscalationNotification, object: false)
+            }
+        }
         return [.banner, .sound]
+    }
+
+    static func isEscalation(_ info: [AnyHashable: Any]) -> Bool {
+        guard let raw = info["escalationId"] as? String, let id = UUID(uuidString: raw),
+              let notification = info["neoNotificationId"] as? String else { return false }
+        return UUID(uuidString: notification) == id
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        if Self.isEscalation(info) {
+            await MainActor.run {
+                NotificationCenter.default.post(name: .neoEscalationNotification, object: true)
+            }
+            return
+        }
         let remote = ReviewPushCoordinator.reviewRequestID(info)
         let local = (info["reviewRequestId"] as? String)
             .flatMap { UUID(uuidString: $0) == nil ? nil : $0 }

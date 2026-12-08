@@ -784,7 +784,8 @@ public final class MCPServer {
                 return
             }
             let masterCode = _snapshotPrivilegedAccessToken
-            let deviceID: String? = path==NeoYMobileDeviceNotifications.registration &&
+            let deviceID: String? = (path == NeoYMobileDeviceNotifications.registration ||
+                path == NeoYMobileDeviceNotifications.acquireEscalations) &&
                 (body?.count ?? 0)<=524_288 ? body.flatMap{(try? JSONSerialization.jsonObject(with:$0) as? [String:Any])?["deviceId"] as? String}:nil
             guard NeoYMobileDeviceNotifications.allowed(path: path, isLocal: isDirectLoopback,
                                                  headers: headers, masterAccessCode: masterCode,
@@ -876,6 +877,7 @@ public final class MCPServer {
                 isLocal: isDirectLoopback,
                 authorized: isPrivileged,
                 masterAuthorized: bearerToken != nil && _snapshotPrivilegedAccessToken != nil && bearerToken == _snapshotPrivilegedAccessToken,
+                mobileBearer: bearerToken,
                 principal: presentedToken.map { token in SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined() }
             )
 
@@ -993,7 +995,7 @@ public final class MCPServer {
 
     nonisolated private func handleMCPPostNonisolated(
         body: Data?, connection: NWConnection, isLocal: Bool, authorized: Bool,
-        masterAuthorized: Bool, principal: String?
+        masterAuthorized: Bool, mobileBearer: String? = nil, principal: String?
     ) {
         guard let body,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
@@ -1132,11 +1134,14 @@ public final class MCPServer {
                 origin: isLocal ? .local : .remote,
                 provider: provider
             )
-            if !isLocal && Self.requiresMasterCode(toolName) && !masterAuthorized {
+            let reviewDevice = (params["arguments"] as? [String: Any])?["deviceId"] as? String
+            let mobileReviewAuthorized = Self.requiresMasterCode(toolName) &&
+                _snapshotOAuthService?.isRegisteredMobileBearer(mobileBearer, deviceID: reviewDevice) == true
+            if !isLocal && Self.requiresMasterCode(toolName) && !masterAuthorized && !mobileReviewAuthorized {
                 toolCallAudit.record(callID: callID, toolName: toolName,
                     provenance: provenance, status: .denied, errorCode: .authorizationDenied)
                 sendJSONRPCError(connection: connection, id: id, code: -32003,
-                    message: "Review acquisition requires the Master Access Code")
+                    message: "Review acquisition requires an authorized Neo Mobile device or Master Access Code")
                 return
             }
             if _snapshotDisabledFeatureTools.contains(toolName) {

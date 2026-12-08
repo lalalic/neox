@@ -22,31 +22,32 @@ struct StatusView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let transaction = bridge.transaction {
-                PhoneTransactionBanner(snapshot: transaction)
-                    .task(id: transaction.id) {
-                        while !Task.isCancelled {
-                            if bridge.transaction?.state != .active {
-                                break
-                            }
-
-                            bridge.refreshTransaction()
-
-                            do {
-                                try await Task.sleep(for: .seconds(1))
-                            } catch {
-                                return
+                if transaction.bannerRemaining() != 0 {
+                    PhoneTransactionBanner(snapshot: transaction)
+                        .overlay(alignment: .topTrailing) {
+                            if transaction.state != .active {
+                                Button { bridge.dismissReleasedTransaction(id: transaction.id) } label: {
+                                    Image(systemName: "xmark.circle.fill").padding(12)
+                                }
+                                .foregroundStyle(.black)
+                                .accessibilityLabel("Dismiss phone work status")
                             }
                         }
-
-                        guard !Task.isCancelled, bridge.transaction != nil else { return }
-
-                        do {
-                            try await Task.sleep(for: .seconds(60))
-                        } catch {
-                            return
+                }
+                Color.clear.frame(height: 0)
+                    .task(id: transaction) {
+                        if let remaining = transaction.bannerRemaining() {
+                            do { try await Task.sleep(for: .seconds(remaining)) }
+                            catch { return }
+                            bridge.dismissReleasedTransaction(id: transaction.id)
+                        } else {
+                            while !Task.isCancelled && bridge.transaction?.id == transaction.id &&
+                                    bridge.transaction?.state == .active {
+                                bridge.refreshTransaction()
+                                do { try await Task.sleep(for: .seconds(1)) }
+                                catch { return }
+                            }
                         }
-
-                        bridge.dismissReleasedTransaction()
                     }
             }
 

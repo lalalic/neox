@@ -8,6 +8,7 @@ import Network
 /// No second SSH listener or public control server is created.
 @MainActor
 final class RemoteMCPClient: ObservableObject {
+    static let shared = RemoteMCPClient()
     struct SavedMac: Codable, Identifiable, Equatable {
         let url: String
         var name: String { URL(string: url)?.host ?? url }
@@ -669,12 +670,12 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     /// Generic device registration is protected by the existing Master Access Code.
-    private func mobileDeviceREST(body: [String: Any]) async throws -> [String: Any] {
+    private func mobileDeviceREST(path: String = "/mobile/device/register", body: [String: Any]) async throws -> [String: Any] {
         guard let source = URL(string: endpoint), source.scheme == "https", !bearer.isEmpty,
               var components = URLComponents(url: source, resolvingAgainstBaseURL: false) else {
             throw RemoteError.missingCredential
         }
-        components.path = "/mobile/device/register"
+        components.path = path
         components.query = nil
         components.fragment = nil
         guard let url = components.url else { throw RemoteError.invalidEndpoint }
@@ -699,6 +700,11 @@ final class RemoteMCPClient: ObservableObject {
             throw RemoteError.invalidResponse
         }
         return result
+    }
+
+    func acquireEscalations(ackIDs: [String] = []) async throws -> [String: Any] {
+        try await mobileDeviceREST(path: "/mobile/escalations/acquire",
+            body: ["deviceId": Self.persistentDeviceID(), "ackIds": ackIDs])
     }
 
     // These two app-internal tools retain direct MCP names at the Neo gateway.
@@ -800,7 +806,7 @@ final class RemoteMCPClient: ObservableObject {
             throw RemoteError.invalidResponse
         }
         if let fault = envelope["error"] as? [String: Any] {
-            throw RemoteError.toolFailure(fault["message"] as? String ?? "Remote MCP error")
+            throw RemoteError.rpcFault(fault["code"] as? Int ?? 0, fault["message"] as? String ?? "Remote MCP error")
         }
         guard let result = envelope["result"] as? [String: Any] else {
             throw RemoteError.invalidResponse
@@ -924,9 +930,9 @@ final class RemoteMCPClient: ObservableObject {
     }
 }
 
-private enum RemoteError: LocalizedError {
+enum RemoteError: LocalizedError {
     case invalidEndpoint, missingCredential, invalidResponse, toolsUnavailable, credentialSave
-    case http(Int), toolFailure(String)
+    case http(Int), toolFailure(String), rpcFault(Int, String)
 
     var errorDescription: String? {
         switch self {
@@ -936,7 +942,7 @@ private enum RemoteError: LocalizedError {
         case .toolsUnavailable: "Commands are not available on this Mac."
         case .credentialSave: "Could not save the access code."
         case .http(let status): "Could not connect to your Mac (\(status))."
-        case .toolFailure(let reason): reason
+        case .toolFailure(let reason), .rpcFault(_, let reason): reason
         }
     }
 }

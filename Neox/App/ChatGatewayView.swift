@@ -98,6 +98,7 @@ final class ChatGatewayStore: ObservableObject {
     private let outbox: ChatGatewayOutbox
     private let history: ChatGatewayHistory
     private var refreshing = false
+    private var syncingEscalations = false
     private var flushing = false
     private var unifiedAvailable = false
 
@@ -165,6 +166,28 @@ final class ChatGatewayStore: ObservableObject {
             if left.at == right.at { return left.id < right.id }
             return left.at < right.at
         }
+    }
+
+    func syncEscalations(from master: RemoteMCPClient) async {
+        guard !syncingEscalations, master.hasCredential, master.hasConfiguredAddress else { return }
+        syncingEscalations = true
+        defer { syncingEscalations = false }
+        let endpoint = master.endpoint
+        do {
+            try await master.registerDevice()
+            guard master.endpoint == endpoint else { return }
+            var page = try await master.acquireEscalations()
+            for _ in 0..<100 {
+                guard master.endpoint == endpoint,
+                      let messages = page["messages"] as? [[String: Any]] else { return }
+                if messages.isEmpty { return }
+                let ids = try messages.map { try history.escalation($0) }
+                items = history.items
+                guard master.endpoint == endpoint else { return }
+                page = try await master.acquireEscalations(ackIDs: ids)
+                guard Set(page["acked"] as? [String] ?? []) == Set(ids) else { return }
+            }
+        } catch { /* Retry from the durable Master inbox on the next sync. */ }
     }
 
     func refresh(from master: RemoteMCPClient) async {
@@ -503,7 +526,7 @@ final class ChatGatewayStore: ObservableObject {
 struct ChatGatewayView: View {
     @ObservedObject var master: RemoteMCPClient
     let isActive: Bool
-    @StateObject private var store = ChatGatewayStore()
+    @ObservedObject var store: ChatGatewayStore
     @StateObject private var dictation = ChatComposerDictation()
     @StateObject private var voice = ChatVoiceConversation()
     @State private var voiceDraftPreview = ChatVoiceDraftPreview()

@@ -105,7 +105,7 @@ struct MarkcutReviewInboxView: View {
                 if let syncError = reviewPush.syncError {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label(syncError, systemImage: "wifi.exclamationmark")
+                            Label(syncError, systemImage: reviewPush.syncErrorIcon)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("markcutReviewSyncError")

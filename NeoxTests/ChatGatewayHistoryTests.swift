@@ -9,6 +9,24 @@ final class ChatGatewayHistoryTests: XCTestCase {
                                    "at": "2026-11-20T16:00:00Z", "level": "info"])
     }
 
+    func testEscalationPersistsAsSingleAssistantMessageAcrossReplay() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("history.json")
+        let id = UUID().uuidString.lowercased()
+        let message = ["id": id, "title": "Action required", "body": "Check originating conversation",
+                       "at": "2026-12-08T14:42:00Z"]
+        let history = ChatGatewayHistory(file: file)
+        XCTAssertEqual(try history.escalation(message), id)
+        XCTAssertEqual(try history.escalation(message), id)
+        let restored = ChatGatewayHistory(file: file)
+        XCTAssertEqual(restored.items.count, 1)
+        XCTAssertEqual(restored.items.first?.kind, "report")
+        XCTAssertEqual(restored.items.first?.level, "attention")
+        XCTAssertEqual(restored.items.first?.text, "Action required\n\nCheck originating conversation")
+        XCTAssertThrowsError(try restored.escalation(["id": id]))
+    }
+
     func testMissingRetiredMCPDoesNotBlockLocalHistoryRecovery() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

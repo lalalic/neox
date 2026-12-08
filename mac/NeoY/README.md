@@ -39,6 +39,23 @@ Native app and managed Harness installation remain owned by Neo.app. For distrib
 
 NeoY replaces the old Neox Tour Mac app and standalone Python `neoy-bridge.py`.
 
+## Neo Mobile delivery
+
+The existing gateway is the sole authorization boundary. Review acquisition
+accepts the Master Access Code or a renewable, operator-approved Neo Mobile
+bearer bound to the exact requested device UUID; ordinary MCP OAuth grants
+cannot acquire another device's previews. Review acquisition remains app-only.
+
+Escalation alerts submitted through the existing loopback-only `/mobile/notify`
+route are persisted before APNs submission. The authenticated
+`POST /mobile/escalations/acquire` route takes the enrolled device UUID and
+acknowledged escalation UUIDs, and returns up to 100 pending summaries per
+device. APNs submission is not proof of phone delivery. The phone persists each
+summary as an Assistant chat message before acknowledging the UUID; repeated
+notifications, lost acknowledgements, restarts and notification dismissal do
+not duplicate or erase pending messages. Only the non-secret APNs summary is
+stored, not the private escalation handoff. No new MCP tool is exposed.
+
 ## Configurable OAuth callbacks (remote MCP clients)
 
 Neo's HTTPS MCP gateway uses OAuth 2.1 dynamic client registration and PKCE.

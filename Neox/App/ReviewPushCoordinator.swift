@@ -10,6 +10,8 @@ final class ReviewPushCoordinator: ObservableObject {
     static let shared = ReviewPushCoordinator()
     @Published private(set) var tappedRequestID: String?
     @Published private(set) var syncError: String?
+    @Published private(set) var syncErrorIcon = "exclamationmark.circle"
+    private var syncInFlight = false
     @Published private(set) var lastSyncedAt: Date?
 
     func notificationTapped(_ id: String) { tappedRequestID = id }
@@ -41,7 +43,7 @@ final class ReviewPushCoordinator: ObservableObject {
     func retryRegistration() async {
         // Re-read the latest Master Access Code; first pairing may happen after
         // this coordinator was initialized when the app launched.
-        let master = RemoteMCPClient()
+        let master = RemoteMCPClient.shared
         guard let token = deviceToken, !registrationInFlight,
               master.hasCredential, master.hasConfiguredAddress else { return }
         let address = master.endpoint
@@ -56,7 +58,7 @@ final class ReviewPushCoordinator: ObservableObject {
         let environment = Self.apnsEnvironment(from: profile)
         do {
             try await master.registerDevice(token: token, environment: environment)
-            lastRegistration = (token, address)
+            if master.endpoint == address { lastRegistration = (token, address) }
         } catch {
             // No token is stored in UserDefaults or logs. Try again on next
             // foreground connection / authenticated Master status check.
@@ -64,13 +66,19 @@ final class ReviewPushCoordinator: ObservableObject {
     }
 
     func syncPending(requestID: String? = nil) async {
-        let master = RemoteMCPClient()
+        guard !syncInFlight else { return }
+        syncInFlight = true
+        defer { syncInFlight = false }
+        let master = RemoteMCPClient.shared
         guard master.hasCredential, master.hasConfiguredAddress else {
+            syncErrorIcon = "lock.circle"
             syncError = "Connect to Neo Master with its Master Access Code to load previews."
             return
         }
+        let address = master.endpoint
         do {
             func storeAndAck(_ requests: [MarkcutReviewRequest]) async throws {
+                guard master.endpoint == address else { throw RemoteError.missingCredential }
                 var ackIDs: [String] = []
                 for request in requests.reversed() {
                     _ = MarkcutReviewInboxStore.shared.accept(request, notify: false)
@@ -96,8 +104,29 @@ final class ReviewPushCoordinator: ObservableObject {
             lastSyncedAt = Date()
             syncError = nil
         } catch {
+            syncErrorIcon = Self.errorIcon(error)
             syncError = "Cannot acquire Neo Master previews: " + error.localizedDescription
         }
+    }
+
+    static func errorIcon(_ error: Error) -> String {
+        if let remote = error as? RemoteError {
+            switch remote {
+            case .missingCredential, .credentialSave, .http(401), .http(403),
+                 .rpcFault(-32001, _), .rpcFault(-32003, _):
+                return "lock.circle"
+            default: return "exclamationmark.circle"
+            }
+        }
+        if let oauth = error as? NeoMobileOAuthError, case .http(let status) = oauth, [400, 401, 403].contains(status) {
+            return "lock.circle"
+        }
+        if let network = error as? URLError,
+           [.notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
+            .cannotFindHost, .dnsLookupFailed, .timedOut].contains(network.code) {
+            return "wifi.exclamationmark"
+        }
+        return "exclamationmark.circle"
     }
 
     static func reviewRequestID(_ userInfo: [AnyHashable: Any]) -> String? {

@@ -253,9 +253,9 @@ final class ServerController: ObservableObject {
         transaction = transactionCoordinator.current
     }
 
-    func dismissReleasedTransaction() {
-        guard transaction?.state != .active else { return }
-        transaction = nil
+    func dismissReleasedTransaction(id: UUID? = nil) {
+        guard let transaction, transaction.state != .active, id == nil || transaction.id == id else { return }
+        self.transaction = nil
         transactionCoordinator.dismissReleased()
     }
 

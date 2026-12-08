@@ -6,8 +6,9 @@ import SwiftUI
 struct NeoxApp: App {
     @UIApplicationDelegateAdaptor(MarkcutReviewNotificationDelegate.self) private var reviewNotifications
     @StateObject private var bridge = ServerController.shared
-    @StateObject private var savedMaster = RemoteMCPClient()
+    @StateObject private var savedMaster = RemoteMCPClient.shared
     @StateObject private var reviewPush = ReviewPushCoordinator.shared
+    @StateObject private var chatStore = ChatGatewayStore()
     @State private var selectedTab: MobileTab = .chat
 
     private enum MobileTab: Hashable {
@@ -21,7 +22,7 @@ struct NeoxApp: App {
             VStack(spacing: 0) {
                 topNavigation
                 TabView(selection: $selectedTab) {
-                ChatGatewayView(master: savedMaster, isActive: selectedTab == .chat)
+                ChatGatewayView(master: savedMaster, isActive: selectedTab == .chat, store: chatStore)
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                     .tag(MobileTab.chat)
                     .toolbar(.hidden, for: .tabBar)
@@ -52,6 +53,17 @@ struct NeoxApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .markcutReviewNotificationTapped)) { _ in
                     selectedTab = .reviews
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .neoEscalationNotification)) { notification in
+                    if notification.object as? Bool == true { selectedTab = .chat }
+                    Task { await chatStore.syncEscalations(from: savedMaster) }
+                }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        await chatStore.syncEscalations(from: savedMaster)
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    }
+                }
                 .onChange(of: reviewPush.tappedRequestID, initial: true) { _, id in
                     if id != nil { selectedTab = .reviews }
                 }
@@ -71,7 +83,6 @@ struct NeoxApp: App {
                         Task {
                             await ReviewPushCoordinator.shared.retryRegistration()
                             await ReviewPushCoordinator.shared.recoverDeliveredNotifications()
-                            await ReviewPushCoordinator.shared.syncPending()
                         }
                         if enteredBackground {
                             enteredBackground = false

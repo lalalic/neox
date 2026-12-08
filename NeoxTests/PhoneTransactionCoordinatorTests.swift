@@ -4,6 +4,22 @@ import XCTest
 
 @MainActor
 final class PhoneTransactionCoordinatorTests: XCTestCase {
+    func testTerminalBannerExpiryUsesActualEndTime() {
+        let start = Date(timeIntervalSince1970: 1000)
+        let snapshot = PhoneTransactionSnapshot(label: "Photos", reason: nil, startedAt: start, timeoutMinutes: 30)
+        XCTAssertNil(snapshot.bannerRemaining(at: start))
+        let end = start.addingTimeInterval(5)
+        let completed = snapshot.finished(state: .completed, at: end)
+        XCTAssertEqual(completed.bannerRemaining(at: end), 5)
+        XCTAssertEqual(completed.bannerRemaining(at: end.addingTimeInterval(3)), 2)
+        XCTAssertEqual(completed.bannerRemaining(at: end.addingTimeInterval(100)), 0)
+        for state in [PhoneTransactionState.failed, .cancelled, .timeout] {
+            let failed = snapshot.finished(state: state, at: end)
+            XCTAssertEqual(failed.bannerRemaining(at: end), 10)
+            XCTAssertEqual(failed.bannerRemaining(at: end.addingTimeInterval(11)), 0)
+        }
+    }
+
     func testEndsMatchingTransactionAndIsIdempotent() {
         let coordinator = PhoneTransactionCoordinator()
         let started = Date(timeIntervalSince1970: 1_000)

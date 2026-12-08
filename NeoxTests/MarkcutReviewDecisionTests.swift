@@ -3,6 +3,22 @@ import XCTest
 
 final class MarkcutReviewDecisionTests: XCTestCase {
     @MainActor
+    func testReviewErrorsDistinguishAuthenticationFromNetwork() {
+        XCTAssertEqual(ReviewPushCoordinator.errorIcon(RemoteError.rpcFault(-32003, "denied")), "lock.circle")
+        XCTAssertEqual(ReviewPushCoordinator.errorIcon(RemoteError.http(401)), "lock.circle")
+        XCTAssertEqual(ReviewPushCoordinator.errorIcon(URLError(.notConnectedToInternet)), "wifi.exclamationmark")
+        XCTAssertEqual(ReviewPushCoordinator.errorIcon(RemoteError.http(503)), "exclamationmark.circle")
+    }
+
+    @MainActor
+    func testEscalationNotificationRequiresMatchingIDs() {
+        let id = UUID().uuidString
+        XCTAssertTrue(MarkcutReviewNotificationDelegate.isEscalation(["escalationId": id, "neoNotificationId": id]))
+        XCTAssertFalse(MarkcutReviewNotificationDelegate.isEscalation(["escalationId": id, "neoNotificationId": UUID().uuidString]))
+        XCTAssertFalse(MarkcutReviewNotificationDelegate.isEscalation(["neoReviewRequestId": id]))
+    }
+
+    @MainActor
     func testNotificationTapIsConsumedOnceAndCanBeTappedAgain() {
         let coordinator = ReviewPushCoordinator.shared
         let first = UUID().uuidString

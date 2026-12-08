@@ -50,11 +50,27 @@ final class ChatGatewayHistory {
         try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:file.path)
     }
     private func upsert(_ item:ChatGatewayItem) throws {
+        let previous = state
         let record=Record(item)
         if let index=state.items.firstIndex(where:{$0.id==item.id}) {state.items[index]=record}
         else {state.items.append(record)}
-        try persist()
+        do { try persist() }
+        catch { state = previous; throw error }
     }
+    func escalation(_ message: [String: Any]) throws -> String {
+        guard let raw = message["id"] as? String,
+              let uuid = UUID(uuidString: raw),
+              let title = message["title"] as? String, !title.isEmpty,
+              let body = message["body"] as? String, !body.isEmpty,
+              let at = message["at"] as? String,
+              ISO8601DateFormatter().date(from: at) != nil else { throw ChatGatewayError.invalidItem }
+        let id = uuid.uuidString.lowercased()
+        let item = try ChatGatewayItem(wire: ["id": "escalation:" + id, "kind": "report",
+            "text": title + "\n\n" + body, "at": at, "level": "attention"])
+        try upsert(item)
+        return id
+    }
+
     func importLegacyOnce(_ legacy:[ChatGatewayItem]) throws {
         // Merge legacy reports by stable ID until REST cutover. Never remove
         // phone-owned messages when the legacy server returns a short page.
