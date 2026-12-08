@@ -8,20 +8,61 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const exec=promisify(execFile);
 const here=path.dirname(fileURLToPath(import.meta.url));
-const homes={chatgpt:'https://chatgpt.com/',grok:'https://grok.com/',claude:'https://claude.ai/new',gemini:'https://gemini.google.com/app',z:'https://chat.z.ai/'};
+const homes={
+  chatgpt:'https://chatgpt.com/',grok:'https://grok.com/',
+  claude:'https://claude.ai/new',gemini:'https://gemini.google.com/app'
+};
+const setupURL='https://neo.qili2.com/setup/';
 export function requestedPlatform(raw){
- if(raw===undefined||raw===null||raw==='')return null;
- if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))
-  throw Error('Unsupported Connect Neo platform identifier.');
- return raw;
+  if(raw===undefined||raw===null||raw==='')return null;
+  if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))
+    throw Error('Unsupported Connect Neo platform identifier.');
+  return raw;
 }
 export function setupStartURL(platform){
- if(!platform)return 'https://neo.qili2.com/setup';
- // Known platforms open their chat directly. Future Official setup-neo
- // platforms still have a safe scoped handoff until their landing page is
- // defined by their action, not by another Neo.app allowlist.
- return Object.hasOwn(homes,platform) ? homes[platform]
-  : 'https://neo.qili2.com/setup?platform='+encodeURIComponent(platform);
+  const id=requestedPlatform(platform);
+  return setupURL+(id?'?platform='+encodeURIComponent(id):'');
+}
+export function providerStartURL(platform){
+  const id=requestedPlatform(platform);
+  return id&&Object.hasOwn(homes,id)?homes[id]:null;
+}
+export function validateSetupCatalog(value){
+  if(!value||value.version!==1||!Array.isArray(value.platforms)||
+    value.platforms.length>30)throw Error('Invalid Neo.app Official Action catalog.');
+  const ids=new Set();
+  return value.platforms.map(item=>{
+    if(!item||typeof item.id!=='string'||requestedPlatform(item.id)!==item.id||
+       typeof item.title!=='string'||!item.title.trim()||item.title.length>64||
+       typeof item.connected!=='boolean'||ids.has(item.id))
+      throw Error('Invalid or duplicate Neo.app platform status.');
+    ids.add(item.id);
+    return {id:item.id,title:item.title.trim(),connected:item.connected};
+  });
+}
+export function setupCatalogPayload(platforms,{selected=null,phase='select',message=''}={}){
+  if(!['select','connecting','ready','attention'].includes(phase))
+    throw Error('Invalid setup display phase.');
+  if(selected!==null&&(!requestedPlatform(selected)||
+    !platforms.some(item=>item.id===selected)))
+    throw Error('Requested platform is not in the installed Neo.app catalog.');
+  return {protocol:'neo.setup.catalog.v1',platforms,
+    ...(selected?{selected}:{}),phase,
+    ...(phase==='attention'&&typeof message==='string'
+      ?{message:message.slice(0,350)}:{})};
+}
+export function setupCatalogBridgeCode(payload){
+  // Only display data flows to the website: never endpoint, OAuth or token.
+  const expression='(()=>{'+
+    'if(location.origin!=="https://neo.qili2.com"||'+
+    '!["/setup","/setup/"].includes(location.pathname)||'+
+    'document.documentElement.dataset.neoSetupReady!=="1")'+
+    'return {ok:false,reason:"setup-page-not-ready"};'+
+    'const payload='+JSON.stringify(payload)+';'+
+    'window.dispatchEvent(new CustomEvent("neo:setup-catalog",{detail:payload}));'+
+    'return {ok:true,count:payload.platforms.length};'+
+    '})()';
+  return 'console.log(await js('+JSON.stringify(expression)+'));';
 }
 export function selectedPlatform(url){
  const u=new URL(url);
@@ -83,6 +124,19 @@ async function browser(sid,code){
 }
 let dir;
 async function scriptFile(code){const p=path.join(dir,'browser.mjs');await fs.writeFile(p,code,{mode:0o600});return p}
+async function showSetupCatalog(sid,platforms,options={}){
+  const payload=setupCatalogPayload(platforms,options);
+  const probe='document.documentElement.dataset.neoSetupReady === "1"';
+  for(let i=0;i<15;i++){
+    const ready=await browser(sid,'console.log(await js('+JSON.stringify(probe)+'));');
+    if(ready===true){
+      const result=await browser(sid,setupCatalogBridgeCode(payload));
+      if(result?.ok===true&&result.count===platforms.length)return;
+    }
+    await browser(sid,'await wait(0.3); console.log(true);');
+  }
+  throw Error('Neo Setup page did not become ready for local catalog handoff.');
+}
 async function userWait(sid,message){
  const r=await cli(['session','ask-user',sid,'--message',message]);
  if(r.status!=='waiting_user')throw Error('User handoff was not accepted.');
@@ -112,21 +166,38 @@ async function main(){
  let sid;
  try{
   const requested=requestedPlatform(process.argv[4]);
+  const catalogPath=process.argv[5];
+  if(typeof catalogPath!=='string'||!path.isAbsolute(catalogPath))
+    throw Error('Missing Neo.app-owned local platform catalog.');
+  const platforms=validateSetupCatalog(JSON.parse(await fs.readFile(catalogPath,'utf8')));
+  if(requested&&!platforms.some(item=>item.id===requested))
+    throw Error('This platform has no installed Official Neo setup Action.');
   let setup=requested?await requireOfficialSetupAction(requested):null;
   const started=await cli(['session','start','--url',setupStartURL(requested)]);
   sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
   await browser(sid,'await activate_tab(); console.log(await page_info());');
+  await showSetupCatalog(sid,platforms,{selected:requested,
+    phase:requested?'connecting':'select'});
   let platform=requested;
   if(!platform){
-   const until=Date.now()+5*60_000;
-   while(Date.now()<until&&!platform){
-    const info=await browser(sid,'console.log(await page_info());');
-    platform=selectedPlatform(info.url);
-    if(!platform){await cli(['session','heartbeat',sid]);await pause(1000);}
-   }
-   if(!platform)throw Error('No AI platform selected.');
-   setup=await requireOfficialSetupAction(platform);
-   await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
+    const until=Date.now()+5*60_000;
+    while(Date.now()<until&&!platform){
+      const info=await browser(sid,'console.log(await page_info());');
+      const candidate=selectedPlatform(info.url);
+      if(candidate){
+        if(!platforms.some(item=>item.id===candidate))
+          throw Error('Selected AI is not in installed Official Actions.');
+        platform=candidate;
+      }
+      if(!platform){await cli(['session','heartbeat',sid]);await pause(1000);}
+    }
+    if(!platform)throw Error('No AI platform selected. Open Neo.app Setup to try again.');
+    setup=await requireOfficialSetupAction(platform);
+    await showSetupCatalog(sid,platforms,{selected:platform,phase:'connecting'});
+  }
+  const providerURL=providerStartURL(platform);
+  if(providerURL){
+    await browser(sid,'await goto_url('+JSON.stringify(providerURL)+'); console.log(await page_info());');
   }
   const connectorName=connectorNameFromConfig(process.argv[3]);
   const config=path.join(dir,'config.json');
@@ -151,6 +222,21 @@ async function main(){
    if(result.status!=='waiting_user'){
     // Never synthesize success, run a second verification conversation or
     // retry an ambiguous write. The Action owns status-neo and bootstrap.
+    // Return to the website that Neo.app opened, without writing any local
+    // verification record. Only the native receiver can persist MCP proof.
+    const finished=platforms.map(item=>item.id===platform
+      ?{...item,connected:item.connected||result.mcp_ready===true}:item);
+    try{
+      await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
+      await showSetupCatalog(sid,finished,{selected:platform,
+        phase:result.status==='ready'?'ready':'attention',
+        message:result.mcp_ready===true
+          ?'MCP is connected. Finish the remaining setup steps in Neo.app.'
+          :'Connection is not fully verified yet. Review Neo.app for the next step.'});
+    }catch(error){
+      // Never turn a real successful Action into failure over optional UI.
+      console.error('Neo Setup status page unavailable: '+String(error?.message||error));
+    }
     console.log(JSON.stringify({status:result.status,platform,connector_name:connectorName,
       mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message}));
     return;

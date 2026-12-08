@@ -1,6 +1,7 @@
 import Foundation
 
-/// Neo.app only presents the setup-neo Actions actually installed by WebHelm.
+/// Neo.app only presents providers with the full installed Official
+/// setup-neo/status-neo Pilot contract. Setup remains provider-owned.
 /// A user-owned Local Action does not silently become an official connector.
 struct NeoAIPlatform: Hashable, Sendable, Identifiable {
     let id: String
@@ -24,11 +25,17 @@ enum NeoAIPlatformCatalog {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   object["platform"] as? String == id,
                   let actions = object["actions"] as? [[String: Any]],
-                  actions.contains(where: {
-                      $0["name"] as? String == "setup-neo" &&
-                      $0["source"] as? String == "Official" &&
-                      $0["platform"] as? String == id
-                  }) else { continue }
+                  let setup = actions.first(where: {
+                      $0["name"] as? String == "setup-neo"
+                  }),
+                  let status = actions.first(where: {
+                      $0["name"] as? String == "status-neo"
+                  }),
+                  let setupData = try? JSONSerialization.data(withJSONObject: setup),
+                  let statusData = try? JSONSerialization.data(withJSONObject: status),
+                  NeoConnectAI.supportsPilot(setupData, statusData, platform: id) else {
+                continue
+            }
             let label = (object["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             result.append(NeoAIPlatform(id: id,
                 title: !label.isEmpty && label.count <= 64 ? label : id))

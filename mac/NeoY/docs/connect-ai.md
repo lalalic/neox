@@ -2,6 +2,29 @@
 
 Neo.app owns local installation and Remote MCP authorization. The Connect your AI entry in Setup ensures the Neo CLI and WebHelm skill, checks the public HTTPS MCP endpoint, and launches the local setup coordinator.
 
+## Neo.app-owned dynamic setup catalog
+
+Neo.app now has one Connect Neo to entry. It checks local readiness and the
+approved Remote MCP endpoint, discovers installed Official setup-neo and
+status-neo Actions with the full Pilot contract, and loads per-platform
+verification flags bound to the exact current MCP URL and connector name.
+Only platform ID, display label and verified boolean pass through a temporary
+0600 local file to the local WebHelm coordinator. No MCP keys, operator
+credentials, setup session IDs or local file paths are sent to the public
+website. The public /setup UI has no hardcoded provider choices; only a
+locally managed Neo.app Session can inject and display its catalog.
+
+The page distinguishes Connected from Not verified. Missing local evidence
+does not mean a connector is absent, including when setup-neo was run directly
+outside Neo.app. Selecting a platform already connected is a safe recheck:
+the provider Action owns reuse and actual verification. The page shows
+connecting and final status while the provider consent flow remains
+user-controlled. On success the native Neo.app receiver writes its own
+verified-ai-connections record after validating the Action response against
+the unchanged endpoint and connector. The site never writes verification
+state itself. At the end WebHelm returns the tab to /setup and releases its
+temporary Session.
+
 The coordinator owns a temporary WebHelm session at https://neo.qili2.com/setup. The unlinked, noindex selector communicates an explicit platform selection; it does not collect credentials. It is publicly reachable, not an authentication boundary. WebHelm navigates the same session to the selected platform and invokes its `setup-neo` Action. Login, permission and OAuth consent are user handoffs. Existing connectors are not replaced automatically.
 
 On a recoverable Action error, only this invocation uses the bundled Pi healer. It exposes Pi native `read({path,offset?,limit?})` and `webhelm_exec({code})`. Native read is restricted to canonical WebHelm Skill Markdown paths and the adapter-generated setup context; the Worker injects its setup-only system prompt and supplies logical Skill filenames instead of embedding the full document. The JS tool which passes JavaScript through stdin to the supplied WebHelm CLI using the runtime-bound Session. It loads only the WebHelm Skill, has no shell or filesystem tool, and instructs the model to avoid credentials, unrelated page data, and tab/session lifecycle operations. The dedicated model API at https://api.qili2.com/neo-setup/v1 issues a setup-only lease automatically, without a fixed expiry. The worker uses the owner OpenRouter secret and DeepSeek V4 Flash; the desktop client does not need a user API key or shared owner token. The client sends only the selected platform, HTTPS MCP endpoint, fixed neo_setup_v1 marker, and tool transcript. The Worker owns the mission prompt and validates the continuation against previously issued tool calls. The new protocol requires the corresponding Worker deployment. The general model API retains its existing API-key authentication. Enrollment remains anonymous. The Worker and local Pi adapter have no hard-coded usage quotas or overall model-call deadline. Terminal results, failures, and explicit client closure revoke the lease. Transport/schema guards and existing WebHelm runtime operation deadlines still apply. OpenRouter spending controls and Cloudflare service limits are independent. Model failure without verified browser evidence falls back to manual setup. A recovery receipt requires successful Session JS execution and a settled final JSON handoff; the original Action verifier remains independently authoritative.

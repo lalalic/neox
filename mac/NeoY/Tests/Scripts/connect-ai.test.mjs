@@ -3,21 +3,44 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {setupHealagentTemplate,requestedPlatform,setupStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
-test('menu directly selects exact declared platform without a second selection page',()=>{
- for(const p of ['chatgpt','grok','claude','gemini','z']){
+import {setupHealagentTemplate,requestedPlatform,setupStartURL,providerStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig,validateSetupCatalog,setupCatalogPayload,setupCatalogBridgeCode} from '../../Resources/Scripts/neo-connect-ai.mjs';
+test('every platform enters via the one Neo.app-driven /setup page',()=>{
+ for(const p of ['chatgpt','grok','claude','gemini']){
   assert.equal(requestedPlatform(p),p);
-  assert.ok(setupStartURL(p).startsWith('https://'));
-  assert.notEqual(setupStartURL(p),'https://neo.qili2.com/setup');
+  assert.equal(setupStartURL(p),'https://neo.qili2.com/setup/?platform='+p);
  }
  assert.equal(requestedPlatform(''),null);
  assert.equal(requestedPlatform(undefined),null);
- assert.equal(setupStartURL(requestedPlatform('')),'https://neo.qili2.com/setup');
- assert.equal(requestedPlatform('future_provider'),'future_provider');
- assert.equal(setupStartURL('future_provider'),'https://neo.qili2.com/setup?platform=future_provider');
- for(const invalid of ['Grok','__proto__','https://grok.com','claude?login','../evil']){
+ assert.equal(setupStartURL(requestedPlatform('')),'https://neo.qili2.com/setup/');
+ assert.equal(setupStartURL('future_provider'),'https://neo.qili2.com/setup/?platform=future_provider');
+ assert.equal(providerStartURL('chatgpt'),'https://chatgpt.com/');
+ assert.equal(providerStartURL('future_provider'),null);
+ for(const invalid of ['Grok','__proto__','https://grok.com','claude?login','../evil'])
   assert.throws(()=>requestedPlatform(invalid),/Unsupported/);
+});
+test('only native validated Official Actions populate /setup, with bool connection states',()=>{
+ const platforms=validateSetupCatalog({version:1,platforms:[
+  {id:'chatgpt',title:'ChatGPT',connected:true},
+  {id:'claude',title:'Claude',connected:false}
+ ]});
+ const payload=setupCatalogPayload(platforms,{selected:'chatgpt',phase:'ready'});
+ assert.equal(payload.platforms.length,2);
+ assert.equal(payload.platforms[0].connected,true);
+ assert.equal(payload.protocol,'neo.setup.catalog.v1');
+ const script=setupCatalogBridgeCode(payload);
+ assert.match(script,/neo:setup-catalog/);
+ assert.match(script,/neoSetupReady/);
+ assert.doesNotMatch(script,/neo\.qili2\.com\/mcp|operator\.token/);
+ for(const bad of [
+  {version:1,platforms:[{id:'z',title:'Z.ai',connected:'true'}]},
+  {version:1,platforms:[{id:'chatgpt',title:'ChatGPT',connected:true},
+   {id:'chatgpt',title:'Duplicate',connected:false}]},
+  {version:1,platforms:[{id:'__proto__',title:'unsafe',connected:false}]},
+  {version:1,platforms:[{id:'chatgpt',title:'',connected:false}]},
+ ]){
+  assert.throws(()=>validateSetupCatalog(bad));
  }
+ assert.throws(()=>setupCatalogPayload(platforms,{selected:'not_installed'}),/not in/);
 });
 test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
@@ -133,7 +156,13 @@ if(a[0]==='platform'&&a[1]==='profile'){
  const name=a[3];
  result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['status','connector_name','mcp_ready','bootstrap']}};
 }else if(a[0]==='session'&&a[1]==='start')result={session_id:'fixture-session'};
-else if(a[0]==='session'&&a[1]==='exec')result={stdout:'{"url":"https://chatgpt.com/"}'};
+else if(a[0]==='session'&&a[1]==='exec'){
+ const body=fs.readFileSync(a[a.indexOf('--code-file')+1],'utf8');
+ if(body.includes('neoSetupReady ==='))result={stdout:'true'};
+ else if(body.includes('neo:setup-catalog'))result={stdout:JSON.stringify({ok:true,count:1})};
+ else if(body.includes('page_info'))result={stdout:JSON.stringify({url:'https://neo.qili2.com/setup/?platform=chatgpt'})};
+ else result={stdout:'true'};
+}
 else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
 else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
  const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
@@ -146,12 +175,23 @@ console.log(JSON.stringify(result));
   const run=async mode=>{
    await fs.writeFile(log,'');
    const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log};
-   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt'],{env});
+   const catalogFile=path.join(d,'native-catalog.json');
+   await fs.writeFile(catalogFile,JSON.stringify({version:1,platforms:[
+     {id:'chatgpt',title:'ChatGPT',connected:false}
+   ]}));
+   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt',catalogFile],{env});
   };
   const calls=async()=> (await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   const good=await run('ready');
   assert.deepEqual(JSON.parse(good.stdout),{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'});
-  assert.deepEqual((await calls()).map(a=>a.slice(0,2).join(' ')),['platform profile','platform profile','session start','session exec','platform run','session stop']);
+  const invoked=(await calls()).map(a=>a.slice(0,2).join(' '));
+  assert.equal(invoked[0],'platform profile');
+  assert.equal(invoked[1],'platform profile');
+  assert.equal(invoked[2],'session start');
+  assert.ok(invoked.filter(x=>x==='session exec').length>=5);
+  assert.ok(invoked.includes('platform run'));
+  assert.equal(invoked.at(-1),'session stop');
+  assert.equal((await calls())[2].at(-1),'https://neo.qili2.com/setup/?platform=chatgpt');
   await assert.rejects(run('legacy'),/do not yet support/);
   assert.equal((await calls()).length,2);
   await assert.rejects(run('bad-receipt'),/incompatible receipt/);

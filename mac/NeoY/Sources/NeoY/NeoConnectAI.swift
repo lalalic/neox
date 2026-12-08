@@ -116,10 +116,32 @@ enum NeoConnectAI {
             "PATH": "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         ]) { _, configured in configured }
         let connectorName = NeoYDeploymentSettingsStore.load().configuredAIConnectorName
+        // Rebind prior evidence to the current MCP identity before reading
+        // connected statuses. A changed tunnel must invalidate stale checks.
+        try NeoAIConnectionStore.rebind(to: endpoint, connectorName: connectorName)
+        let available = try NeoAIPlatformCatalog.installed()
+        let platforms: [[String: Any]] = available.map { item in
+            ["id": item.id, "title": item.title,
+             "connected": NeoAIConnectionStore.isVerified(item.id,
+                endpoint: endpoint, connectorName: connectorName)]
+        }
+        let catalog = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "platforms": platforms
+        ])
+        // Temporary per-run 0600 handoff file. Only non-secret platform IDs,
+        // labels and already-verified booleans are sent to the local browser
+        // coordinator; never forward operator tokens, tunnel URLs or OAuth.
+        let catalogFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-setup-catalog-\(UUID().uuidString).json")
+        guard FileManager.default.createFile(atPath: catalogFile.path,
+              contents: catalog, attributes: [.posixPermissions: 0o600]) else {
+            throw failure("Could not prepare the platform catalog.")
+        }
+        defer { try? FileManager.default.removeItem(at: catalogFile) }
         let output = try NeoCLISetup.runCLI(
             executable: URL(fileURLWithPath: "/usr/bin/env"),
             arguments: ["node", resource.path, endpoint, connectorName,
-                        platform?.id ?? ""],
+                        platform?.id ?? "", catalogFile.path],
             environment: env
         )
         guard output.status == 0,

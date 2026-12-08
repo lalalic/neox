@@ -25,10 +25,8 @@ struct NeoYMenuVisibility {
 }
 
 @MainActor
-final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var legacyStatusItem: NSStatusItem?
-    private weak var platformMenu: NSMenu?
-    private var platformDiscoveryEpoch = 0
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
@@ -58,16 +56,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
-        let connectItem = NSMenuItem(title: "Connect Neo to", action: nil, keyEquivalent: "")
-        let platforms = NSMenu(title: "Connect Neo to")
-        addConnectNeoWebsiteEntry(to: platforms)
-        let pending = NSMenuItem(title: "Loading…", action: nil, keyEquivalent: "")
-        pending.isEnabled = false
-        platforms.addItem(pending)
-        platforms.delegate = self
-        platformMenu = platforms
-        connectItem.submenu = platforms
-        menu.addItem(connectItem)
+        // /setup is the only setup entry. The actual installed Official
+        // Actions catalog and verified statuses are handed to its UI by Neo.
+        menu.addItem(NSMenuItem(title: "Connect Neo to…",
+                                action: #selector(connectNeoViaWebsiteFromMenu),
+                                keyEquivalent: ""))
         let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
         if availableVoice?.showsVoice != false, #available(macOS 14.0, *) {
@@ -91,73 +84,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         setupModel.connectAI()
     }
 
-    private func addConnectNeoWebsiteEntry(to menu: NSMenu) {
-        let item = NSMenuItem(title: "Set up via neo.qili2.com/setup…",
-                              action: #selector(connectNeoViaWebsiteFromMenu),
-                              keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
-        menu.addItem(.separator())
-    }
-
-    private func connectionIcon(verified: Bool) -> NSImage? {
-        let symbol = verified ? "checkmark.circle.fill" : "circle"
-        let image = NSImage(systemSymbolName: symbol,
-                            accessibilityDescription: verified ? "Verified connection" : "Not connected")
-        image?.size = NSSize(width: 15, height: 15)
-        return image
-    }
-
-    @objc private func connectSelectedAIFromMenu(_ sender: NSMenuItem) {
-        guard let platform = sender.representedObject as? NeoAIPlatform else { return }
-        connectAI(to: platform)
-    }
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu === platformMenu else { return }
-        menu.removeAllItems()
-        addConnectNeoWebsiteEntry(to: menu)
-        let pending = NSMenuItem(title: "Loading…", action: nil, keyEquivalent: "")
-        pending.isEnabled = false
-        menu.addItem(pending)
-        platformDiscoveryEpoch += 1
-        let generation = platformDiscoveryEpoch
-        Task { [weak self] in
-            let available = await Task.detached(priority: .utility) {
-                (try? NeoAIPlatformCatalog.installed()) ?? []
-            }.value
-            guard let self, self.platformDiscoveryEpoch == generation,
-                  let menu = self.platformMenu else { return }
-            menu.removeAllItems()
-            self.addConnectNeoWebsiteEntry(to: menu)
-            if available.isEmpty {
-                let empty = NSMenuItem(title: "No supported Neo connections", action: nil, keyEquivalent: "")
-                empty.isEnabled = false
-                menu.addItem(empty)
-            }
-            let settings = NeoYDeploymentSettingsStore.load()
-            if let endpoint = settings.publicMCPURL {
-                try? NeoAIConnectionStore.rebind(to: endpoint,
-                    connectorName: settings.configuredAIConnectorName)
-            }
-            for platform in available {
-                let verified = NeoAIConnectionStore.isVerified(platform.id)
-                let item = NSMenuItem(title: platform.title,
-                                      action: #selector(connectSelectedAIFromMenu(_:)),
-                                      keyEquivalent: "")
-                item.image = self.connectionIcon(verified: verified)
-                item.toolTip = verified ? "Verified connection" : "Not connected"
-                item.representedObject = platform
-                item.target = self
-                menu.addItem(item)
-            }
-        }
-    }
-
-    func connectAI(to platform: NeoAIPlatform) {
-        showSetupWindow()
-        setupModel.tab = .connections
-        setupModel.connectAI(platform: platform)
-    }
     @objc private func showVoiceFromMenu() { showVoiceWindow() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 
