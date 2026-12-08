@@ -32,6 +32,11 @@ final class NeoYOAuthService: @unchecked Sendable {
         let expiresAt: Date
     }
 
+    private struct SetupAuthorization {
+        let redirectURI: String
+        let expiresAt: Date
+    }
+
     private struct PendingCode {
         let clientID: String
         let redirectURI: String
@@ -89,6 +94,7 @@ final class NeoYOAuthService: @unchecked Sendable {
     private let stateURL: URL
     private let redirectStore: NeoYOAuthRedirectStore
     private var pendingAuth: [String: PendingAuth] = [:]
+    private var setupAuthorizations: [String: SetupAuthorization] = [:]
     private var codes: [String: PendingCode] = [:]
     private var access: [String: StoredToken] = [:]
     private var refresh: [String: StoredToken] = [:]
@@ -102,6 +108,7 @@ final class NeoYOAuthService: @unchecked Sendable {
     private let refreshTTL: TimeInterval = 30 * 24 * 3600
     private let codeTTL: TimeInterval = 60
     private let authTTL: TimeInterval = 300
+    private let setupAuthorizationTTL: TimeInterval = 120
 
     init(clientID: String, consentToken: String, stateURL: URL, gatewayStateURL: URL? = nil) {
         self.clientID = clientID
@@ -377,6 +384,40 @@ final class NeoYOAuthService: @unchecked Sendable {
         ])
     }
 
+    /// Issue a short-lived, one-use consent input for an explicitly selected
+    /// third-party provider. The Core token is never copied to a browser node.
+    /// Callers must enforce local authenticated operator access before use.
+    func issueSetupAuthorization(provider: String) -> (secret: String, expiresAt: Date)? {
+        let redirect: String
+        switch provider {
+        case "claude": redirect = "https://claude.ai/api/mcp/auth_callback"
+        case "grok": redirect = "https://grok.com/connectors-oauth-exchange-code/"
+        default: return nil
+        }
+        return lock.withLock {
+            let now = Date()
+            setupAuthorizations = setupAuthorizations.filter { $0.value.expiresAt > now }
+            guard setupAuthorizations.count < 16 else { return nil }
+            let secret = Self.randomToken(bytes: 32)
+            let expiresAt = now.addingTimeInterval(setupAuthorizationTTL)
+            setupAuthorizations[Self.sha256(secret)] =
+                SetupAuthorization(redirectURI: redirect, expiresAt: expiresAt)
+            return (secret: secret, expiresAt: expiresAt)
+        }
+    }
+
+    private func redeemSetupAuthorization(_ value: String, pending: PendingAuth) -> Bool {
+        guard value.count >= 32 else { return false }
+        return lock.withLock {
+            // Consume before checking provider so a failed attempt cannot
+            // replay this authorization for another connector.
+            guard let ticket = setupAuthorizations.removeValue(forKey: Self.sha256(value))
+            else { return false }
+            return ticket.expiresAt > Date()
+                && ticket.redirectURI == pending.redirectURI
+        }
+    }
+
     private func authorizePOST(body: Data?, origin: String) -> NeoYOAuthHTTPResponse {
         let form = Self.form(body)
         guard let rid = form["rid"] else {
@@ -385,7 +426,9 @@ final class NeoYOAuthService: @unchecked Sendable {
         guard let pending = lock.withLock({ pendingAuth.removeValue(forKey: rid) }), pending.expiresAt > Date() else {
             return html(status: 400, title: "Authorization failed", body: "This approval link expired. Start again from ChatGPT.")
         }
-        guard Self.constantTimeEqual(form["token"] ?? "", consentToken) else {
+        let presented = form["token"] ?? ""
+        guard Self.constantTimeEqual(presented, consentToken)
+            || redeemSetupAuthorization(presented, pending: pending) else {
             return html(status: 403, title: "Authorization failed", body: "The Neo token did not match. Start the authorization flow again.")
         }
         guard let client = knownClient(pending.clientID), redirectAllowed(pending.redirectURI, for: client) else {

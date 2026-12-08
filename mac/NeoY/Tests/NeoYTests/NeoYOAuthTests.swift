@@ -4,6 +4,54 @@ import XCTest
 @testable import NeoY
 
 final class NeoYOAuthTests: XCTestCase {
+    func testOneTimeSetupSecretIsProviderBoundAndNotAnMCPBearer() throws {
+        let directory=FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-short-consent-\(UUID().uuidString)",isDirectory:true)
+        try FileManager.default.createDirectory(at: directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service=NeoYOAuthService(
+            clientID:"test",
+            consentToken:"synthetic-core-consent-test-0123456789abcdef",
+            stateURL:directory.appendingPathComponent("native-oauth-state.json"))
+        XCTAssertNil(service.issueSetupAuthorization(provider:"chatgpt"),
+                     "Only explicitly supported providers can receive short-lived setup inputs.")
+        let issued=try XCTUnwrap(service.issueSetupAuthorization(provider:"claude"))
+        XCTAssertFalse(service.isAuthorizedBearer(issued.secret),
+                       "Short-lived setup token must never grant MCP tool access.")
+        XCTAssertTrue(issued.expiresAt.timeIntervalSinceNow <= 120.5)
+        let headers=["host":"neoy.example","x-forwarded-proto":"https"]
+        let redirect="https://claude.ai/api/mcp/auth_callback"
+        let registered=service.handle(method:"POST",path:"/register",requestTarget:"/register",
+            headers:headers,body:try JSONSerialization.data(withJSONObject:[
+                "client_name":"Claude","redirect_uris":[redirect],
+                "token_endpoint_auth_method":"none"]))
+        XCTAssertEqual(registered?.status,201)
+        let reg=try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(registered?.body)) as? [String:Any])
+        let id=try XCTUnwrap(reg["client_id"] as? String)
+        let target="/authorize?response_type=code&client_id=\(id)"
+            + "&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback"
+            + "&code_challenge=\(String(repeating:"a",count:43))&code_challenge_method=S256"
+        func freshRequestID()->String {
+            let response=service.handle(method:"GET",path:"/authorize",requestTarget:target,
+                                        headers:headers,body:nil)
+            let html=String(data:response?.body ?? Data(),encoding:.utf8) ?? ""
+            let prefix="name=\"rid\" value=\""
+            guard let range=html.range(of:prefix) else{return ""}
+            return String(html[range.upperBound...].prefix(while:{$0 != "\"" }))
+        }
+        func approve(_ rid:String)->NeoYOAuthHTTPResponse? {
+            let safe=issued.secret.addingPercentEncoding(withAllowedCharacters:.urlQueryAllowed) ?? ""
+            return service.handle(method:"POST",path:"/authorize",requestTarget:"/authorize",
+                headers:headers,body:Data("rid=\(rid)&token=\(safe)".utf8))
+        }
+        let first=freshRequestID()
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertEqual(approve(first)?.status,302)
+        XCTAssertEqual(approve(freshRequestID())?.status,403,
+                       "The same short-lived input cannot authorize a second OAuth request.")
+        XCTAssertFalse(service.isAuthorizedBearer(issued.secret))
+    }
+
     func testDiscoveryMethodNotAllowedAdvertisesSupportedMethods() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-405-\(UUID().uuidString)", isDirectory: true)

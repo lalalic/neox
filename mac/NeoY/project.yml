@@ -17,6 +17,8 @@ targets:
       - path: Resources/Assets.xcassets
       - path: Resources/Scripts/neo-connect-ai.mjs
         buildPhase: resources
+      - path: Resources/Scripts/neo-setup-security-input.mjs
+        buildPhase: resources
       - path: Resources/Scripts/neo-setup-heal.mjs
         buildPhase: resources
       - path: Resources/Scripts/neo-setup-pi.ts

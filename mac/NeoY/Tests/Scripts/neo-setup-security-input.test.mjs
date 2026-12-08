@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {prepareSetupSecurityInput} from '../../Resources/Scripts/neo-setup-security-input.mjs';
+
+async function fixture(){
+ const home=await fs.mkdtemp(path.join(os.tmpdir(),'neoy-one-use-'));
+ const app=path.join(home,'.neo','data','app');
+ await fs.mkdir(app,{recursive:true,mode:0o700});
+ await fs.writeFile(path.join(app,'core-token'),'synthetic-private-local-consent-token',{mode:0o600});
+ await fs.writeFile(path.join(app,'deployment.json'),
+   JSON.stringify({mcpPort:6767,tunnelMode:'named',publicHostname:'neo.example.test'}),{mode:0o600});
+ return {home,clean:()=>fs.rm(home,{recursive:true,force:true})};
+}
+test('Neo.app prepares one-use private input by authenticated loopback issuer; Action only gets path',async()=>{
+ const f=await fixture();
+ try{
+  let inspected=false;
+  const http=async (url,options)=>{
+    assert.equal(url,'http://127.0.0.1:6767/setup/security-input/v1/issue');
+    assert.equal(options.method,'POST');
+    assert.equal(options.headers.authorization,'Bearer synthetic-private-local-consent-token');
+    assert.deepEqual(JSON.parse(options.body),{provider:'claude'});
+    inspected=true;
+    return {status:200,json:async()=>({provider:'claude',secret:'synthetic-one-time-setup-123456789',
+      expires_at:new Date(Date.now()+110000).toISOString()})};
+  };
+  const result=await prepareSetupSecurityInput({
+    provider:'claude',endpoint:'https://neo.example.test/mcp',
+    sessionId:'c381a4fadd21e7bd',home:f.home,http});
+  assert.ok(inspected);
+  assert.ok(result.startsWith(path.join(f.home,'.local','webhelm','security-inputs','neo-')));
+  const file=JSON.parse(await fs.readFile(result,'utf8'));
+  assert.equal(file.fields.token,'synthetic-one-time-setup-123456789');
+  assert.equal(file.redirect_uri,'https://claude.ai/api/mcp/auth_callback');
+  assert.equal(file.session_id,'c381a4fadd21e7bd');
+  assert.equal((await fs.stat(result)).mode&0o077,0);
+  assert.equal((await fs.stat(path.dirname(result))).mode&0o077,0);
+ }finally{await f.clean()}
+});
+test('Neo.app refuses unsafe local credentials and mismatched response',async()=>{
+ const f=await fixture();
+ try{
+  await fs.chmod(path.join(f.home,'.neo','data','app','core-token'),0o644);
+  await assert.rejects(prepareSetupSecurityInput({provider:'claude',
+    endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
+    http:async()=>assert.fail('never call the issuer with an unsafe token')}));
+  await fs.chmod(path.join(f.home,'.neo','data','app','core-token'),0o600);
+  await assert.rejects(prepareSetupSecurityInput({provider:'chatgpt',
+    endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
+    http:async()=>assert.fail('unapproved provider')}));
+  await assert.rejects(prepareSetupSecurityInput({provider:'claude',
+    endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
+    http:async()=>({status:200,json:async()=>({provider:'grok',secret:'synthetic-secret-12345678',
+      expires_at:new Date(Date.now()+110000).toISOString()})})}));
+ }finally{await f.clean()}
+});

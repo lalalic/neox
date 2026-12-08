@@ -395,3 +395,19 @@ public CORS behavior and Markcut `video.md` references are unchanged. Native
 integration uses Actix Web, `actix-files::NamedFile::from_file` and `cap-std`
 for race-safe capability-confined file opening. The installer signs the helper
 under Neo.app; no independent supervisor or second exposed trust boundary.
+
+
+## Connect your AI: private security input
+
+Neo.app's Connect your AI coordinator creates a short-lived, one-time
+Claude/Grok OAuth voucher via the loopback-only, operator-authenticated
+/setup/security-input/v1/issue route. The 120-second voucher is tied to
+the selected provider callback and cannot authorize ordinary MCP calls.
+Neo's master credential stays in the trusted native host process.
+
+The coordinator writes security_input_file under
+~/.local/webhelm/security-inputs/ using 0700/0600 permissions.
+The matching WebHelm Runtime securely fills only the issuer's authorized
+token password field, consumes the file and returns a non-secret receipt.
+The file and WebHelm Session must be on the same node; secure cross-node
+provisioning is a separate requirement.

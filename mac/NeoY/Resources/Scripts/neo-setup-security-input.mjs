@@ -1,0 +1,72 @@
+// Native Neo.app setup coordinator: short-lived local input creation.
+// The operator secret stays in this trusted process and the loopback POST.
+// It is never serialized into Action configuration, logs or model messages.
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {randomBytes} from 'node:crypto';
+
+export const CALLBACKS=Object.freeze({
+  claude:'https://claude.ai/api/mcp/auth_callback',
+  grok:'https://grok.com/connectors-oauth-exchange-code/'
+});
+const fail=()=>Error('Neo setup security input unavailable or invalid');
+const privateStat=st=>st.isFile()&&!st.isSymbolicLink()&&(st.mode&0o077)===0
+  &&(typeof process.getuid!=='function'||st.uid===process.getuid());
+
+export async function prepareSetupSecurityInput({
+  provider,endpoint,sessionId,
+  home=os.homedir(),http=fetch,now=Date.now()
+}){
+  if(!Object.hasOwn(CALLBACKS,provider)||!/^https:\/\/[a-z0-9.-]+\/mcp$/.test(endpoint)
+     ||typeof sessionId!=='string'||!/^[-a-f0-9]{8,64}$/.test(sessionId))throw fail();
+  const app=path.join(home,'.neo','data','app');
+  const coreFile=path.join(app,'core-token');
+  const s=await fs.lstat(coreFile);
+  if(!privateStat(s)||s.size<16||s.size>8192)throw fail();
+  const fd=await fs.open(coreFile,fsSync.constants.O_RDONLY|fsSync.constants.O_NOFOLLOW);
+  let core;
+  try{
+    const real=await fd.stat();
+    if(!privateStat(real)||real.ino!==s.ino||real.dev!==s.dev)throw fail();
+    core=(await fd.readFile('utf8')).trim();
+  }finally{await fd.close()}
+  if(core.length<16)throw fail();
+  const deployment=JSON.parse(await fs.readFile(path.join(app,'deployment.json'),'utf8'));
+  if(!Number.isInteger(deployment.mcpPort)||deployment.mcpPort<1||deployment.mcpPort>65535
+     ||deployment.tunnelMode!=='named'
+     ||'https://'+deployment.publicHostname+'/mcp'!==endpoint)throw fail();
+  const uri='http://127.0.0.1:'+deployment.mcpPort+'/setup/security-input/v1/issue';
+  const response=await http(uri,{
+    method:'POST',
+    headers:{authorization:'Bearer '+core,'content-type':'application/json'},
+    body:JSON.stringify({provider}),
+    signal:AbortSignal.timeout(5000)
+  });
+  core=null;
+  if(response.status!==200)throw fail();
+  const data=await response.json();
+  if(!data||data.provider!==provider||typeof data.secret!=='string'
+     ||data.secret.length<16||data.secret.length>4096
+     ||typeof data.expires_at!=='string')throw fail();
+  const expires=Date.parse(data.expires_at);
+  if(!Number.isFinite(expires)||expires<=now||expires>now+5*60_000)throw fail();
+  const dir=path.join(home,'.local','webhelm','security-inputs');
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const ds=await fs.lstat(dir);
+  if(!ds.isDirectory()||ds.isSymbolicLink()||(ds.mode&0o077)!==0
+    ||(typeof process.getuid==='function'&&ds.uid!==process.getuid()))throw fail();
+  const dest=path.join(dir,'neo-'+randomBytes(16).toString('hex')+'.json');
+  const document={
+    version:1,purpose:'oauth_authorization',origin:new URL(endpoint).origin,
+    path:'/authorize',redirect_uri:CALLBACKS[provider],
+    fields:{token:data.secret},expires_at:data.expires_at,
+    session_id:sessionId,delete_after_use:true
+  };
+  const f=await fs.open(dest,'wx',0o600);
+  try{await f.writeFile(JSON.stringify(document));await f.sync()}
+  catch(e){await fs.unlink(dest).catch(()=>{});throw e}
+  finally{await f.close()}
+  return dest;
+}

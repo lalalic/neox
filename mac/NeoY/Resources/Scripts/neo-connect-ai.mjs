@@ -2,6 +2,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomBytes} from 'node:crypto';
+import {prepareSetupSecurityInput} from './neo-setup-security-input.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,7 +34,7 @@ export function setupHealagentTemplate(executable,adapter){
  const quote=value=>'"'+value.replace(/["\\]/g,'\\$&')+'"';
  return {
   template:quote(executable)+' '+quote(adapter)+' --system-prompt "{system_prompt}" --user-prompt "{user_prompt}"',
-  instructions:'Recover only the private Neo connector setup. Use the configured name, endpoint, OAuth and All tools contract. Preserve the existing controlling connector; do not submit consent or delete connectors. Continue actual setup in the borrowed tab. Return a verifiable Action result or a genuine user authorization handoff.'
+  instructions:'Recover only the private Neo connector setup. Use its configured name, endpoint, OAuth and All tools contract. The trusted Runtime secure_fill may consume the one-time security_input_file; do not read, copy or invent secret values. Preserve unrelated connectors and verify actual remote Neo status.'
  };
 }
 
@@ -137,16 +138,26 @@ async function main(){
    await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
   }
   const connectorName=connectorNameFromConfig(process.argv[4]);
-  const config=path.join(dir,'config.json');await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName}),{mode:0o600});
+  const config=path.join(dir,'config.json');
   let result,manualHandoffs=0;
   for(let turn=0;turn<8;turn++){
+   // Mint only a provider-bound single-use 120-second voucher in the native
+   // trusted process. The action receives a pathname, never token contents.
+   let inputFile=null;
+   if(platform==='claude'||platform==='grok')
+     inputFile=await prepareSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+   await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
+     ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
    let response;
    try { response=await cli(['platform','run',platform,'setup_neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],345000); }
    catch {
+    if(inputFile)await fs.rm(inputFile,{force:true}).catch(()=>{});
     if(++manualHandoffs>1)throw Error('Connector setup could not be recovered. Check the platform permissions and Neo setup model authorization.');
     await userWait(sid,'Automatic setup could not finish. In this tab, create or verify the private connector named '+connectorName+' using OAuth and '+publicEndpoint+'. Do not duplicate or replace an existing connector. Complete any required login/authorization, then click Resume.');
     continue;
    }
+   // An uncertain Action result is never a reason to reuse a voucher.
+   if(inputFile)await fs.rm(inputFile,{force:true}).catch(()=>{});
    result=response.result?.value??response.value;
    if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
    if(result?.status==='unsupported')throw Error(result.message);
@@ -157,7 +168,16 @@ async function main(){
     if(requiresURLReviewBeforeProbe(result))await userWait(sid,result.message);
     break;
    }
+   if(result?.status==='verified'){
+     console.log(JSON.stringify({status:'verified',platform}));
+     return;
+   }
    if(result?.status!=='waiting_user')throw Error('Unexpected setup Action receipt.');
+   if(result.phase==='authorization'&&(platform==='claude'||platform==='grok')){
+     // A connector may create an OAuth page in one Action invocation; the
+     // next invocation resumes it using a fresh one-time security input.
+     continue;
+   }
    await userWait(sid,result.message);
    if(needsFinalProbeAfterHandoff(result)){
     result={status:'probe_required',phase:'probe'};

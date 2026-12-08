@@ -545,6 +545,39 @@ public final class MCPServer {
         // Keep original bytes for all request bodies, including attachments.
         let body=binaryBody
 
+        // First-party Neo Setup input issuer. Local operator authorization
+        // is mandatory even on loopback; browser OAuth clients cannot call it.
+        // Issued values authorize only one provider callback and expire in 120s.
+        if path == "/setup/security-input/v1/issue" {
+            let authorized = isDirectLoopback && method == "POST"
+                && bearerToken != nil && _snapshotPrivilegedAccessToken != nil
+                && bearerToken == _snapshotPrivilegedAccessToken
+                && headers["content-type"]?.lowercased().hasPrefix("application/json") == true
+                && (body?.count ?? 0) <= 1024
+            guard authorized else {
+                sendHTTP(connection: connection, status: 403, body: nil,
+                         extraHeaders: ["Cache-Control": "no-store"])
+                return
+            }
+            let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard let provider = object?["provider"] as? String,
+                  let issued = _snapshotOAuthService?.issueSetupAuthorization(provider: provider) else {
+                sendHTTP(connection: connection, status: 400, body: nil,
+                         extraHeaders: ["Cache-Control": "no-store"])
+                return
+            }
+            let payload: [String: Any] = [
+                "secret": issued.secret,
+                "provider": provider,
+                "expires_at": ISO8601DateFormatter().string(from: issued.expiresAt)
+            ]
+            let encoded = try? JSONSerialization.data(withJSONObject: payload)
+            sendHTTP(connection: connection, status: 200, body: encoded,
+                     contentType: "application/json",
+                     extraHeaders: ["Cache-Control": "no-store", "Pragma": "no-cache"])
+            return
+        }
+
         if let oauth = _snapshotOAuthService,
            let response = oauth.handle(method: method, path: path, requestTarget: requestTarget, headers: headers, body: body) {
             sendHTTP(connection: connection, status: response.status, body: response.body,
