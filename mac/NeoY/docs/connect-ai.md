@@ -72,7 +72,7 @@ The signed-in gate stays inside the same Official setup-neo Action and Session.
 The generic WebHelm progress overlay is refreshed on navigation and can cancel
 login. A ten-minute login budget sits within a fifteen-minute Action deadline;
 other Actions retain their existing defaults. Login does not invoke ask-user
-or HealAgent. Explicit OAuth/consent handoffs still use their existing contract.
+or HealAgent. Explicit OAuth/consent is handled inside Actions. A legacy waiting_user receipt is returned as probe_required; the coordinator never calls a session handoff or retries an ambiguous write.
 The coordinator defers Claude/Grok voucher issuance until the exact authorized
 OAuth origin and callback have been inspected; the existing expiry and
 secure_fill validation remain unchanged.

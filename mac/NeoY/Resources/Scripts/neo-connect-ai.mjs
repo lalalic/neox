@@ -139,19 +139,6 @@ async function showSetupCatalog(sid,platforms,options={}){
   }
   throw Error('Neo Setup page did not become ready for local catalog handoff.');
 }
-async function userWait(sid,message){
- const r=await cli(['session','ask-user',sid,'--message',message]);
- if(r.status!=='waiting_user')throw Error('User handoff was not accepted.');
- const until=Date.now()+15*60_000;
- while(Date.now()<until){
-  await pause(2000);
-  const state=(await cli(['session','list'])).sessions.find(s=>s.session_id===sid);
-  if(!state)throw Error('Setup session was cancelled or expired.');
-  if(!state.user_action)return;
-  await cli(['session','heartbeat',sid]);
- }
- throw Error('User action timed out. Restart Connect your AI when ready.');
-}
 // The native menu is dynamically populated from WebHelm. Recheck the exact
 // installed Official action before touching an AI account, even when the
 // caller supplied the platform through the menu or the website selector.
@@ -206,48 +193,44 @@ async function main(){
   const connectorName=connectorNameFromConfig(process.argv[3]);
   const config=path.join(dir,'config.json');
   let result;
-  for(let turn=0;turn<8;turn++){
-   // Only mint a provider-bound voucher when the installed Action declares
-   // this input. The Action receives a pathname, never credential contents.
-   let inputFile=null,securityInput=null;
-   if(Object.hasOwn(setup.fields,'security_input_file')){
-    securityInput=await deferredSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
-    inputFile=securityInput.path;
-   }
-   try {
-    await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
-      ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
-    const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--timeout-ms','900000','--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],1050000);
-    result=response.result?.value??response.value;
-    if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
-    result=validateSetupReceipt(result,connectorName);
-   } finally {
-    if(securityInput)await securityInput.close();
-   }
-   if(result.status!=='waiting_user'){
-    // Never synthesize success, run a second verification conversation or
-    // retry an ambiguous write. The Action owns status-neo and bootstrap.
-    // Return to the website that Neo.app opened, without writing any local
-    // verification record. Only the native receiver can persist MCP proof.
-    const finished=platforms.map(item=>item.id===platform
-      ?{...item,connected:item.connected||result.mcp_ready===true}:item);
-    try{
-      await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
-      await showSetupCatalog(sid,finished,{selected:platform,
-        phase:result.status==='ready'?'ready':'attention',
-        message:result.mcp_ready===true
-          ?'MCP is connected. Finish the remaining setup steps in Neo.app.'
-          :'Connection is not fully verified yet. Review Neo.app for the next step.'});
-    }catch(error){
-      // Never turn a real successful Action into failure over optional UI.
-      console.error('Neo Setup status page unavailable: '+String(error?.message||error));
-    }
-    return {status:result.status,platform,connector_name:connectorName,
-      mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message};
-   }
-   await userWait(sid,result.message);
+  // Only mint a provider-bound voucher when the installed Action declares
+  // this input. The Action receives a pathname, never credential contents.
+  let inputFile=null,securityInput=null;
+  if(Object.hasOwn(setup.fields,'security_input_file')){
+   securityInput=await deferredSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+   inputFile=securityInput.path;
   }
-  throw Error('Connector setup did not finish after the authorized handoffs.');
+  try {
+   await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
+     ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
+   const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--timeout-ms','900000','--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],1050000);
+   result=response.result?.value??response.value;
+   if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
+   result=validateSetupReceipt(result,connectorName);
+  } finally {
+   if(securityInput)await securityInput.close();
+  }
+  // Legacy receipts are actionable terminal results, never a session handoff.
+  if(result.status==='waiting_user')result={...result,status:'probe_required'};
+  // Never synthesize success, run a second verification conversation or
+  // retry an ambiguous write. The Action owns status-neo and bootstrap.
+  // Return to the website that Neo.app opened, without writing any local
+  // verification record. Only the native receiver can persist MCP proof.
+  const finished=platforms.map(item=>item.id===platform
+    ?{...item,connected:item.connected||result.mcp_ready===true}:item);
+  try{
+    await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
+    await showSetupCatalog(sid,finished,{selected:platform,
+      phase:result.status==='ready'?'ready':'attention',
+      message:result.mcp_ready===true
+        ?'MCP is connected. '+(result.message||'Review the remaining setup steps.')
+        :result.message});
+  }catch(error){
+    // Never turn a real successful Action into failure over optional UI.
+    console.error('Neo Setup status page unavailable: '+String(error?.message||error));
+  }
+  return {status:result.status,platform,connector_name:connectorName,
+    mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message};
  }finally{
   if(sid)try{await cli(['session','stop',sid],65000,{cleanup:true})}catch{}
   await fs.rm(dir,{recursive:true,force:true});

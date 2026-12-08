@@ -167,7 +167,7 @@ else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
 else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
  const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
  if(JSON.stringify(config)!==JSON.stringify({endpoint:'https://neo.example/mcp',connector_name:'neo'}))process.exit(9);
- result={result:{value:mode==='bad-receipt'?{status:'verified'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
+ result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode==='needs-review'?{status:'waiting_user',connector_name:'neo',mcp_ready:null,bootstrap:'pending',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
 }else process.exit(8);
 console.log(JSON.stringify(result));
 `,{mode:0o700});
@@ -196,6 +196,14 @@ console.log(JSON.stringify(result));
   assert.equal((await calls())[2].at(-1),'https://neo.qili2.com/setup/?platform=chatgpt');
   await assert.rejects(run('legacy'),/do not yet support/);
   assert.equal((await calls()).length,2);
+  const review=JSON.parse((await run('needs-review')).stdout);
+  assert.equal(review.status,'probe_required');
+  assert.equal(review.mcp_ready,null);
+  assert.match(review.message,/URL differs/);
+  const reviewCalls=await calls();
+  assert.equal(reviewCalls.filter(a=>a[0]==='platform'&&a[1]==='run').length,1);
+  assert.equal(reviewCalls.some(a=>a[1]==='ask-user'),false);
+  assert.equal(reviewCalls.at(-1)[1],'stop');
   await assert.rejects(run('bad-receipt'),/incompatible receipt/);
   assert.equal((await calls()).at(-1)[1],'stop');
  }finally{await fs.rm(d,{recursive:true,force:true});}
