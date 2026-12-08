@@ -48,19 +48,21 @@ enum NeoConnectAI {
                 }
                 if let platform {
                     let contract = try NeoCLISetup.runCLI(executable: webhelm,
-                        arguments: ["platform", "profile", platform.id, "setup_neo"],
+                        arguments: ["platform", "profile", platform.id, "setup-neo"],
                         environment: env)
-                    guard contract.status == 0,
-                          let data = contract.stdout.data(using: .utf8),
-                          let action = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          action["name"] as? String == "setup-neo",
-                          action["platform"] as? String == platform.id,
-                          action["source"] as? String == "Official" else {
-                        throw failure("WebHelm does not have the \(platform.title) setup-neo Action")
+                    let status = try NeoCLISetup.runCLI(executable: webhelm,
+                        arguments: ["platform", "profile", platform.id, "status-neo"],
+                        environment: env)
+                    guard contract.status == 0, status.status == 0,
+                          let setupData = contract.stdout.data(using: .utf8),
+                          let statusData = status.stdout.data(using: .utf8),
+                          Self.supportsPilot(setupData, statusData, platform: platform.id) else {
+                        throw NSError(domain: "NeoPilotContract", code: 1, userInfo: [NSLocalizedDescriptionKey: "The installed Official WebHelm Actions for \(platform.title) do not yet support Neo Pilot. Update the Action pack."])
                     }
                 }
                 return
             } catch {
+                if (error as NSError).domain == "NeoPilotContract" { throw error }
                 lastIssue = error.localizedDescription
             }
             if attempt < 59 { try await NeoYSleep.sleep(for: .seconds(2)) }
@@ -116,15 +118,18 @@ enum NeoConnectAI {
         let connectorName = NeoYDeploymentSettingsStore.load().configuredAIConnectorName
         let output = try NeoCLISetup.runCLI(
             executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["node", resource.path, endpoint, ToolCallAudit.defaultURL.path,
-                        connectorName,
+            arguments: ["node", resource.path, endpoint, connectorName,
                         platform?.id ?? ""],
             environment: env
         )
         guard output.status == 0,
               let data = output.stdout.data(using: .utf8),
               let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              receipt["status"] as? String == "verified",
+              let setupStatus = receipt["status"] as? String,
+              ["ready", "failed", "probe_required", "unsupported"].contains(setupStatus),
+              receipt["connector_name"] as? String == connectorName,
+              let bootstrap = receipt["bootstrap"] as? String,
+              ["configured", "unsupported", "waiting_user", "failed", "pending"].contains(bootstrap),
               let connectedPlatform = receipt["platform"] as? String,
               NeoAIPlatform.validID(connectedPlatform),
               platform == nil || connectedPlatform == platform?.id else {
@@ -138,9 +143,35 @@ enum NeoConnectAI {
               current.configuredAIConnectorName == connectorName else {
             throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
         }
-        try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
-            connectorName: connectorName)
-        return "Neo connection verified: \(connectedPlatform)."
+        let mcpReady = receipt["mcp_ready"] as? Bool == true
+        guard setupStatus != "ready" || (mcpReady && ["configured", "unsupported"].contains(bootstrap)) else {
+            throw failure("Official setup-neo returned an inconsistent readiness receipt.")
+        }
+        if mcpReady {
+            try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
+                connectorName: connectorName)
+        }
+        let detail = receipt["message"] as? String ?? ""
+        if setupStatus == "ready" {
+            return "Neo connection verified: \(connectedPlatform). Orchestrator bootstrap: \(bootstrap)."
+        }
+        return "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)"
+
+    }
+
+    static func supportsPilot(_ setupData: Data, _ statusData: Data, platform: String) -> Bool {
+        guard let setup = try? JSONSerialization.jsonObject(with: setupData) as? [String: Any],
+              let status = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
+              setup["platform"] as? String == platform, status["platform"] as? String == platform,
+              setup["name"] as? String == "setup-neo", status["name"] as? String == "status-neo",
+              setup["source"] as? String == "Official", status["source"] as? String == "Official",
+              let setupFields = setup["fields"] as? [String: Any],
+              setupFields["endpoint"] != nil, setupFields["connector_name"] != nil,
+              let statusFields = status["fields"] as? [String: Any],
+              Set(statusFields.keys) == ["connector_name"],
+              let output = setup["output"] as? [String: Any],
+              let required = output["required"] as? [String] else { return false }
+        return Set(["status", "connector_name", "mcp_ready", "bootstrap"]).isSubset(of: Set(required))
     }
 
     /// The protected-resource metadata must advertise exactly the user-specific

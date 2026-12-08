@@ -125,7 +125,7 @@ references are inventoried in the Relay source repository's
 On clean installation, Neo must use the installed **Node.js WebHelm Skill**
 (`skills/webhelm/scripts/install-global-cli.sh` and `webhelm setup/ensure`),
 not `npx webhelm@latest` (the npm Rust channel). The first-run initializer
-installs and verifies the signed Official Action Pack, including `setup_neo`,
+installs and verifies the signed Official Action Pack, including `setup-neo`,
 and accepts a brief catalog-indexing delay before final readback. `npx skills` may retain
 tracked-but-missing records after cleanup; the actual SKILL.md on disk is the
 installation proof. Node toolchain resolution prefers user-local Node 22+

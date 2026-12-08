@@ -20,7 +20,7 @@ else
   printf '%s\\n' '{"ok":true,"stdout":"{\\"origin\\":\\"https://chatgpt.com\\",\\"path\\":\\"settings\\",\\"controls\\":[\\"neo\\",\\"disconnect\\"],\\"endpointField\\":false,\\"endpointFilled\\":false}"}'
 fi
 `,{mode:0o700});
- const payload={protocol:'webhelm.healagent.v1',cli,action:'setup_neo',platform:'chatgpt',session_id:'neo_setup_fixture',input:{endpoint:'https://example.test/mcp'},metadata:{output:{type:'object',properties:{status:{enum:['waiting_user','probe_required','unsupported']},phase:{enum:['login','authorization','connector','probe','unsupported']},message:{type:'string'}},required:['status','phase','message']}}};
+ const payload={protocol:'webhelm.healagent.v1',cli,action:'setup-neo',platform:'chatgpt',session_id:'neo_setup_fixture',input:{endpoint:'https://example.test/mcp'},metadata:{output:{type:'object',properties:{status:{enum:['waiting_user','probe_required','unsupported']},phase:{enum:['login','authorization','connector','probe','unsupported']},message:{type:'string'}},required:['status','phase','message']}}};
  const healer=fileURLToPath(new URL('../../Resources/Scripts/neo-setup-heal.mjs',import.meta.url));
  const r=spawnSync(process.execPath,[healer],{env:{...process.env,WEBHELM_HEALAGENT_SESSION_ID:'neo_setup_fixture'},input:JSON.stringify(payload),encoding:'utf8',timeout:145000});
  const calls=(await fs.readFile(cli+'.calls','utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).length;

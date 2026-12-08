@@ -1,7 +1,6 @@
 // Local-only setup coordinator. WebHelm owns all browser state.
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {randomBytes} from 'node:crypto';
 import {prepareSetupSecurityInput} from './neo-setup-security-input.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -34,34 +33,37 @@ export function setupHealagentTemplate(executable,adapter){
  const quote=value=>'"'+value.replace(/["\\]/g,'\\$&')+'"';
  return {
   template:quote(executable)+' '+quote(adapter)+' --system-prompt "{system_prompt}" --user-prompt "{user_prompt}"',
-  instructions:'Recover only the private Neo connector setup. Use its configured name, endpoint, OAuth and All tools contract. The trusted Runtime secure_fill may consume the one-time security_input_file; do not read, copy or invent secret values. Preserve unrelated connectors and verify actual remote Neo status.'
+  instructions:'Recover only the private Neo connector setup. Use its configured name, endpoint, OAuth and All tools contract. The trusted Runtime secure_fill may consume the one-time security_input_file; do not read, copy or invent secret values. Preserve unrelated connectors and user custom instructions. Continue actual setup and let the Official Action verify MCP and bootstrap readiness.'
  };
 }
 
-export function hasProbe(lines,command){
- const started=new Set();
- for(const line of lines){
-  let a;try{a=JSON.parse(line)}catch{continue}
-  if(a.tool!=='shell'||a.provenance?.origin!=='remote'||typeof a.call_id!=='string'||!a.call_id)continue;
-  if(a.phase==='started'&&a.input?.command==='exec'&&a.input?.args?.command===command)started.add(a.call_id);
-  if(a.phase==='terminal'&&a.status==='succeeded'&&started.has(a.call_id)&&(!('exit_code'in a)||a.exit_code===null||a.exit_code===0))return true;
- }
- return false;
-}
 function endpoint(raw){
  const u=new URL(raw);
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/mcp'||u.port)throw Error('Expected public HTTPS Neo MCP URL.');
  return u.href;
 }
-export function requiresURLReviewBeforeProbe(result){
- return result?.status==='probe_required' && result?.phase==='probe' &&
-  result?.url_review_required===true && typeof result?.message==='string';
+// A provider Action is the sole authority for connection verification.
+export function validateSetupReceipt(value,connectorName){
+ const states=['ready','waiting_user','probe_required','failed','unsupported'];
+ const bootstrap=['configured','unsupported','waiting_user','failed','pending'];
+ if(!value||!states.includes(value.status)||value.connector_name!==connectorName||
+    ![true,false,null].includes(value.mcp_ready)||!bootstrap.includes(value.bootstrap))
+  throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
+ if(value.status==='ready'&&(value.mcp_ready!==true||!['configured','unsupported'].includes(value.bootstrap)))
+  throw Error('Official setup-neo returned an inconsistent readiness receipt.');
+ if(value.status!=='ready'&&(typeof value.message!=='string'||!value.message.trim()))
+  throw Error('Official setup-neo returned no actionable result.');
+ return value;
 }
-export function needsFinalProbeAfterHandoff(result){
- // A user-reviewed existing connector URL or newly created connector must
- // be verified by the real remote Neo tool call. Do not equate user Resume
- // with success, and do not keep looping through the same connector form.
- return result?.status==='waiting_user' && result?.phase==='connector';
+export function supportsPilot(setup,status,platform){
+ const official=(action,name)=>action?.platform===platform&&action?.name===name&&action?.source==='Official';
+ const required=setup?.output?.required;
+ const setupFields=setup?.fields??{};
+ const statusFields=status?.fields??{};
+ return official(setup,'setup-neo')&&official(status,'status-neo')&&
+  ['endpoint','connector_name'].every(k=>Object.hasOwn(setupFields,k))&&
+  Array.isArray(required)&&['status','connector_name','mcp_ready','bootstrap'].every(k=>required.includes(k))&&
+  Object.keys(statusFields).length===1&&Object.hasOwn(statusFields,'connector_name');
 }
 export function connectorNameFromConfig(raw){
  if(typeof raw!=='string'||!(/^[a-z][a-z0-9_-]{0,62}$/).test(raw))throw Error('Expected an AI connector name from deployment.json.');
@@ -98,30 +100,19 @@ async function userWait(sid,message){
 // installed Official action before touching an AI account, even when the
 // caller supplied the platform through the menu or the website selector.
 async function requireOfficialSetupAction(platform){
- const action=await cli(['platform','profile',platform,'setup_neo']);
- if(action?.platform!==platform||action?.name!=='setup-neo'||action?.source!=='Official')
-  throw Error('Selected platform does not have an installed Official setup-neo Action.');
-}
-async function readAudit(file){
- const folder=path.dirname(file),base=path.basename(file);
- const entries=(await fs.readdir(folder).catch(()=>[])).filter(n=>n.startsWith(base+'.')||n.startsWith('tool-calls-')).sort().slice(-2);
- let lines=[];
- for(const f of [...entries.map(n=>path.join(folder,n)),file]){
-  try{
-   const st=await fs.stat(f);if(!st.isFile()||st.size>12*1024*1024)continue;
-   lines.push(...(await fs.readFile(f,'utf8')).split('\n'));
-  }catch{}
- }
- return lines;
+ const setup=await cli(['platform','profile',platform,'setup-neo']);
+ const status=await cli(['platform','profile',platform,'status-neo']);
+ if(!supportsPilot(setup,status,platform))
+  throw Error('The installed Official Actions do not yet support the Neo Pilot contract. Update the WebHelm Action pack.');
+ return setup;
 }
 async function main(){
- const publicEndpoint=endpoint(process.argv[2]),audit=process.argv[3];
- if(!audit||!path.isAbsolute(audit))throw Error('Local audit path required.');
+ const publicEndpoint=endpoint(process.argv[2]);
  dir=await fs.mkdtemp(path.join(os.tmpdir(),'neo-connect-ai-'));await fs.chmod(dir,0o700);
  let sid;
  try{
-  const requested=requestedPlatform(process.argv[5]);
-  if(requested)await requireOfficialSetupAction(requested);
+  const requested=requestedPlatform(process.argv[4]);
+  let setup=requested?await requireOfficialSetupAction(requested):null;
   const started=await cli(['session','start','--url',setupStartURL(requested)]);
   sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
   await browser(sid,'await activate_tab(); console.log(await page_info());');
@@ -134,71 +125,39 @@ async function main(){
     if(!platform){await cli(['session','heartbeat',sid]);await pause(1000);}
    }
    if(!platform)throw Error('No AI platform selected.');
-   await requireOfficialSetupAction(platform);
+   setup=await requireOfficialSetupAction(platform);
    await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
   }
-  const connectorName=connectorNameFromConfig(process.argv[4]);
+  const connectorName=connectorNameFromConfig(process.argv[3]);
   const config=path.join(dir,'config.json');
-  let result,manualHandoffs=0;
+  let result;
   for(let turn=0;turn<8;turn++){
-   // Mint only a provider-bound single-use 120-second voucher in the native
-   // trusted process. The action receives a pathname, never token contents.
+   // Only mint a provider-bound voucher when the installed Action declares
+   // this input. The Action receives a pathname, never credential contents.
    let inputFile=null;
-   if(platform==='claude'||platform==='grok')
-     inputFile=await prepareSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
-   await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
-     ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
-   let response;
-   try { response=await cli(['platform','run',platform,'setup_neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],345000); }
-   catch {
+   if(Object.hasOwn(setup.fields,'security_input_file')){
+    inputFile=await prepareSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+   }
+   try {
+    await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
+      ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
+    const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],345000);
+    result=response.result?.value??response.value;
+    if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
+    result=validateSetupReceipt(result,connectorName);
+   } finally {
     if(inputFile)await fs.rm(inputFile,{force:true}).catch(()=>{});
-    if(++manualHandoffs>1)throw Error('Connector setup could not be recovered. Check the platform permissions and Neo setup model authorization.');
-    await userWait(sid,'Automatic setup could not finish. In this tab, create or verify the private connector named '+connectorName+' using OAuth and '+publicEndpoint+'. Do not duplicate or replace an existing connector. Complete any required login/authorization, then click Resume.');
-    continue;
    }
-   // An uncertain Action result is never a reason to reuse a voucher.
-   if(inputFile)await fs.rm(inputFile,{force:true}).catch(()=>{});
-   result=response.result?.value??response.value;
-   if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
-   if(result?.status==='unsupported')throw Error(result.message);
-   if(result?.status==='probe_required'){
-    // New Official setup-neo Actions can request a one-time review of an
-    // existing connector's URL. The old Neo.app contract still sees the
-    // same probe_required receipt and remains backward compatible.
-    if(requiresURLReviewBeforeProbe(result))await userWait(sid,result.message);
-    break;
-   }
-   if(result?.status==='verified'){
-     console.log(JSON.stringify({status:'verified',platform}));
-     return;
-   }
-   if(result?.status!=='waiting_user')throw Error('Unexpected setup Action receipt.');
-   if(result.phase==='authorization'&&(platform==='claude'||platform==='grok')){
-     // A connector may create an OAuth page in one Action invocation; the
-     // next invocation resumes it using a fresh one-time security input.
-     continue;
-   }
-   await userWait(sid,result.message);
-   if(needsFinalProbeAfterHandoff(result)){
-    result={status:'probe_required',phase:'probe'};
-    break;
-   }
-  }
-  if(result?.status!=='probe_required')throw Error('Connector setup did not reach verification.');
-  const marker='NEO_SETUP_'+randomBytes(16).toString('hex');
-  const command='neo bootstrap && printf "\\n%s\\n" '+marker;
-  const prompt='Use my private Neo connector. Call the Neo shell tool with command=exec and args.command exactly: '+command+'. Read the real bootstrap result. Do not simulate this call.';
-  await browser(sid,'await goto_url('+JSON.stringify(setupStartURL(platform))+'); console.log(await page_info());');
-  await userWait(sid,'Select the '+connectorName+' connector in this chat, send the following verification message, and click Resume after its actual tool call completes:\n'+prompt);
-  const deadline=Date.now()+30000;
-  while(Date.now()<deadline){
-   if(hasProbe(await readAudit(audit),command)){
-    console.log(JSON.stringify({status:'verified',platform}));
+   if(result.status!=='waiting_user'){
+    // Never synthesize success, run a second verification conversation or
+    // retry an ambiguous write. The Action owns status-neo and bootstrap.
+    console.log(JSON.stringify({status:result.status,platform,connector_name:connectorName,
+      mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message}));
     return;
    }
-   await pause(2000);
+   await userWait(sid,result.message);
   }
-  throw Error('No matching successful remote Neo tool call was observed. Connection is not verified.');
+  throw Error('Connector setup did not finish after the authorized handoffs.');
  }finally{
   if(sid)try{await cli(['session','stop',sid],65000)}catch{}
   await fs.rm(dir,{recursive:true,force:true});

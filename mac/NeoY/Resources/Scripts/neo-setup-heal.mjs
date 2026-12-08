@@ -10,7 +10,7 @@ const allowed=new Set(['chatgpt','grok','claude','gemini','z']);
 async function main(){
  const composed=setupPromptContext(process.argv.slice(2));
  const p=composed.payload;
- if(p.protocol!=='webhelm.healagent.v1'||!['setup_neo','setup-neo','neo_setup','neo-setup'].includes(p.action)||!allowed.has(p.platform)||p.session_id!==process.env.WEBHELM_HEALAGENT_SESSION_ID||!path.isAbsolute(p.cli))throw Error('Neo setup healer accepts only a borrowed setup_neo Session');
+ if(p.protocol!=='webhelm.healagent.v1'||p.action!=='setup-neo'||!allowed.has(p.platform)||p.session_id!==process.env.WEBHELM_HEALAGENT_SESSION_ID||!path.isAbsolute(p.cli))throw Error('Neo setup healer accepts only a borrowed setup-neo Session');
  const endpoint=new URL(p.input.endpoint);
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||endpoint.pathname!=='/mcp'||endpoint.port)throw Error('Invalid setup endpoint');
  // Obtain a setup-only lease. No user API key or shared owner token.

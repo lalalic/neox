@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setupHealagentTemplate,requestedPlatform,setupStartURL,selectedPlatform,hasProbe,connectorNameFromConfig,needsFinalProbeAfterHandoff,requiresURLReviewBeforeProbe} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
+import {setupHealagentTemplate,requestedPlatform,setupStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('menu directly selects exact declared platform without a second selection page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z']){
   assert.equal(requestedPlatform(p),p);
@@ -20,17 +23,25 @@ test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);
 });
-test('probe needs exact remote start and successful terminal receipt',()=>{
- const command='neo bootstrap && printf TOKEN';
- const start={tool:'shell',provenance:{origin:'remote'},phase:'started',call_id:'a',input:{command:'exec',args:{command}}};
- const end={tool:'shell',provenance:{origin:'remote'},phase:'terminal',call_id:'a',status:'succeeded',exit_code:0};
- const check=(...args)=>hasProbe(args.map(x=>JSON.stringify(x)),command);
- assert.equal(check(start,end),true);
- assert.equal(check(start),false);
- assert.equal(check(end),false);
- assert.equal(check({...start,provenance:{origin:'local'}},end),false);
- assert.equal(check(start,{...end,status:'warning',exit_code:1}),false);
- assert.equal(check(start,{...end,call_id:'b'}),false);
+test('only the new typed setup receipt can establish readiness',()=>{
+ const ready={status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'configured'};
+ assert.deepEqual(validateSetupReceipt(ready,'neo'),ready);
+ assert.equal(validateSetupReceipt({...ready,bootstrap:'unsupported'},'neo').mcp_ready,true);
+ assert.equal(validateSetupReceipt({...ready,status:'failed',bootstrap:'failed',message:'Bootstrap failed'},'neo').mcp_ready,true);
+ for(const bad of [
+  {status:'verified'}, {...ready,connector_name:'other'}, {...ready,mcp_ready:false},
+  {...ready,bootstrap:'pending'}, {...ready,mcp_ready:'true'},
+  {...ready,status:'waiting_user'}, {...ready,status:'probe_required'}
+ ])assert.throws(()=>validateSetupReceipt(bad,'neo'));
+});
+test('profile checks reject the legacy ABI and untrusted Actions',()=>{
+ const setup={platform:'claude',name:'setup-neo',source:'Official',fields:{endpoint:{},connector_name:{}},output:{required:['status','connector_name','mcp_ready','bootstrap']}};
+ const status={platform:'claude',name:'status-neo',source:'Official',fields:{connector_name:{}}};
+ assert.equal(supportsPilot(setup,status,'claude'),true);
+ assert.equal(supportsPilot(setup,{...status,fields:{connector_name:{},endpoint:{}}},'claude'),false);
+ assert.equal(supportsPilot({...setup,source:'Local'},status,'claude'),false);
+ assert.equal(supportsPilot({...setup,name:'setup_neo'},status,'claude'),false);
+ assert.equal(supportsPilot({...setup,output:{required:['status','message']}},status,'claude'),false);
 });
 
 
@@ -86,22 +97,6 @@ test('native read canonicalizes Skill paths and rejects escape, non-docs and unr
  }finally{await fs.rm(d,{recursive:true,force:true})}
 });
 
-test('current Official Action requests URL review without changing binary status',()=>{
- assert.equal(requiresURLReviewBeforeProbe({status:'probe_required',phase:'probe',url_review_required:true,message:'Update MCP URL'}),true);
- for(const value of [
-  {status:'probe_required',phase:'probe'},
-  {status:'probe_required',phase:'probe',url_review_required:false,message:'old'},
-  {status:'waiting_user',phase:'connector',url_review_required:true,message:'old'},
-  null])assert.equal(requiresURLReviewBeforeProbe(value),false);
-});
-test('updated MCP URL handoff still requires actual remote tool proof',()=>{
- assert.equal(needsFinalProbeAfterHandoff({status:'waiting_user',phase:'connector'}),true);
- for(const result of [
-  {status:'waiting_user',phase:'authorization'},
-  {status:'probe_required',phase:'probe'},
-  {status:'unsupported',phase:'unsupported'},
-  undefined])assert.equal(needsFinalProbeAfterHandoff(result),false);
-});
 test('AI connector name is a validated configuration input, not hardcoded',()=>{
  for(const name of ['neo','neo-new','neo_dev'])assert.equal(connectorNameFromConfig(name),name);
  for(const name of ['',undefined,'Neo',' bad','neo/new','a'.repeat(64)])assert.throws(()=>connectorNameFromConfig(name));
@@ -112,7 +107,7 @@ test('Neo setup accepts composed HealAgent prompts and minimizes model context',
  const config=setupHealagentTemplate('/path with spaces/node','/path/adapter.mjs');
  assert.match(config.template,/--system-prompt "\{system_prompt\}"/);
  assert.match(config.template,/--user-prompt "\{user_prompt\}"/);
- const payload={protocol:'webhelm.healagent.v1',instructions:'Use the existing Session.',input:{endpoint:'https://neo.example/mcp',connector_name:'neo'},platform:'chatgpt',action:'neo_setup',metadata:{output:{type:'object'}},source:'PRIVATE_SOURCE',logs:['PRIVATE_LOG']};
+ const payload={protocol:'webhelm.healagent.v1',instructions:'Use the existing Session.',input:{endpoint:'https://neo.example/mcp',connector_name:'neo'},platform:'chatgpt',action:'setup-neo',metadata:{output:{type:'object'}},source:'PRIVATE_SOURCE',logs:['PRIVATE_LOG']};
  const system='Mandatory WebHelm HealAgent contract: '+payload.instructions;
  const user=config.instructions+'\n\nCurrent Action context (JSON):\n'+JSON.stringify(payload);
  const result=setupPromptContext(['--system-prompt',system,'--user-prompt',user]);
@@ -123,4 +118,43 @@ test('Neo setup accepts composed HealAgent prompts and minimizes model context',
  assert.doesNotMatch(result.contextText,/PRIVATE_SOURCE|PRIVATE_LOG/);
  assert.throws(()=>setupPromptContext(['--system-prompt','custom only','--user-prompt',user]));
  assert.throws(()=>setupPromptContext(['--system-prompt',system,'--user-prompt','invalid']));
+});
+
+test('coordinator uses canonical setup Action and never launches its own probe',async()=>{
+ const d=await fs.mkdtemp(path.join(os.tmpdir(),'neo-coordinator-test-'));
+ try{
+  const fake=path.join(d,'webhelm.mjs'),log=path.join(d,'calls.jsonl');
+  await fs.writeFile(fake,`#!/usr/bin/env node
+import fs from 'node:fs';
+const a=process.argv.slice(2),mode=process.env.FIXTURE_MODE;
+fs.appendFileSync(process.env.FIXTURE_LOG,JSON.stringify(a)+'\\n');
+let result;
+if(a[0]==='platform'&&a[1]==='profile'){
+ const name=a[3];
+ result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['status','connector_name','mcp_ready','bootstrap']}};
+}else if(a[0]==='session'&&a[1]==='start')result={session_id:'fixture-session'};
+else if(a[0]==='session'&&a[1]==='exec')result={stdout:'{"url":"https://chatgpt.com/"}'};
+else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
+else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
+ const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
+ if(JSON.stringify(config)!==JSON.stringify({endpoint:'https://neo.example/mcp',connector_name:'neo'}))process.exit(9);
+ result={result:{value:mode==='bad-receipt'?{status:'verified'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
+}else process.exit(8);
+console.log(JSON.stringify(result));
+`,{mode:0o700});
+  const script=fileURLToPath(new URL('../../Resources/Scripts/neo-connect-ai.mjs',import.meta.url));
+  const run=async mode=>{
+   await fs.writeFile(log,'');
+   const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log};
+   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt'],{env});
+  };
+  const calls=async()=> (await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
+  const good=await run('ready');
+  assert.deepEqual(JSON.parse(good.stdout),{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'});
+  assert.deepEqual((await calls()).map(a=>a.slice(0,2).join(' ')),['platform profile','platform profile','session start','session exec','platform run','session stop']);
+  await assert.rejects(run('legacy'),/do not yet support/);
+  assert.equal((await calls()).length,2);
+  await assert.rejects(run('bad-receipt'),/incompatible receipt/);
+  assert.equal((await calls()).at(-1)[1],'stop');
+ }finally{await fs.rm(d,{recursive:true,force:true});}
 });

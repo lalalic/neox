@@ -23,6 +23,16 @@ final class NeoAIPlatformCatalogTests: XCTestCase {
         XCTAssertEqual(result, [NeoAIPlatform(id: "next_ai", title: "Next AI")])
     }
 
+    func testPilotContractRequiresOfficialConnectorOnlyStatusAndTypedSetup() {
+        let setup = Data(#"{"platform":"claude","name":"setup-neo","source":"Official","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}}"#.utf8)
+        let status = Data(#"{"platform":"claude","name":"status-neo","source":"Official","fields":{"connector_name":{}}}"#.utf8)
+        let legacy = Data(#"{"platform":"claude","name":"status-neo","source":"Official","fields":{"connector_name":{},"endpoint":{}}}"#.utf8)
+        XCTAssertTrue(NeoConnectAI.supportsPilot(setup, status, platform: "claude"))
+        XCTAssertFalse(NeoConnectAI.supportsPilot(setup, legacy, platform: "claude"))
+        XCTAssertFalse(NeoConnectAI.supportsPilot(setup, status, platform: "grok"))
+        XCTAssertFalse(NeoConnectAI.supportsPilot(status, status, platform: "claude"))
+    }
+
     func testRejectsMalformedOrUnsafeIdentifiers() throws {
         for value in ["", "", "bad name", "../../etc", "__proto__", "https://x.com", String(repeating: "a", count: 64)] {
             XCTAssertFalse(NeoAIPlatform.validID(value))

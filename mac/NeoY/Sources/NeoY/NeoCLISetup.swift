@@ -325,7 +325,7 @@ enum NeoCLISetup {
         // active user tabs; setup runs only if the first health probe fails.
         if let result = try? run(["ensure"]), webhelmEnsureSucceeded(result) {
             // Recovered or healthy installations still need the signed Official
-            // Actions; Connect your AI invokes the setup_neo Action from this pack.
+            // Actions; Connect your AI invokes the setup-neo Action from this pack.
         } else {
             _ = try run(["setup"])
             guard webhelmEnsureSucceeded(try run(["ensure"])) else {
