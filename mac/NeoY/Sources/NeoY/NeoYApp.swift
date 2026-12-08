@@ -79,8 +79,13 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Neo.app retains the local readiness, remote MCP consent and WebHelm
     /// session ownership; the website never receives local credentials.
     @objc private func connectNeoViaWebsiteFromMenu(_ sender: NSMenuItem) {
+        if setupModel.isConnectingAI {
+            setupModel.cancelAIConnection()
+            sender.title = "Cancelling Neo connection…"
+            return
+        }
         guard !setupModel.isBusy else { return }
-        sender.title = "Connecting Neo…"
+        sender.title = "Cancel Neo connection…"
         setupModel.connectAI { message, needsAttention in
             sender.title = "Connect Neo to…"
             guard needsAttention else { return }

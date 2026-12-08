@@ -174,7 +174,7 @@ console.log(JSON.stringify(result));
   const script=fileURLToPath(new URL('../../Resources/Scripts/neo-connect-ai.mjs',import.meta.url));
   const run=async mode=>{
    await fs.writeFile(log,'');
-   const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log};
+   const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log,NEO_SETUP_STATE_DIR:path.join(d,'state-'+mode)};
    const catalogFile=path.join(d,'native-catalog.json');
    await fs.writeFile(catalogFile,JSON.stringify({version:1,platforms:[
      {id:'chatgpt',title:'ChatGPT',connected:false}
@@ -183,7 +183,9 @@ console.log(JSON.stringify(result));
   };
   const calls=async()=> (await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   const good=await run('ready');
-  assert.deepEqual(JSON.parse(good.stdout),{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'});
+  const {run_id,...receipt}=JSON.parse(good.stdout);
+  assert.match(run_id,/^[a-f0-9]{32}$/);
+  assert.deepEqual(receipt,{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'});
   const invoked=(await calls()).map(a=>a.slice(0,2).join(' '));
   assert.equal(invoked[0],'platform profile');
   assert.equal(invoked[1],'platform profile');
@@ -197,4 +199,40 @@ console.log(JSON.stringify(result));
   await assert.rejects(run('bad-receipt'),/incompatible receipt/);
   assert.equal((await calls()).at(-1)[1],'stop');
  }finally{await fs.rm(d,{recursive:true,force:true});}
+});
+
+import {managedSetup,acknowledgeSetup} from '../../Resources/Scripts/neo-connect-ai.mjs';
+test('one coordinator, concurrent reattach and durable receipt acknowledgement',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'neo-managed-test-'));
+ try{
+  let starts=0,finish;
+  const done=new Promise(r=>finish=r);
+  const args={root,endpoint:'https://neo.example/mcp',name:'neo',requested:'chatgpt',
+    run:async()=>{starts++;await done;return {status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'configured'}}};
+  const first=managedSetup(args);
+  while(!starts)await new Promise(r=>setTimeout(r,10));
+  const second=managedSetup({...args,run:async()=>assert.fail('duplicate setup')});
+  finish();
+  const a=await first,b=await second;
+  assert.deepEqual(a,b);assert.equal(starts,1);
+  const recovered=await managedSetup({...args,run:async()=>assert.fail('receipt replay only')});
+  assert.deepEqual(recovered,a);
+  assert.equal(await acknowledgeSetup(a.run_id,{root}),true);
+  assert.equal(await acknowledgeSetup(a.run_id,{root}),false);
+ }finally{await fs.rm(root,{recursive:true,force:true})}
+});
+test('cancel signals the original run without a second Action',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'neo-cancel-test-'));
+ try{
+  let started=false;
+  const controller=new AbortController();
+  const p=managedSetup({root,endpoint:'https://neo.example/mcp',name:'neo',signal:controller.signal,run:async signal=>{
+    started=true;
+    await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
+  }});
+  while(!started)await new Promise(r=>setTimeout(r,10));
+  controller.abort();
+  await assert.rejects(p,/cancelled/);
+  assert.equal(await fs.stat(path.join(root,'active.json')).catch(()=>null),null);
+ }finally{await fs.rm(root,{recursive:true,force:true})}
 });

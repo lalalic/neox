@@ -57,3 +57,23 @@ test('Neo.app refuses unsafe local credentials and mismatched response',async()=
       expires_at:new Date(Date.now()+110000).toISOString()})})}));
  }finally{await f.clean()}
 });
+
+import {deferredSetupSecurityInput} from '../../Resources/Scripts/neo-setup-security-input.mjs';
+test('deferred OAuth input is minted only on exact non-secret request and cleaned',async()=>{
+ const f=await fixture();let lease,calls=0;
+ try{
+  lease=await deferredSetupSecurityInput({
+   provider:'claude',endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
+   http:async()=>{calls++;return {status:200,json:async()=>({provider:'claude',secret:'synthetic-deferred-voucher-123456789',expires_at:new Date(Date.now()+110000).toISOString()})}}});
+  await new Promise(r=>setTimeout(r,300));
+  assert.equal(calls,0);
+  await assert.rejects(fs.stat(lease.path),{code:'ENOENT'});
+  await fs.writeFile(lease.path+'.request','',{flag:'wx',mode:0o600});
+  let data=null;
+  for(let i=0;i<40&&!data;i++){await new Promise(r=>setTimeout(r,50));data=await fs.readFile(lease.path,'utf8').catch(()=>null)}
+  assert.ok(data);assert.equal(calls,1);
+  assert.equal(JSON.parse(data).session_id,'c381a4fadd21e7bd');
+  await lease.close();await assert.rejects(fs.stat(lease.path),{code:'ENOENT'});
+  await assert.rejects(fs.stat(lease.path+'.request'),{code:'ENOENT'});
+ }finally{await lease?.close().catch(()=>{});await f.clean()}
+});

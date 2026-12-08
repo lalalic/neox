@@ -16,6 +16,7 @@ enum NeoConnectAI {
         ]) { _, configured in configured }
         var lastIssue = "Neo.app required Skills are still being installed"
         for attempt in 0..<60 {
+            try Task.checkCancellation()
             do {
                 guard NeoCLISetup.cliPath() != nil,
                       FileManager.default.isExecutableFile(atPath: webhelm.path) else {
@@ -85,6 +86,7 @@ enum NeoConnectAI {
         // Wait for the existing tunnel to publish its public HTTPS address.
         var endpoint: String?
         for _ in 0..<120 {
+            try Task.checkCancellation()
             let settings = NeoYDeploymentSettingsStore.load()
             guard settings.tunnelMode != .off,
                   requiredRemoteTools.isSubset(of: settings.enabledRemoteTools) else {
@@ -107,6 +109,7 @@ enum NeoConnectAI {
         var verificationError: Error = failure("Public MCP endpoint is not reachable")
         var verified = false
         for attempt in 0..<20 {
+            try Task.checkCancellation()
             do {
                 try await verifyPublicMCP(endpoint)
                 verified = true
@@ -143,8 +146,7 @@ enum NeoConnectAI {
             throw failure("Could not prepare the platform catalog.")
         }
         defer { try? FileManager.default.removeItem(at: catalogFile) }
-        let output = try NeoCLISetup.runCLI(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
+        let output = try await runCoordinator(
             arguments: ["node", resource.path, endpoint, connectorName,
                         platform?.id ?? "", catalogFile.path],
             environment: env
@@ -152,6 +154,8 @@ enum NeoConnectAI {
         guard output.status == 0,
               let data = output.stdout.data(using: .utf8),
               let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let runID = receipt["run_id"] as? String,
+              runID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
               let setupStatus = receipt["status"] as? String,
               ["ready", "failed", "probe_required", "unsupported"].contains(setupStatus),
               receipt["connector_name"] as? String == connectorName,
@@ -178,12 +182,65 @@ enum NeoConnectAI {
             try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
                 connectorName: connectorName)
         }
+        // The durable receipt remains recoverable until native validation
+        // and persistence have completed. A failed acknowledgement is safe:
+        // a later launch will replay the same receipt, not another Action.
+        _ = try? await runCoordinator(arguments: ["node", resource.path, "--ack", runID],
+                                      environment: env)
         let detail = receipt["message"] as? String ?? ""
         if setupStatus == "ready" {
             return Outcome(message: "Neo connection verified: \(connectedPlatform). Orchestrator bootstrap: \(bootstrap).", needsAttention: false)
         }
         return Outcome(message: "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)", needsAttention: true)
 
+    }
+
+    /// File-backed child output survives a native UI restart without a
+    /// broken stdout pipe. No Swift thread is blocked waiting for Node.
+    private static func runCoordinator(arguments: [String], environment: [String: String]) async throws
+        -> (stdout: String, stderr: String, status: Int32) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-connect-child-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                               attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stdoutURL = directory.appendingPathComponent("out")
+        let stderrURL = directory.appendingPathComponent("err")
+        for url in [stdoutURL, stderrURL] {
+            guard FileManager.default.createFile(atPath: url.path, contents: nil,
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw failure("Unable to capture setup coordinator result.")
+            }
+        }
+        let out = try FileHandle(forWritingTo: stdoutURL)
+        let err = try FileHandle(forWritingTo: stderrURL)
+        defer { try? out.close(); try? err.close() }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        child.arguments = arguments
+        child.environment = environment
+        child.standardOutput = out
+        child.standardError = err
+        let status: Int32 = try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                child.terminationHandler = { process in
+                    continuation.resume(returning: process.terminationStatus)
+                }
+                do {
+                    try child.run()
+                    if Task.isCancelled && child.isRunning { child.terminate() }
+                } catch {
+                    child.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        }, onCancel: {
+            if child.isRunning { child.terminate() }
+        })
+        try Task.checkCancellation()
+        return (try String(contentsOf: stdoutURL, encoding: .utf8),
+                try String(contentsOf: stderrURL, encoding: .utf8), status)
     }
 
     static func supportsPilot(_ setupData: Data, _ statusData: Data, platform: String) -> Bool {

@@ -17,7 +17,7 @@ const privateStat=st=>st.isFile()&&!st.isSymbolicLink()&&(st.mode&0o077)===0
 
 export async function prepareSetupSecurityInput({
   provider,endpoint,sessionId,
-  home=os.homedir(),http=fetch,now=Date.now()
+  home=os.homedir(),http=fetch,now=Date.now(),destination=null
 }){
   if(!Object.hasOwn(CALLBACKS,provider)||!/^https:\/\/[a-z0-9.-]+\/mcp$/.test(endpoint)
      ||typeof sessionId!=='string'||!/^[-a-f0-9]{8,64}$/.test(sessionId))throw fail();
@@ -57,16 +57,55 @@ export async function prepareSetupSecurityInput({
   const ds=await fs.lstat(dir);
   if(!ds.isDirectory()||ds.isSymbolicLink()||(ds.mode&0o077)!==0
     ||(typeof process.getuid==='function'&&ds.uid!==process.getuid()))throw fail();
-  const dest=path.join(dir,'neo-'+randomBytes(16).toString('hex')+'.json');
+  const dest=destination??path.join(dir,'neo-'+randomBytes(16).toString('hex')+'.json');
+  if(path.dirname(dest)!==dir||!/^neo-(?:deferred-)?[a-f0-9]{32}\.json$/.test(path.basename(dest)))throw fail();
+  const temp=dest+'.tmp-'+randomBytes(8).toString('hex');
   const document={
     version:1,purpose:'oauth_authorization',origin:new URL(endpoint).origin,
     path:'/authorize',redirect_uri:CALLBACKS[provider],
     fields:{token:data.secret},expires_at:data.expires_at,
     session_id:sessionId,delete_after_use:true
   };
-  const f=await fs.open(dest,'wx',0o600);
-  try{await f.writeFile(JSON.stringify(document));await f.sync()}
-  catch(e){await fs.unlink(dest).catch(()=>{});throw e}
-  finally{await f.close()}
+  const f=await fs.open(temp,'wx',0o600);
+  try{
+    await f.writeFile(JSON.stringify(document));await f.sync();
+    await f.close();
+    // Atomic publication without replacing any existing file.
+    await fs.link(temp,dest);
+  }finally{
+    await f.close().catch(()=>{});
+    await fs.unlink(temp).catch(()=>{});
+  }
   return dest;
+}
+
+// Coordinator owns secret issuance. The Action can request a voucher only
+// through this unpredictable, per-run path, after inspecting the exact OAuth
+// origin/callback. No voucher exists during the interactive login wait.
+export async function deferredSetupSecurityInput(options){
+  const home=options.home??os.homedir(),dir=path.join(home,'.local','webhelm','security-inputs');
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const ds=await fs.lstat(dir);
+  if(!ds.isDirectory()||ds.isSymbolicLink()||(ds.mode&0o077)!==0
+     ||(typeof process.getuid==='function'&&ds.uid!==process.getuid()))throw fail();
+  const dest=path.join(dir,'neo-deferred-'+randomBytes(16).toString('hex')+'.json');
+  const request=dest+'.request',failed=dest+'.failed';
+  let issued=false,busy=null,closed=false;
+  const timer=setInterval(()=>{
+    if(closed||issued||busy)return;
+    busy=(async()=>{
+      let marker;
+      try{marker=await fs.lstat(request)}catch(error){if(error.code==='ENOENT')return;throw error}
+      issued=true;
+      if(!privateStat(marker)||marker.size!==0)throw fail();
+      await prepareSetupSecurityInput({...options,now:Date.now(),destination:dest});
+    })().catch(async()=>{
+      issued=true;
+      await fs.writeFile(failed,'',{flag:'wx',mode:0o600}).catch(()=>{});
+    }).finally(()=>{busy=null});
+  },250);
+  return {path:dest,async close(){
+    closed=true;clearInterval(timer);await busy;
+    for(const p of [dest,request,failed])await fs.rm(p,{force:true});
+  }};
 }

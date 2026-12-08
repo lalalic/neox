@@ -4,7 +4,7 @@ Neo.app owns local installation and Remote MCP authorization. The Connect Neo to
 
 ## Neo.app-owned dynamic setup catalog
 
-Neo.app has one Connect Neo to… menu entry, which does not open the native Setup window. Setup uses the same configuration view on macOS 11 and newer, with availability guards for visual controls. While preparing local services, the menu shows Connecting Neo…; after readiness, the browser shows the platform catalog and progress. Native dialogs are reserved for required consent and unresolved connection results. It checks local readiness and the
+Neo.app has one Connect Neo to… menu entry, which does not open the native Setup window. Setup uses the same configuration view on macOS 11 and newer, with availability guards for visual controls. While a connection is in progress, the menu can cancel it; the browser shows the platform catalog and progress. Native dialogs are reserved for required consent and unresolved connection results. It checks local readiness and the
 approved Remote MCP endpoint, discovers installed Official setup-neo and
 status-neo Actions with the full Pilot contract, and loads per-platform
 verification flags bound to the exact current MCP URL and connector name.
@@ -65,3 +65,22 @@ public OAuth resource metadata matches that endpoint and its issuer. Quick
 Tunnels are temporary and lack Cloudflare SSE/uptime guarantees.
 
 The setup Heal Agent uses the WebHelm runtime-owned system prompt and a single extra instructions field. The scoped adapter reads only relevant Skill documentation and runs WebHelm code on the borrowed Session. Raw logs and source remain local.
+
+## Interactive login and independent coordinator
+
+The signed-in gate stays inside the same Official setup-neo Action and Session.
+The generic WebHelm progress overlay is refreshed on navigation and can cancel
+login. A ten-minute login budget sits within a fifteen-minute Action deadline;
+other Actions retain their existing defaults. Login does not invoke ask-user
+or HealAgent. Explicit OAuth/consent handoffs still use their existing contract.
+The coordinator defers Claude/Grok voucher issuance until the exact authorized
+OAuth origin and callback have been inspected; the existing expiry and
+secure_fill validation remain unchanged.
+
+Neo.app launches the coordinator as an asynchronous child with file-backed
+output. A private, exclusive run record and terminal receipt are bound to the
+endpoint and connector identity. Reopening Connect Neo after a native restart
+reattaches to the original coordinator, or replays its unacknowledged receipt;
+only native readback/persistence acknowledges the result. No new Relay Job
+or permanent daemon is introduced. If the coordinator itself died without a
+receipt, report interruption and require a fresh readback, not a blind retry.

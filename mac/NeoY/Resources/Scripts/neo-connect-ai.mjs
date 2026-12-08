@@ -1,11 +1,12 @@
 // Local-only setup coordinator. WebHelm owns all browser state.
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {prepareSetupSecurityInput} from './neo-setup-security-input.mjs';
+import {deferredSetupSecurityInput} from './neo-setup-security-input.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {randomBytes,createHash} from 'node:crypto';
 const exec=promisify(execFile);
 const here=path.dirname(fileURLToPath(import.meta.url));
 const homes={
@@ -112,8 +113,9 @@ export function connectorNameFromConfig(raw){
 }
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const webhelm=process.env.NEO_SETUP_WEBHELM_BIN||path.join(os.homedir(),'.local/bin/webhelm');
-async function cli(args,timeout=45000){
- const {stdout}=await exec(webhelm,args,{timeout,maxBuffer:1024*1024});
+let setupSignal;
+async function cli(args,timeout=45000,{cleanup=false}={}){
+ const {stdout}=await exec(webhelm,args,{timeout,maxBuffer:1024*1024,...(!cleanup&&setupSignal?{signal:setupSignal}:{})});
  const result=JSON.parse(stdout);
  if(result.ok===false||result.result?.ok===false)throw Error('WebHelm command failed: '+args.slice(0,2).join(' '));
  return result;
@@ -161,6 +163,7 @@ async function requireOfficialSetupAction(platform){
  return setup;
 }
 async function main(){
+ setupSignal?.throwIfAborted();
  const publicEndpoint=endpoint(process.argv[2]);
  dir=await fs.mkdtemp(path.join(os.tmpdir(),'neo-connect-ai-'));await fs.chmod(dir,0o700);
  let sid;
@@ -173,8 +176,9 @@ async function main(){
   if(requested&&!platforms.some(item=>item.id===requested))
     throw Error('This platform has no installed Official Neo setup Action.');
   let setup=requested?await requireOfficialSetupAction(requested):null;
-  const started=await cli(['session','start','--url',setupStartURL(requested)]);
+  const started=await cli(['session','start','--url',setupStartURL(requested)],90000,{cleanup:true});
   sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
+  setupSignal?.throwIfAborted();
   await browser(sid,'await activate_tab(); console.log(await page_info());');
   await showSetupCatalog(sid,platforms,{selected:requested,
     phase:requested?'connecting':'select'});
@@ -205,19 +209,20 @@ async function main(){
   for(let turn=0;turn<8;turn++){
    // Only mint a provider-bound voucher when the installed Action declares
    // this input. The Action receives a pathname, never credential contents.
-   let inputFile=null;
+   let inputFile=null,securityInput=null;
    if(Object.hasOwn(setup.fields,'security_input_file')){
-    inputFile=await prepareSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+    securityInput=await deferredSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+    inputFile=securityInput.path;
    }
    try {
     await fs.writeFile(config,JSON.stringify({endpoint:publicEndpoint,connector_name:connectorName,
       ...(inputFile?{security_input_file:inputFile}:{})}),{mode:0o600});
-    const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],345000);
+    const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--timeout-ms','900000','--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],1050000);
     result=response.result?.value??response.value;
     if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
     result=validateSetupReceipt(result,connectorName);
    } finally {
-    if(inputFile)await fs.rm(inputFile,{force:true}).catch(()=>{});
+    if(securityInput)await securityInput.close();
    }
    if(result.status!=='waiting_user'){
     // Never synthesize success, run a second verification conversation or
@@ -237,16 +242,164 @@ async function main(){
       // Never turn a real successful Action into failure over optional UI.
       console.error('Neo Setup status page unavailable: '+String(error?.message||error));
     }
-    console.log(JSON.stringify({status:result.status,platform,connector_name:connectorName,
-      mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message}));
-    return;
+    return {status:result.status,platform,connector_name:connectorName,
+      mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message};
    }
    await userWait(sid,result.message);
   }
   throw Error('Connector setup did not finish after the authorized handoffs.');
  }finally{
-  if(sid)try{await cli(['session','stop',sid],65000)}catch{}
+  if(sid)try{await cli(['session','stop',sid],65000,{cleanup:true})}catch{}
   await fs.rm(dir,{recursive:true,force:true});
  }
 }
-if(process.argv[1]===fileURLToPath(import.meta.url))main().catch(e=>{console.error(String(e.message));process.exitCode=1});
+
+
+// An independent coordinator owns one local run at a time. The record contains
+// only identity hashes, process identity and a terminal typed receipt, never
+// operator secrets, OAuth files or provider account information.
+const stateRoot=()=>process.env.NEO_SETUP_STATE_DIR||
+  path.join(os.homedir(),'.neo','data','app','ai-setup-coordinator');
+const token=()=>randomBytes(16).toString('hex');
+const validRun=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+const identity=(endpoint,name)=>createHash('sha256').update(endpoint+'\n'+name).digest('hex');
+async function privateRoot(root){
+  await fs.mkdir(root,{recursive:true,mode:0o700});
+  const st=await fs.lstat(root);
+  if(!st.isDirectory()||st.isSymbolicLink()||(st.mode&0o077)!==0||
+    (typeof process.getuid==='function'&&st.uid!==process.getuid()))throw Error('Unsafe Neo setup state directory.');
+}
+async function readRecord(file){
+  try{
+    const st=await fs.lstat(file);
+    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o077)!==0||st.size>65536||
+      (typeof process.getuid==='function'&&st.uid!==process.getuid()))throw Error('Unsafe Neo setup state file.');
+    return JSON.parse(await fs.readFile(file,'utf8'));
+  }catch(error){if(error.code==='ENOENT')return null;throw error}
+}
+async function publishRecord(file,value){
+  const temp=file+'.tmp-'+token();
+  try{
+    await fs.writeFile(temp,JSON.stringify(value),{mode:0o600,flag:'wx'});
+    // Atomic, exclusive publication; never overwrite another active run.
+    await fs.link(temp,file);
+  }finally{await fs.rm(temp,{force:true})}
+}
+const alive=pid=>{
+  if(!Number.isSafeInteger(pid)||pid<2)return false;
+  try{process.kill(pid,0);return true}catch(error){return error.code==='EPERM'}
+};
+const activeFile=root=>path.join(root,'active.json');
+const receiptFile=(root,id)=>path.join(root,'receipt-'+id+'.json');
+const cancelFile=(root,id)=>path.join(root,'cancel-'+id);
+async function activeRecord(root){
+  const run=await readRecord(activeFile(root));
+  if(run&&(!validRun(run.run_id)||!Number.isSafeInteger(run.pid)||typeof run.identity!=='string'))
+    throw Error('Invalid Neo setup run record.');
+  return run;
+}
+export async function acknowledgeSetup(runId,{root=stateRoot()}={}){
+  if(!validRun(runId))throw Error('Invalid Neo setup run identity.');
+  await privateRoot(root);
+  // Per-run exclusive claim prevents concurrent acknowledgements from
+  // removing a newly acquired active record.
+  const claim=path.join(root,'ack-'+runId);
+  try{await fs.writeFile(claim,'',{mode:0o600,flag:'wx'})}
+  catch(error){if(error.code==='EEXIST')return false;throw error}
+  try{
+    const active=await activeRecord(root);
+    if(active?.run_id!==runId)return false;
+    await fs.rm(activeFile(root));
+    for(const p of [receiptFile(root,runId),cancelFile(root,runId)])await fs.rm(p,{force:true});
+    return true;
+  }finally{await fs.rm(claim,{force:true})}
+}
+export async function managedSetup({endpoint,name,requested=null,run,root=stateRoot(),signal}){
+  await privateRoot(root);
+  const fingerprint=identity(endpoint,name),controller=new AbortController();
+  let active,owner=false;
+  const proposed={run_id:token(),pid:process.pid,identity:fingerprint,requested};
+  try{await publishRecord(activeFile(root),proposed);active=proposed;owner=true}
+  catch(error){
+    if(error.code!=='EEXIST')throw error;
+    active=await activeRecord(root);
+    if(!active)throw Error('Setup state changed; reopen Connect Neo.');
+    if(active.identity!==fingerprint||
+      (requested&&active.requested&&requested!==active.requested)){
+      // Never reuse evidence across endpoint changes. A completed/dead
+      // old coordinator is safe to retire; a live one retains ownership.
+      if(await readRecord(receiptFile(root,active.run_id))||!alive(active.pid)){
+        await acknowledgeSetup(active.run_id,{root});
+        throw Error('Previous setup used a different connection. Reopen Connect Neo for the new address.');
+      }
+      throw Error('Another Neo setup belongs to a different connection. Cancel or finish it before starting again.');
+    }
+  }
+  const id=active.run_id;
+  const cancel=async()=>{
+    controller.abort();
+    // Only the already identity-matched run may receive this cancellation.
+    await fs.writeFile(cancelFile(root,id),'',{mode:0o600,flag:'wx'}).catch(()=>{});
+  };
+  let cancelPromise;
+  const onCancel=()=>{cancelPromise??=cancel()};
+  signal?.addEventListener('abort',onCancel,{once:true});
+  if(signal?.aborted)await cancel();
+  try{
+    if(owner){
+      const watcher=setInterval(async()=>{
+        try{await fs.lstat(cancelFile(root,id));controller.abort()}catch{}
+      },500);
+      try{
+        const value=await run(controller.signal);
+        const receipt={...value,run_id:id};
+        await publishRecord(receiptFile(root,id),{receipt});
+        return receipt;
+      }catch(error){
+        // No ambiguous receipt is synthesized. A later run may recheck the
+        // provider through its idempotent official setup Action.
+        await cancelPromise;
+        await acknowledgeSetup(id,{root});
+        throw error;
+      }finally{clearInterval(watcher)}
+    }
+    // A restarted Neo.app can reattach by invoking the same coordinator.
+    // The original child keeps its WebHelm Session; no second Action runs.
+    const until=Date.now()+45*60_000;
+    while(Date.now()<until){
+      controller.signal.throwIfAborted();
+      const terminal=await readRecord(receiptFile(root,id));
+      if(terminal?.receipt){
+        if(requested&&terminal.receipt.platform!==requested)
+          throw Error('The recovered setup selected another AI platform.');
+        return terminal.receipt;
+      }
+      if(!alive(active.pid)){
+        await acknowledgeSetup(id,{root});
+        throw Error('Previous setup was interrupted. No connection was assumed; reopen Connect Neo to recheck.');
+      }
+      await pause(500);
+    }
+    throw Error('Existing Neo setup is still active; reopen Connect Neo to recover its result.');
+  }finally{
+    signal?.removeEventListener('abort',onCancel);
+    await cancelPromise;
+  }
+}
+async function launch(){
+  if(process.argv[2]==='--ack'){
+    await acknowledgeSetup(process.argv[3]);return;
+  }
+  const controller=new AbortController();
+  process.once('SIGTERM',()=>controller.abort());
+  process.once('SIGINT',()=>controller.abort());
+  // A terminated native parent may close its stdout. Persist the receipt
+  // before reporting it so a later native process can recover it.
+  process.stdout.on('error',error=>{if(error.code!=='EPIPE')process.exitCode=1});
+  const receipt=await managedSetup({endpoint:endpoint(process.argv[2]),
+    name:connectorNameFromConfig(process.argv[3]),requested:requestedPlatform(process.argv[4]),
+    signal:controller.signal,run:async signal=>{setupSignal=signal;return main()}});
+  console.log(JSON.stringify(receipt));
+}
+if(process.argv[1]===fileURLToPath(import.meta.url))
+  launch().catch(e=>{console.error(String(e.message));process.exitCode=1});

@@ -61,6 +61,10 @@ final class NeoYSetupModel: ObservableObject {
     @Published var newNodeURL = ""
     @Published var newNodeToken = ""
     @Published var isBusy = false
+    private var connectTask: Task<Void, Never>?
+    var isConnectingAI: Bool { connectTask != nil }
+
+    func cancelAIConnection() { connectTask?.cancel() }
     @Published private(set) var permissions: [NeoYPermissionStatus] = []
 
     init() {
@@ -714,15 +718,17 @@ final class NeoYSetupModel: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         result = "Checking local Neo, WebHelm, NATS and Relay before connecting…"
-        Task.detached { [weak self] in
+        connectTask = Task.detached { [weak self] in
             let message: String
             let needsAttention: Bool
             do {
                 try await NeoConnectAI.waitUntilReady(for: platform)
+                try Task.checkCancellation()
                 let approved = try await MainActor.run { [weak self] () throws -> Bool in
                     guard let self else { return false }
                     return try self.approveRemoteConnectionIfNeeded(platform: platform)
                 }
+                try Task.checkCancellation()
                 if approved {
                     let outcome = try await NeoConnectAI.run(platform: platform)
                     message = outcome.message
@@ -731,6 +737,9 @@ final class NeoYSetupModel: ObservableObject {
                     message = "Neo connection cancelled. Remote access was not changed."
                     needsAttention = false
                 }
+            } catch is CancellationError {
+                message = "Neo connection cancelled."
+                needsAttention = false
             } catch {
                 message = error.localizedDescription
                 needsAttention = true
@@ -738,6 +747,7 @@ final class NeoYSetupModel: ObservableObject {
             await MainActor.run {
                 self?.result = message
                 self?.isBusy = false
+                self?.connectTask = nil
                 self?.reload()
                 onCompletion?(message, needsAttention)
             }
