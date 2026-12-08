@@ -70,7 +70,12 @@ enum NeoConnectAI {
         throw failure("Neo local setup did not become ready: \(lastIssue)")
     }
 
-    static func run(platform: NeoAIPlatform? = nil) async throws -> String {
+    struct Outcome {
+        let message: String
+        let needsAttention: Bool
+    }
+
+    static func run(platform: NeoAIPlatform? = nil) async throws -> Outcome {
         try await waitUntilReady(for: platform)
         guard let resource = Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs")
             ?? Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs", subdirectory: "Scripts") else {
@@ -175,9 +180,9 @@ enum NeoConnectAI {
         }
         let detail = receipt["message"] as? String ?? ""
         if setupStatus == "ready" {
-            return "Neo connection verified: \(connectedPlatform). Orchestrator bootstrap: \(bootstrap)."
+            return Outcome(message: "Neo connection verified: \(connectedPlatform). Orchestrator bootstrap: \(bootstrap).", needsAttention: false)
         }
-        return "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)"
+        return Outcome(message: "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)", needsAttention: true)
 
     }
 

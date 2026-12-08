@@ -1,10 +1,10 @@
 # Connect your AI
 
-Neo.app owns local installation and Remote MCP authorization. The Connect your AI entry in Setup ensures the Neo CLI and WebHelm skill, checks the public HTTPS MCP endpoint, and launches the local setup coordinator.
+Neo.app owns local installation and Remote MCP authorization. The Connect Neo to… menu entry ensures the Neo CLI and WebHelm skill, checks the public HTTPS MCP endpoint, and launches the local setup coordinator.
 
 ## Neo.app-owned dynamic setup catalog
 
-Neo.app now has one Connect Neo to entry. It checks local readiness and the
+Neo.app has one Connect Neo to… menu entry, which does not open the native Setup window. Setup uses the same configuration view on macOS 11 and newer, with availability guards for visual controls. While preparing local services, the menu shows Connecting Neo…; after readiness, the browser shows the platform catalog and progress. Native dialogs are reserved for required consent and unresolved connection results. It checks local readiness and the
 approved Remote MCP endpoint, discovers installed Official setup-neo and
 status-neo Actions with the full Pilot contract, and loads per-platform
 verification flags bound to the exact current MCP URL and connector name.

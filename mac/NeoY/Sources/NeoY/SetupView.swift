@@ -270,6 +270,7 @@ final class NeoYSetupModel: ObservableObject {
         alert.informativeText = "Remove this node from Neo's trusted cluster list. The remote machine and its services are unchanged."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         isBusy = true
         Task {
@@ -424,6 +425,7 @@ final class NeoYSetupModel: ObservableObject {
         alert.informativeText = "This removes the global Skill from agent installations. Project files are unchanged."
         alert.addButton(withTitle: "Uninstall")
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         isBusy = true
         Task.detached { [weak self] in
@@ -493,6 +495,7 @@ final class NeoYSetupModel: ObservableObject {
         alert.informativeText = "Remove the legacy @lalalic/neo npm Project Toolkit only. The required native Rust Neo Harness, developer links, and mandatory Neo Skills are preserved."
         alert.addButton(withTitle: "Uninstall")
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         isBusy = true
         Task.detached { [weak self] in
@@ -704,15 +707,16 @@ final class NeoYSetupModel: ObservableObject {
         result = "Previous token revoked. New token issued."
     }
 
-    /// The menu and Setup button use the same user-visible consent gate.
+    /// The Connect menu owns the entry; native consent is shown only if required.
     /// Run the local readiness check *first*, without enabling remote access;
     /// the Setup model reports the result of the actual Neo MCP tool probe.
-    func connectAI(platform: NeoAIPlatform? = nil) {
+    func connectAI(platform: NeoAIPlatform? = nil, onCompletion: (@MainActor @Sendable (String, Bool) -> Void)? = nil) {
         guard !isBusy else { return }
         isBusy = true
         result = "Checking local Neo, WebHelm, NATS and Relay before connecting…"
         Task.detached { [weak self] in
             let message: String
+            let needsAttention: Bool
             do {
                 try await NeoConnectAI.waitUntilReady(for: platform)
                 let approved = try await MainActor.run { [weak self] () throws -> Bool in
@@ -720,15 +724,22 @@ final class NeoYSetupModel: ObservableObject {
                     return try self.approveRemoteConnectionIfNeeded(platform: platform)
                 }
                 if approved {
-                    message = try await NeoConnectAI.run(platform: platform)
+                    let outcome = try await NeoConnectAI.run(platform: platform)
+                    message = outcome.message
+                    needsAttention = outcome.needsAttention
                 } else {
                     message = "Neo connection cancelled. Remote access was not changed."
+                    needsAttention = false
                 }
-            } catch { message = error.localizedDescription }
+            } catch {
+                message = error.localizedDescription
+                needsAttention = true
+            }
             await MainActor.run {
                 self?.result = message
                 self?.isBusy = false
                 self?.reload()
+                onCompletion?(message, needsAttention)
             }
         }
     }
@@ -743,6 +754,7 @@ final class NeoYSetupModel: ObservableObject {
         alert.informativeText = "Neo will enable its authenticated Remote MCP tunnel and permit status, shell, and file tools. Shell access can execute commands on this Mac. Review the provider's sign-in and OAuth consent yourself."
         alert.addButton(withTitle: "Enable and connect")
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         let enabled = try current.settingRemoteEnabled(true)
             .settingRemoteExposure(tools: current.enabledRemoteTools.union(NeoConnectAI.requiredRemoteTools),
@@ -822,62 +834,6 @@ final class NeoYSetupModel: ObservableObject {
 
 }
 
-/// Minimal Big Sur setup: use native Neo's existing settings model and
-/// disable only the newer setup features that require macOS 12–14 SwiftUI.
-struct NeoYLegacySetupView: View {
-    @ObservedObject var model: NeoYSetupModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Neo Setup (macOS 11)").font(.title2)
-            Text("Local MCP: \(model.localMCPURL)")
-            HStack {
-                Button("Test Local MCP") { model.testLocal() }
-                Button("Copy OAuth Token") { model.copy(model.oauthToken) }
-                Button("Copy OAuth Client ID") { model.copy(model.oauthClientID) }
-            }
-            Divider()
-            Toggle("Enable Remote MCP", isOn: Binding(
-                get: { model.remoteEnabled },
-                set: { model.setRemoteEnabled($0) }
-            ))
-            HStack {
-                Button("Temporary Tunnel (no account)") {
-                    model.setRemoteMode(.temporary)
-                    model.applyRemoteMode()
-                }
-                Button("Own Domain") { model.setRemoteMode(.ownDomain) }
-            }
-            if model.remoteMode == .ownDomain {
-                TextField("mcp.example.com", text: $model.publicHostname)
-                HStack {
-                    Button("Sign in to Cloudflare") { model.signInCloudflare() }
-                    Button("Apply Own Domain") { model.applyRemoteMode() }
-                }
-            }
-            Text("Remote MCP: \(model.remoteMCPURL)")
-                .font(.system(.body, design: .monospaced))
-            HStack {
-                Button("Copy MCP URL") { model.copy(model.remoteMCPURL) }
-                Button("Test Remote MCP") { model.testRemote() }
-                Button("Refresh") { model.reload() }
-            }
-            Divider()
-            Text("Remote tool access requires explicit approval. Shell executes commands on this Mac.")
-                .font(.caption)
-            HStack {
-                Button("Connect your AI (approve shell/file tools)") { model.connectAI() }
-                    .disabled(model.isBusy)
-            }
-            Text(model.result).font(.caption).lineLimit(4)
-            Spacer()
-        }
-        .padding(20)
-        .frame(width: 640, height: 470)
-    }
-}
-
-@available(macOS 14.0, *)
 struct NeoYSetupView: View {
     @ObservedObject var model: NeoYSetupModel
 
@@ -888,7 +844,7 @@ struct NeoYSetupView: View {
                     Image(systemName: "n.square.fill").font(.system(size: 26))
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Neo").font(.headline)
-                        Text("v\(NeoYCoreRuntime.version)").font(.caption).foregroundStyle(.secondary)
+                        Text("v\(NeoYCoreRuntime.version)").font(.caption).foregroundColor(.secondary)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -909,7 +865,7 @@ struct NeoYSetupView: View {
             }
             .padding(18)
             .frame(width: 180)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(Color(.controlBackgroundColor))
 
             Divider()
 
@@ -929,19 +885,27 @@ struct NeoYSetupView: View {
                     Divider()
                     Text(model.result)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                        .foregroundColor(.secondary)
+                        .neoSelectableText()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
             }
         }
         .frame(width: 810, height: 650)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(.windowBackgroundColor))
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("neoYCoreRuntimeChanged"))) { _ in
             model.refreshCoreRuntime()
         }
         .disabled(model.isBusy)
+    }
+
+    @ViewBuilder private func neoDestructiveButton(_ title: String, action: @escaping () -> Void) -> some View {
+        if #available(macOS 12.0, *) {
+            Button(title, role: .destructive, action: action)
+        } else {
+            Button(title, action: action)
+        }
     }
 
     private func tabIcon(_ tab: NeoYSetupModel.Tab) -> String {
@@ -956,14 +920,14 @@ struct NeoYSetupView: View {
     private var workspaceTab: some View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Neo Projects", "Configure the single NEO_ROOT setting.")
-            GroupBox("Neo Root (NEO_ROOT)") {
+            GroupBox(label: Text("Neo Root (NEO_ROOT)")) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Each direct child Project owns an independent Git repository. The default is ~/Workspace. Changing this path does not move existing projects, Runs or active jobs.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundColor(.secondary)
                     HStack(spacing: 8) {
                         TextField("Absolute directory path", text: $model.neoRootDraft)
                             .textFieldStyle(.roundedBorder)
-                            .onChange(of: model.neoRootDraft) { _, _ in
+                            .onChange(of: model.neoRootDraft) { _ in
                                 model.invalidateNeoRootValidation()
                             }
                         Button("Choose directory…") { model.chooseNeoRoot() }
@@ -972,18 +936,18 @@ struct NeoYSetupView: View {
                     if let override = model.environmentNeoRootOverride {
                         Text("NEO_ROOT environment override is active: \(override). It takes precedence over the saved directory until the environment setting is cleared.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     }
                     if !model.neoRootValidation.isEmpty {
                         Text(model.neoRootValidation)
                             .font(.caption)
-                            .foregroundStyle(model.validatedNeoRoot == nil ? .orange : .secondary)
+                            .foregroundColor(model.validatedNeoRoot == nil ? .orange : .secondary)
                     }
                     HStack {
                         Spacer()
                         Button("Validate") { model.validateNeoRoot() }
                         Button("Apply") { model.applyNeoRoot() }
-                            .buttonStyle(.borderedProminent)
+                            .neoProminentButton()
                             .disabled(!model.canApplyNeoRoot)
                     }
                 }
@@ -995,18 +959,15 @@ struct NeoYSetupView: View {
     private var connectionsTab: some View {
         VStack(alignment: .leading, spacing: 16) {
             heading("MCP", "Neo MCP connection settings.")
-            Button("Connect your AI…") { model.connectAI() }
-                .buttonStyle(.borderedProminent)
 
-            GroupBox("Local MCP Server") {
+            GroupBox(label: Text("Local MCP Server")) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Port")
                         Spacer()
-                        TextField("", text: $model.portText)
+                        TextField("", text: $model.portText, onCommit: { model.applyPort() })
                             .frame(width: 90)
                             .multilineTextAlignment(.trailing)
-                            .onSubmit { model.applyPort() }
                         Button("Apply") { model.applyPort() }
                     }
                     valueRow("Server URL", value: model.localMCPURL)
@@ -1019,9 +980,9 @@ struct NeoYSetupView: View {
                     valueRow("Token", value: model.oauthToken)
                     HStack {
                         Text("Keep the token private.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundColor(.secondary)
                         Spacer()
-                        Button("Revoke token", role: .destructive) { model.revokeToken() }
+                        neoDestructiveButton("Revoke token") { model.revokeToken() }
                     }
                 }
                 .padding(8)
@@ -1039,7 +1000,7 @@ struct NeoYSetupView: View {
                 set: { model.setRemoteEnabled($0) }
             ))
 
-            GroupBox("Remote address") {
+            GroupBox(label: Text("Remote address")) {
                 VStack(alignment: .leading, spacing: 14) {
                     Picker("Address", selection: Binding(
                         get: { model.remoteMode },
@@ -1053,19 +1014,19 @@ struct NeoYSetupView: View {
                     if model.remoteMode == .temporary {
                         Text("No Cloudflare account or domain required. This temporary address changes after tunnel restarts, may need AI reconnection, and is not guaranteed for long-lived MCP traffic.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     } else {
                         TextField("Hostname, e.g. neo.qili2.com", text: $model.publicHostname)
                         Text("Use a hostname managed by your Cloudflare account. Once configured, this address remains stable across restarts.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                         Button("Sign in to Cloudflare") { model.signInCloudflare() }
                             .disabled(model.isBusy)
                     }
 
                     HStack {
                         Text(model.hasPendingRemoteAddress ? "Pending change" : "Applied: \(model.appliedRemoteMode == .temporary ? "Temporary" : "Own Domain")")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundColor(.secondary)
                         Spacer()
                         Button("Apply") { model.applyRemoteMode() }.disabled(!model.hasPendingRemoteAddress)
                         Button("Test") { model.testRemote() }
@@ -1096,15 +1057,15 @@ struct NeoYSetupView: View {
                 }
             }
             if let error = model.mcpToolDiscoveryError {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.caption).foregroundColor(.red)
                     .accessibilityIdentifier("mcpToolDiscoveryError")
             }
-            GroupBox("Neo Core") {
+            GroupBox(label: Text("Neo Core")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Signed Rust Core · versioned recovery").font(.subheadline)
                         Text("Installed: \(model.coreRuntimeStatus)")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundColor(.secondary)
                     }
                     Spacer()
                     Button("Verify / repair") { model.checkCoreUpdates() }
@@ -1169,7 +1130,7 @@ struct NeoYSetupView: View {
 
                 featureRow("Neo Harness", detail: "Managed CLI, bootstrap and shared Skills") {
                     Text(model.toolkitInstalled ? "Installed" : "Needs recovery")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundColor(.secondary)
                     Button(model.toolkitInstalled ? "Update" : "Repair") {
                         model.setupNeoCLI(update: model.toolkitInstalled)
                     }.disabled(model.isBusy)
@@ -1215,7 +1176,7 @@ struct NeoYSetupView: View {
                             if let status = model.projectStatuses[name] {
                                 Text(status.capitalized)
                                     .font(.caption)
-                                    .foregroundStyle(status == "online" ? .green : .secondary)
+                                    .foregroundColor(status == "online" ? .green : .secondary)
                             }
                             Menu("Actions") {
                                 if model.projectAgentSetupNames.contains(name) {
@@ -1232,7 +1193,7 @@ struct NeoYSetupView: View {
                                     Button("Restart") { model.projectCommand("restart", name: name) }
                                         .disabled(status != "online")
                                     Divider()
-                                    Button("Uninstall", role: .destructive) {
+                                    neoDestructiveButton("Uninstall") {
                                         model.projectCommand("uninstall", name: name)
                                     }
                                 }
@@ -1259,22 +1220,22 @@ struct NeoYSetupView: View {
                         .toggleStyle(.checkbox)
                         Text(record?.state.rawValue ?? "not installed")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                         if let record, record.enabled {
                             if record.state == .setupRequired || record.state == .configuring {
                                 Button("Setup") { model.startFeatureSetup(item) }
                             }
-                            Button("Uninstall", role: .destructive) { model.uninstallFeature(item) }
+                            neoDestructiveButton("Uninstall") { model.uninstallFeature(item) }
                         }
                     }
                     if record?.enabled == true, let error = record?.error, !error.isEmpty {
-                        Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
+                        Text(error).font(.caption).foregroundColor(.red).padding(.horizontal, 12)
                     }
                     Divider()
                 }
 
             }
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(Color(.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -1295,7 +1256,7 @@ struct NeoYSetupView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.body.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.caption).foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             actions()
@@ -1309,7 +1270,7 @@ struct NeoYSetupView: View {
 
             HStack {
                 Text("\(model.clusterNodes.count + 1) nodes")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundColor(.secondary)
                 Spacer()
                 Button("Refresh") { model.refreshClusterNodes() }
             }
@@ -1333,10 +1294,10 @@ struct NeoYSetupView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Neo Master").font(.body.weight(.medium))
                         Text(NeoYDeploymentSettingsStore.load().localMCPURL)
-                            .font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                     }
                     Spacer()
-                    Text("Local").foregroundStyle(.secondary)
+                    Text("Local").foregroundColor(.secondary)
                 }
                 .padding(12)
 
@@ -1345,18 +1306,18 @@ struct NeoYSetupView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(node.name).font(.body.weight(.medium))
-                            Text(nodeDisplayURL(node.url)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(nodeDisplayURL(node.url)).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                         }
                         Spacer()
                         Text(node.isEnabled ? "Configured" : "Disabled")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button("Remove", role: .destructive) { model.removeClusterNode(node.name) }
+                            .font(.caption).foregroundColor(.secondary)
+                        neoDestructiveButton("Remove") { model.removeClusterNode(node.name) }
                             .disabled(model.isBusy)
                     }
                     .padding(12)
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(Color(.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -1376,17 +1337,17 @@ struct NeoYSetupView: View {
         let status = model.permissions.first { $0.kind == kind }
         return HStack(alignment: .center, spacing: 12) {
             Image(systemName: status?.state == .authorized ? "checkmark.circle.fill" : "exclamationmark.circle")
-                .foregroundStyle(status?.state == .authorized ? .green : .orange)
+                .foregroundColor(status?.state == .authorized ? .green : .orange)
             VStack(alignment: .leading, spacing: 3) {
                 Text(kind.title)
                 Text("Used by: \(kind.dependentFeatures.joined(separator: ", "))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
             }
             Spacer()
             Text(status?.state.rawValue ?? "checking")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundColor(.secondary)
             if status?.state != .authorized {
                 Button("Open Settings") { model.openPermission(kind) }
             }
@@ -1396,7 +1357,7 @@ struct NeoYSetupView: View {
     private func heading(_ title: String, _ subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 26, weight: .semibold))
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            Text(subtitle).font(.subheadline).foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1404,15 +1365,27 @@ struct NeoYSetupView: View {
     private func valueRow(_ title: String, value: String) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.caption).foregroundColor(.secondary)
                 Text(value)
                     .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
+                    .neoSelectableText()
                     .lineLimit(1)
             }
             Spacer()
             Button("Copy") { model.copy(value) }
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder func neoSelectableText() -> some View {
+        if #available(macOS 12.0, *) { self.textSelection(.enabled) }
+        else { self }
+    }
+
+    @ViewBuilder func neoProminentButton() -> some View {
+        if #available(macOS 12.0, *) { self.buttonStyle(.borderedProminent) }
+        else { self }
     }
 }
 

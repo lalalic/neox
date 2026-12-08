@@ -59,7 +59,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // /setup is the only setup entry. The actual installed Official
         // Actions catalog and verified statuses are handed to its UI by Neo.
         menu.addItem(NSMenuItem(title: "Connect Neo to…",
-                                action: #selector(connectNeoViaWebsiteFromMenu),
+                                action: #selector(connectNeoViaWebsiteFromMenu(_:)),
                                 keyEquivalent: ""))
         let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
@@ -78,10 +78,19 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The first Connect Neo to item always starts the public /setup selector.
     /// Neo.app retains the local readiness, remote MCP consent and WebHelm
     /// session ownership; the website never receives local credentials.
-    @objc private func connectNeoViaWebsiteFromMenu() {
-        showSetupWindow()
-        setupModel.tab = .connections
-        setupModel.connectAI()
+    @objc private func connectNeoViaWebsiteFromMenu(_ sender: NSMenuItem) {
+        guard !setupModel.isBusy else { return }
+        sender.title = "Connecting Neo…"
+        setupModel.connectAI { message, needsAttention in
+            sender.title = "Connect Neo to…"
+            guard needsAttention else { return }
+            let alert = NSAlert()
+            alert.messageText = "Neo connection needs attention"
+            alert.informativeText = message
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
     }
 
     @objc private func showVoiceFromMenu() { showVoiceWindow() }
@@ -239,12 +248,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showSetupWindow() {
         if setupWindow == nil {
-            let controller: NSViewController
-            if #available(macOS 14.0, *) {
-                controller = NSHostingController(rootView: NeoYSetupView(model: setupModel))
-            } else {
-                controller = NSHostingController(rootView: NeoYLegacySetupView(model: setupModel))
-            }
+            let controller = NSHostingController(rootView: NeoYSetupView(model: setupModel))
             let value = NSWindow(contentViewController: controller)
             value.title = "Neo Setup"
             value.styleMask = [.titled, .closable, .miniaturizable]
