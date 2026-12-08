@@ -60,7 +60,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
         let connectItem = NSMenuItem(title: "Connect Neo to", action: nil, keyEquivalent: "")
         let platforms = NSMenu(title: "Connect Neo to")
-        let pending = NSMenuItem(title: "正在读取 WebHelm Official Actions…", action: nil, keyEquivalent: "")
+        addConnectNeoWebsiteEntry(to: platforms)
+        let pending = NSMenuItem(title: "Loading…", action: nil, keyEquivalent: "")
         pending.isEnabled = false
         platforms.addItem(pending)
         platforms.delegate = self
@@ -80,6 +81,33 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     @objc private func showSetupFromMenu() { showSetupWindow() }
+
+    /// The first Connect Neo to item always starts the public /setup selector.
+    /// Neo.app retains the local readiness, remote MCP consent and WebHelm
+    /// session ownership; the website never receives local credentials.
+    @objc private func connectNeoViaWebsiteFromMenu() {
+        showSetupWindow()
+        setupModel.tab = .connections
+        setupModel.connectAI()
+    }
+
+    private func addConnectNeoWebsiteEntry(to menu: NSMenu) {
+        let item = NSMenuItem(title: "Set up via neo.qili2.com/setup…",
+                              action: #selector(connectNeoViaWebsiteFromMenu),
+                              keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        menu.addItem(.separator())
+    }
+
+    private func connectionIcon(verified: Bool) -> NSImage? {
+        let symbol = verified ? "checkmark.circle.fill" : "circle"
+        let image = NSImage(systemSymbolName: symbol,
+                            accessibilityDescription: verified ? "Verified connection" : "Not connected")
+        image?.size = NSSize(width: 15, height: 15)
+        return image
+    }
+
     @objc private func connectSelectedAIFromMenu(_ sender: NSMenuItem) {
         guard let platform = sender.representedObject as? NeoAIPlatform else { return }
         connectAI(to: platform)
@@ -87,7 +115,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === platformMenu else { return }
         menu.removeAllItems()
-        let pending = NSMenuItem(title: "正在读取 WebHelm Official Actions…", action: nil, keyEquivalent: "")
+        addConnectNeoWebsiteEntry(to: menu)
+        let pending = NSMenuItem(title: "Loading…", action: nil, keyEquivalent: "")
         pending.isEnabled = false
         menu.addItem(pending)
         platformDiscoveryEpoch += 1
@@ -99,8 +128,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             guard let self, self.platformDiscoveryEpoch == generation,
                   let menu = self.platformMenu else { return }
             menu.removeAllItems()
+            self.addConnectNeoWebsiteEntry(to: menu)
             if available.isEmpty {
-                let empty = NSMenuItem(title: "没有可用的 Official setup-neo Action", action: nil, keyEquivalent: "")
+                let empty = NSMenuItem(title: "No supported Neo connections", action: nil, keyEquivalent: "")
                 empty.isEnabled = false
                 menu.addItem(empty)
             }
@@ -111,10 +141,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             for platform in available {
                 let verified = NeoAIConnectionStore.isVerified(platform.id)
-                let state = verified ? "已验证连通" : "未连接"
-                let item = NSMenuItem(title: "\(platform.title) — \(state)",
+                let item = NSMenuItem(title: platform.title,
                                       action: #selector(connectSelectedAIFromMenu(_:)),
                                       keyEquivalent: "")
+                item.image = self.connectionIcon(verified: verified)
+                item.toolTip = verified ? "Verified connection" : "Not connected"
                 item.representedObject = platform
                 item.target = self
                 menu.addItem(item)
