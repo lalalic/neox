@@ -25,3 +25,20 @@ commands are grouped and terminated on cancellation/shutdown; child output is
 bounded. Local MCP commands accept only JSON requests without a browser Origin
 header, preventing cross-origin form/no-CORS requests from issuing shell tools.
 Potentially slow file operations run outside the HTTP event loop.
+
+
+## Optional private Screen Sharing
+
+On a node with an authorized outbound SSH reverse tunnel, stop the node
+before editing its private node.env configuration. Set
+`NODE_SCREEN_SHARING_PORT=15900` (choose an unused local port distinct from
+LOCAL_MCP_PORT), then start it again. On the client Mac, use
+`open vnc://127.0.0.1:15900`. Both the reverse MCP forwarding and the new
+local forwarding use the existing SSH connection. The VNC endpoint is fixed
+to the hub's loopback TCP 5900; normal macOS login authorization still applies.
+No public VNC listener or new MCP tool is created. An empty or absent setting
+disables the feature. Direct-mode nodes cannot enable it. The status command
+reports the configured endpoint and tunnel state, not VNC login success.
+SSH must permit local forwarding; an occupied client port prevents the
+configured SSH tunnel from starting. Only enable on networks and devices
+where such forwarding is authorized.

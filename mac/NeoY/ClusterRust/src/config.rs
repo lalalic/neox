@@ -12,6 +12,7 @@ pub struct Config {
     pub hub_port: u16,
     pub hub_mcp_port: u16,
     pub reverse_port: Option<u16>,
+    pub screen_sharing_port: Option<u16>,
     pub access_token: String,
     pub local_mcp_port: u16,
     pub node_root: PathBuf,
@@ -99,6 +100,17 @@ impl Config {
         if reverse_port.is_some() && hub_target.is_empty() {
             return Err("reverse mode requires HUB_SSH_TARGET".into());
         }
+        let local_mcp_port = port("LOCAL_MCP_PORT", "8789")?;
+        let screen_sharing_port = match get("NODE_SCREEN_SHARING_PORT", "") {
+            value if value.is_empty() => None,
+            value => {
+                let parsed = value.parse::<u16>().map_err(|_| "invalid NODE_SCREEN_SHARING_PORT")?;
+                if reverse_port.is_none() || parsed == 0 || parsed == local_mcp_port {
+                    return Err("NODE_SCREEN_SHARING_PORT requires reverse mode and a distinct nonzero local port".into());
+                }
+                Some(parsed)
+            }
+        };
         let access_token = get("NODE_ACCESS_TOKEN", "");
         if reverse_port.is_none() && access_token.len() < 32 && !cfg!(test) {
             return Err("direct mode requires NODE_ACCESS_TOKEN (at least 32 characters)".into());
@@ -110,8 +122,9 @@ impl Config {
             hub_port: port("HUB_SSH_PORT", "22")?,
             hub_mcp_port: port("HUB_MCP_PORT", "0")?,
             reverse_port,
+            screen_sharing_port,
             access_token,
-            local_mcp_port: port("LOCAL_MCP_PORT", "8789")?,
+            local_mcp_port,
             node_root: root,
             ssh_key: if ssh_key.is_empty() {
                 None
@@ -175,6 +188,10 @@ impl Config {
             "127.0.0.1:{}:127.0.0.1:{}",
             self.reverse_port.unwrap_or(self.hub_mcp_port), self.local_mcp_port
         ));
+        if let Some(port) = self.screen_sharing_port {
+            a.push("-L".into());
+            a.push(format!("127.0.0.1:{port}:127.0.0.1:5900"));
+        }
         a.push(self.hub_target.clone());
         a
     }

@@ -309,6 +309,11 @@ fn status(cfg: &Config) -> Result<(), String> {
             "absent"
         }
     );
+    match cfg.screen_sharing_port {
+        Some(port) => println!("screen sharing: vnc://127.0.0.1:{port} ({})",
+            if tunnel_ready(cfg) { "tunnel ready" } else { "tunnel unavailable" }),
+        None => println!("screen sharing: disabled"),
+    }
     Ok(())
 }
 async fn monitor_tunnel(cfg: Config, mut stop: watch::Receiver<bool>) {

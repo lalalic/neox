@@ -8,7 +8,7 @@ import { spawn, spawnSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import crypto from "node:crypto";
 
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const command = process.argv[2] || "status";
 if (["--version", "version"].includes(command)) {
   console.log(VERSION);
@@ -36,6 +36,7 @@ const HUB_SSH_TARGET = get("HUB_SSH_TARGET");
 const HUB_SSH_PORT = port("HUB_SSH_PORT","22");
 const REVERSE_PORT = get("NODE_REVERSE_PORT") ? port("NODE_REVERSE_PORT","0") : null;
 const LOCAL_MCP_PORT = port("LOCAL_MCP_PORT","8789");
+const SCREEN_SHARING_PORT = get("NODE_SCREEN_SHARING_PORT") ? port("NODE_SCREEN_SHARING_PORT","0") : null;
 const NODE_ROOT = get("NODE_ROOT",path.join(HOME,".local/share/neo-node"));
 const TOKEN = get("NODE_ACCESS_TOKEN");
 const NODE_SSH_KEY = get("NODE_SSH_KEY");
@@ -46,6 +47,7 @@ if (!["session","persistent"].includes(NODE_MODE)) throw Error("invalid NODE_MOD
 if (!path.isAbsolute(NODE_ROOT)) throw Error("NODE_ROOT must be absolute");
 if (HUB_SSH_TARGET && (!HUB_SSH_TARGET.includes("@") || /\s/.test(HUB_SSH_TARGET))) throw Error("invalid HUB_SSH_TARGET");
 if (REVERSE_PORT === 0 || (REVERSE_PORT !== null && !HUB_SSH_TARGET)) throw Error("invalid reverse mode configuration");
+if (SCREEN_SHARING_PORT !== null && (REVERSE_PORT === null || SCREEN_SHARING_PORT === 0 || SCREEN_SHARING_PORT === LOCAL_MCP_PORT)) throw Error("NODE_SCREEN_SHARING_PORT requires reverse mode and a distinct nonzero local port");
 if (REVERSE_PORT === null && Buffer.byteLength(TOKEN) < 32) throw Error("direct mode requires NODE_ACCESS_TOKEN (at least 32 characters)");
 
 const LOG_DIR = path.join(NODE_ROOT,"logs");
@@ -105,7 +107,9 @@ function spawnLogged(cmd,args,log,opts={}) {
 function tunnelArgs() {
   const args=["-N","-o","BatchMode=yes","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=20","-o","ServerAliveCountMax=3","-o","StrictHostKeyChecking=accept-new","-p",String(HUB_SSH_PORT)];
   if(NODE_SSH_KEY&&fs.existsSync(NODE_SSH_KEY))args.push("-i",NODE_SSH_KEY);
-  return [...args,"-R",forward,HUB_SSH_TARGET];
+  args.push("-R",forward);
+  if(SCREEN_SHARING_PORT!==null) args.push("-L",`127.0.0.1:${SCREEN_SHARING_PORT}:127.0.0.1:5900`);
+  return [...args,HUB_SSH_TARGET];
 }
 async function stopOwned(pid,role) {
   if(!owned(pid,role))return;
@@ -171,6 +175,7 @@ async function status() {
   }
   console.log("launchd plist: "+(fs.existsSync(PLIST)?"present":"absent"));
   console.log("local MCP: "+(await health()?"healthy":"unavailable"));
+  console.log("screen sharing: "+(SCREEN_SHARING_PORT===null?"disabled":`vnc://127.0.0.1:${SCREEN_SHARING_PORT} (${tunnelReady()?"tunnel ready":"tunnel unavailable"})`));
 }
 
 function tail(old,chunk) {

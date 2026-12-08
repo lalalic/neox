@@ -140,16 +140,20 @@ def check(kind, root):
         subprocess.run(cli+['stop'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
         stopped()
 
-def reverse_check(kind, root):
+def reverse_check(kind, root, screen_sharing=False):
     root.mkdir()
     home=root/'home'; home.mkdir()
     port=free_port()
     ssh=root/'fake-ssh'
     # Controlled transport stand-in; never opens a network connection.
-    ssh.write_text('#!'+sys.executable+'\nimport time\ntime.sleep(120)\n')
+    args_file=root/'ssh-args.json'
+    ssh.write_text('#!'+sys.executable+'\nimport json, sys, time\nfrom pathlib import Path\nPath('+repr(str(args_file))+').write_text(json.dumps(sys.argv[1:]))\ntime.sleep(120)\n')
     ssh.chmod(0o700)
     config=root/'node.env'
     config.write_text(f'NODE_NAME=reverse-contract\nNODE_MODE=session\nNODE_ROOT={root}\nLOCAL_MCP_PORT={port}\nNODE_REVERSE_PORT=28785\nHUB_SSH_TARGET=test@example.invalid\nSSH_BIN={ssh}\nNODE_BIN={NODE}\n')
+    screen_port=free_port()
+    if screen_sharing:
+        with config.open('a') as f: f.write(f'NODE_SCREEN_SHARING_PORT={screen_port}\n')
     dest=root/('neo-cluster-rust' if kind=='rust' else 'neo-node.mjs')
     shutil.copy2(RUST if kind=='rust' else JS,dest)
     cli=[str(dest)] if kind=='rust' else [str(NODE),str(dest)]
@@ -157,20 +161,41 @@ def reverse_check(kind, root):
     def command(verb):
         r=subprocess.run(cli+[verb],env=env,capture_output=True,text=True,timeout=20)
         assert r.returncode==0,(kind,verb,r.stdout,r.stderr)
+        return r.stdout
     marker=root/'run'/'tunnel.ready'
     def ready_pid():
         try:return int(marker.read_text())
         except (FileNotFoundError,ValueError):return None
+    original_config=config.read_text()
+    for invalid in ('0',str(port),'65536','bad'):
+        config.write_text(original_config.replace(f'NODE_SCREEN_SHARING_PORT={screen_port}\n','')+f'NODE_SCREEN_SHARING_PORT={invalid}\n')
+        rejected=subprocess.run(cli+['status'],env=env,capture_output=True,text=True,timeout=5)
+        assert rejected.returncode!=0 and 'NODE_SCREEN_SHARING_PORT' in rejected.stderr,(kind,invalid,rejected.stderr)
+    config.write_text(original_config.replace('NODE_REVERSE_PORT=28785\n','').replace(f'NODE_SCREEN_SHARING_PORT={screen_port}\n','')+f'NODE_SCREEN_SHARING_PORT={screen_port}\nNODE_ACCESS_TOKEN={TOKEN}\n')
+    rejected=subprocess.run(cli+['status'],env=env,capture_output=True,text=True,timeout=5)
+    assert rejected.returncode!=0 and 'NODE_SCREEN_SHARING_PORT' in rejected.stderr,(kind,rejected.stderr)
+    config.write_text(original_config)
     try:
         command('start')
         first=ready_pid()
         assert first is not None
+        def check_args():
+            args=json.loads(args_file.read_text())
+            assert args[args.index('-R')+1]==f'127.0.0.1:28785:127.0.0.1:{port}'
+            if screen_sharing:
+                assert args.count('-L')==1 and args[args.index('-L')+1]==f'127.0.0.1:{screen_port}:127.0.0.1:5900'
+                assert f'vnc://127.0.0.1:{screen_port}' in command('status')
+            else:
+                assert '-L' not in args
+                assert 'screen sharing: disabled' in command('status')
+        check_args()
         os.kill(first,15)
         for _ in range(120):
             new=ready_pid()
             if new and new!=first: break
             time.sleep(.1)
         else: raise AssertionError(f'{kind} tunnel did not recover')
+        check_args()
         req=urllib.request.Request(f'http://127.0.0.1:{port}/mcp',data=b'{"jsonrpc":"2.0","id":1,"method":"initialize"}',headers={'Content-Type':'application/json'})
         with urllib.request.urlopen(req,timeout=5) as r: assert json.load(r)['result']['protocolVersion']=='2025-06-18'
     finally:
@@ -179,7 +204,7 @@ def reverse_check(kind, root):
             if not marker.exists() and not (root/'run'/'supervisor.pid').exists():break
             time.sleep(.1)
         assert not marker.exists() and not (root/'run'/'supervisor.pid').exists()
-    print(kind,'PASS reverse SSH readiness, reconnect, loopback MCP and shutdown',flush=True)
+    print(kind,'PASS reverse SSH readiness, reconnect, loopback MCP and shutdown; screen sharing',screen_sharing,flush=True)
 
 with tempfile.TemporaryDirectory(prefix='neo-node-contract-',dir=os.environ.get('NEO_TEST_TMP')) as tmp:
     root=pathlib.Path(tmp)
@@ -188,5 +213,6 @@ with tempfile.TemporaryDirectory(prefix='neo-node-contract-',dir=os.environ.get(
         d=root/kind; d.mkdir()
         results.append(check(kind,d))
         reverse_check(kind,root/(kind+'-reverse'))
+        reverse_check(kind,root/(kind+'-screen-sharing'),screen_sharing=True)
     assert results[0]==results[1], 'Runtime version, MCP initialize or tool schema mismatch'
     print('PASS identical MCP initialization and all seven tool schemas',flush=True)
