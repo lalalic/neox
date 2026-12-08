@@ -12,6 +12,7 @@ pub struct Config {
     pub hub_port: u16,
     pub hub_mcp_port: u16,
     pub reverse_port: Option<u16>,
+    pub screen_sharing_port: Option<u16>,
     pub access_token: String,
     pub local_mcp_port: u16,
     pub node_root: PathBuf,
@@ -99,6 +100,17 @@ impl Config {
         if reverse_port.is_some() && hub_target.is_empty() {
             return Err("reverse mode requires HUB_SSH_TARGET".into());
         }
+        let local_mcp_port = port("LOCAL_MCP_PORT", "8789")?;
+        let screen_sharing_port = match get("NODE_SCREEN_SHARING_PORT", "") {
+            value if value.is_empty() => None,
+            value => {
+                let parsed = value.parse::<u16>().map_err(|_| "invalid NODE_SCREEN_SHARING_PORT")?;
+                if reverse_port.is_none() || parsed == 0 || parsed == local_mcp_port {
+                    return Err("NODE_SCREEN_SHARING_PORT requires reverse mode and a distinct nonzero local port".into());
+                }
+                Some(parsed)
+            }
+        };
         let access_token = get("NODE_ACCESS_TOKEN", "");
         if reverse_port.is_none() && access_token.len() < 32 && !cfg!(test) {
             return Err("direct mode requires NODE_ACCESS_TOKEN (at least 32 characters)".into());
@@ -110,8 +122,9 @@ impl Config {
             hub_port: port("HUB_SSH_PORT", "22")?,
             hub_mcp_port: port("HUB_MCP_PORT", "0")?,
             reverse_port,
+            screen_sharing_port,
             access_token,
-            local_mcp_port: port("LOCAL_MCP_PORT", "8789")?,
+            local_mcp_port,
             node_root: root,
             ssh_key: if ssh_key.is_empty() {
                 None
@@ -175,6 +188,10 @@ impl Config {
             "127.0.0.1:{}:127.0.0.1:{}",
             self.reverse_port.unwrap_or(self.hub_mcp_port), self.local_mcp_port
         ));
+        if let Some(port) = self.screen_sharing_port {
+            a.push("-L".into());
+            a.push(format!("127.0.0.1:{port}:127.0.0.1:5900"));
+        }
         a.push(self.hub_target.clone());
         a
     }
@@ -197,6 +214,33 @@ pub fn ensure_file_mode(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_sharing_arguments_are_opt_in_and_loopback_only() {
+        let mut cfg = Config {
+            node_name: "test".into(),
+            mode: "session".into(),
+            hub_target: "test@example.invalid".into(),
+            hub_port: 22,
+            hub_mcp_port: 0,
+            reverse_port: Some(28789),
+            screen_sharing_port: None,
+            access_token: String::new(),
+            local_mcp_port: 8789,
+            node_root: PathBuf::from("/tmp/neo-test"),
+            ssh_key: None,
+            ssh_bin: PathBuf::from("/usr/bin/ssh"),
+            config_file: PathBuf::from("/tmp/neo-test/node.env"),
+        };
+        let disabled = cfg.ssh_args();
+        assert!(!disabled.contains(&"-L".to_owned()));
+        assert!(disabled.windows(2).any(|a| a == ["-R", "127.0.0.1:28789:127.0.0.1:8789"]));
+        cfg.screen_sharing_port = Some(15900);
+        let enabled = cfg.ssh_args();
+        assert!(enabled.windows(2).any(|a| a == ["-L", "127.0.0.1:15900:127.0.0.1:5900"]));
+        assert!(enabled.windows(2).any(|a| a == ["-R", "127.0.0.1:28789:127.0.0.1:8789"]));
+        assert_eq!(enabled.last().unwrap(), "test@example.invalid");
+    }
+
     #[test]
     fn expands_home_paths() {
         assert_eq!(expand_path("~/abc"), home().join("abc"));
