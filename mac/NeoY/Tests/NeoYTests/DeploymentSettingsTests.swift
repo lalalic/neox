@@ -238,4 +238,15 @@ final class DeploymentSettingsTests: XCTestCase {
             XCTAssertEqual(on.preferredTunnelMode, .quick)
         }
     }
+    func testTemporaryConnectorIdentityChangesWithEndpoint() {
+        var settings = NeoYDeploymentSettings()
+        settings.aiConnectorName = "neo-home98"
+        settings.tunnelMode = .quick
+        let first = settings.effectiveAIConnectorName(endpoint: "https://first.trycloudflare.com/mcp")
+        XCTAssertTrue(first.hasPrefix("neo-home98-"))
+        XCTAssertEqual(first, settings.effectiveAIConnectorName(endpoint: "https://first.trycloudflare.com/mcp"))
+        XCTAssertNotEqual(first, settings.effectiveAIConnectorName(endpoint: "https://second.trycloudflare.com/mcp"))
+        settings.tunnelMode = .named
+        XCTAssertEqual(settings.effectiveAIConnectorName(endpoint: "https://neo.example/mcp"), "neo-home98")
+    }
 }

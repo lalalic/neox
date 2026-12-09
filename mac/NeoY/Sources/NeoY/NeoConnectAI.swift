@@ -212,7 +212,7 @@ enum NeoConnectAI {
         let env = ProcessInfo.processInfo.environment.merging([
             "PATH": "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         ]) { _, configured in configured }
-        let connectorName = NeoYDeploymentSettingsStore.load().configuredAIConnectorName
+        let connectorName = NeoYDeploymentSettingsStore.load().effectiveAIConnectorName(endpoint: endpoint)
         // Rebind prior evidence to the current MCP identity before reading
         // connected statuses. A changed tunnel must invalidate stale checks.
         try NeoAIConnectionStore.rebind(to: endpoint, connectorName: connectorName)
@@ -262,7 +262,7 @@ enum NeoConnectAI {
         // different live URL or connector identity.
         let current = NeoYDeploymentSettingsStore.load()
         guard current.publicMCPURL == endpoint,
-              current.configuredAIConnectorName == connectorName else {
+              current.effectiveAIConnectorName(endpoint: endpoint) == connectorName else {
             throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
         }
         let mcpReady = receipt["mcp_ready"] as? Bool == true

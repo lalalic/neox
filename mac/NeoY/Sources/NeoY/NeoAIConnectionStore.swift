@@ -126,6 +126,6 @@ enum NeoAIConnectionStore {
         guard deployment.tunnelMode != .off,
               let endpoint = deployment.publicMCPURL else { return false }
         return isVerified(platform, endpoint: endpoint,
-                          connectorName: deployment.configuredAIConnectorName)
+                          connectorName: deployment.effectiveAIConnectorName(endpoint: endpoint))
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum NeoYTunnelMode: String, Codable, CaseIterable, Identifiable {
     case off, quick, named
@@ -20,6 +21,13 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     /// Optional for backwards-compatible decoding of existing deployment.json files.
     var aiConnectorName: String? = nil
     var configuredAIConnectorName: String { aiConnectorName ?? "neo" }
+    /// Temporary URLs are ephemeral. Do not replace a connector belonging
+    /// to another installation (or an earlier temporary tunnel).
+    func effectiveAIConnectorName(endpoint: String) -> String {
+        guard tunnelMode == .quick else { return configuredAIConnectorName }
+        let digest = SHA256.hash(data: Data(endpoint.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        return String(configuredAIConnectorName.prefix(50)) + "-" + digest
+    }
     var preferredTunnelMode: NeoYTunnelMode? = nil
     var remoteTools: Set<String>? = nil
     var remoteFeatures: Set<String>? = nil // legacy; migrated to remoteTools on load
@@ -174,7 +182,7 @@ enum NeoYDeploymentSettingsStore {
         if let endpoint = value.publicMCPURL {
             do {
                 try NeoAIConnectionStore.rebind(to: endpoint,
-                                                connectorName: value.configuredAIConnectorName)
+                                                connectorName: value.effectiveAIConnectorName(endpoint: endpoint))
             } catch {
                 // The validated deployment setting has already been saved.
                 // A corrupt user-owned proof file must not disable Remote MCP.

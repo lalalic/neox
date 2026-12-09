@@ -85,3 +85,5 @@ or permanent daemon is introduced. If the coordinator itself died without a
 receipt, report interruption and require a fresh readback, not a blind retry.
 
 For accounts shared by multiple Neo installations, configure a distinct connector name per device. Preserve any existing different endpoint and account-wide default. A preserved default is a successful setup only after independent functional MCP verification of the explicitly selected connector.
+
+Temporary tunnels use an endpoint-derived suffix on the configured connector name. Reuse the same name while the endpoint remains unchanged; a rotated address gets a distinct identity, and old connectors are not deleted automatically. A named tunnel is preferable for a durable connection.
