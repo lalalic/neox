@@ -261,7 +261,9 @@ async function main(){
     console.error('Neo Setup status page unavailable: '+String(error?.message||error));
   }
   return {status:result.status,platform,connector_name:connectorName,
-    mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,message:result.message};
+    mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,
+    ...(result.setup_stage?{setup_stage:result.setup_stage}:{}),
+    message:result.message};
  }finally{
   if(sid)try{await cli(['session','stop',sid],65000,{cleanup:true})}catch{}
   await fs.rm(dir,{recursive:true,force:true});
