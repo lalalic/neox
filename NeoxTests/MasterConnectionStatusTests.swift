@@ -42,4 +42,8 @@ final class MasterConnectionStatusTests: XCTestCase {
         XCTAssertEqual(client.endpoint, first)
         XCTAssertTrue(client.hasCredential)
     }
+    func testPinnedNodeCanDiscoverChangedOrigin() {
+        XCTAssertEqual(RemoteMCPClient.preferredEndpoint(paired: "https://old.example/mcp",
+            advertised: "https://new.example/mcp", fallback: "", hasNodePin: true), "https://new.example/mcp")
+    }
 }

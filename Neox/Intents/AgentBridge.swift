@@ -97,6 +97,8 @@ final class AgentBridgeDiscovery: ObservableObject {
         let ip: String?
         /// Public HTTPS endpoint; never contains a credential.
         let remoteURL: String?
+        /// Untrusted discovery hint, verified against the signed HTTPS proof.
+        var nodeID: String? = nil
         /// The NWEndpoint captured at browse time; it resolves lazily when a
         /// connection is opened against it (browse alone doesn't give the
         /// host/port — that's why the old row showed a bogus ":0").
@@ -137,13 +139,15 @@ final class AgentBridgeDiscovery: ObservableObject {
                 var port: UInt16?
                 var ip: String?
                 var remoteURL: String?
+                var nodeID: String?
                 if case .bonjour(let txt) = result.metadata {
                     if case .string(let h)? = txt.getEntry(for: "host") { host = h }
                     if case .string(let p)? = txt.getEntry(for: "port") { port = UInt16(p) }
                     if case .string(let a)? = txt.getEntry(for: "ip") { ip = a }
                     if case .string(let value)? = txt.getEntry(for: "remote") { remoteURL = value }
+                    if case .string(let value)? = txt.getEntry(for: "nodeId") { nodeID = value }
                 }
-                return Entry(id: n, name: n, host: host, port: port, ip: ip, remoteURL: remoteURL,
+                return Entry(id: n, name: n, host: host, port: port, ip: ip, remoteURL: remoteURL, nodeID: nodeID,
                              endpoint: result.endpoint)
             }
             Task { @MainActor [weak self] in

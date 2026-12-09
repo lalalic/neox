@@ -42,6 +42,35 @@ final class RemoteMCPClient: ObservableObject {
     private var localEndpoint: String?
     private var activeEndpoint: String?
     private var remoteToolNames: [String] = []
+    private let nodePinsKey = "neox.verifiedNodePinsV1"
+    private var verifiedNode: (endpoint: String, id: String)?
+    private var identityFlight: Task<Void, Error>?
+    private var identityFlightName: String?
+    private var identityFlightID: UUID?
+    private var pinnedNodeID: String? {
+        (UserDefaults.standard.dictionary(forKey: nodePinsKey) as? [String: String])?[selectedMasterName]
+    }
+    private func pinNode(_ id: String) {
+        var pins = UserDefaults.standard.dictionary(forKey: nodePinsKey) as? [String: String] ?? [:]
+        pins[selectedMasterName] = id
+        UserDefaults.standard.set(pins, forKey: nodePinsKey)
+    }
+
+    /// Only a freshly verified HTTPS origin may use an identity-scoped Mac login.
+    var desktopCredentialKey: String? {
+        guard let verifiedNode, verifiedNode.endpoint == endpoint, verifiedNode.id == pinnedNodeID else { return nil }
+        return "node:" + verifiedNode.id
+    }
+
+    var hasSavedDesktopLogin: Bool {
+        if let id = pinnedNodeID, MacScreenCredentials.load(for: "node:" + id) != nil { return true }
+        return MacScreenCredentials.load(for: endpoint) != nil
+    }
+
+    func desktopLoginForSettings() -> (username: String, password: String)? {
+        if let id = pinnedNodeID, let saved = MacScreenCredentials.load(for: "node:" + id) { return saved }
+        return MacScreenCredentials.load(for: endpoint)
+    }
 
     init() {
         let urls = UserDefaults.standard.stringArray(forKey: savedMacsKey) ?? []
@@ -94,17 +123,24 @@ final class RemoteMCPClient: ObservableObject {
     /// The Bonjour-selected Mac is the only authority for Remote Mac selection.
     /// Never send an existing access code to a newly advertised URL: Bonjour
     /// announcements are unauthenticated and must not authorize secret transfer.
-    func selectMaster(name: String, advertisedURL: String?) {
+    func selectMaster(name: String, advertisedURL: String?, advertisedNodeID: String? = nil) {
         guard !name.isEmpty else { return }
+        let selectionChanged = selectedMasterName != name
+        if selectionChanged { verifiedNode = nil }
         var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
         let firstBinding = selectedMasterName == "Neo Master" && known.isEmpty
         if firstBinding, !endpoint.isEmpty { known[name] = endpoint }
         selectedMasterName = name
         UserDefaults.standard.set(name, forKey: "neox.selectedMasterName")
-        let advertised = advertisedURL.flatMap(Self.validEndpoint)
+        let advertised = (pinnedNodeID == nil || advertisedNodeID == pinnedNodeID)
+            ? advertisedURL.flatMap(Self.validEndpoint) : nil
         let paired = known[name].flatMap(Self.validEndpoint).flatMap { hasSavedCredential(for: $0) ? $0 : nil }
+        // Keep a legacy pairing long enough to obtain its authenticated identity.
+        // Once pinned, discovery may propose a new origin; its own bearer and
+        // signed proof must succeed before any desktop password is released.
         let target = Self.preferredEndpoint(paired: paired, advertised: advertised,
-                                           fallback: known[name] ?? (firstBinding ? endpoint : ""))
+                                           fallback: known[name] ?? (firstBinding ? endpoint : ""),
+                                           hasNodePin: pinnedNodeID != nil)
         guard !target.isEmpty else {
             endpoint = ""
             activeEndpoint = nil
@@ -119,15 +155,123 @@ final class RemoteMCPClient: ObservableObject {
             loadSavedCredential(for:target)
             connected = false
         }
-        known[name] = target
-        UserDefaults.standard.set(known, forKey: namedMastersKey)
-        UserDefaults.standard.set(target, forKey: "remoteMCPURL")
+        if pinnedNodeID == nil || known[name] == target {
+            known[name] = target
+            UserDefaults.standard.set(known, forKey: namedMastersKey)
+            UserDefaults.standard.set(target, forKey: "remoteMCPURL")
+        } else if let previous = known[name] {
+            UserDefaults.standard.set(previous, forKey: "neox.retiredNodeAddress." + name)
+        }
     }
 
-    static func preferredEndpoint(paired: String?, advertised: String?, fallback: String) -> String {
-        // An authenticated, user-saved address is not replaced by an
-        // unauthenticated Bonjour announcement. Users can explicitly re-pair.
-        paired ?? advertised ?? fallback
+    static func preferredEndpoint(paired: String?, advertised: String?, fallback: String,
+                                  hasNodePin: Bool = false) -> String {
+        // The new origin's credential and identity are independently verified.
+        // An unpinned legacy pairing is retained only for the initial migration.
+        hasNodePin ? (advertised ?? paired ?? fallback) : (paired ?? advertised ?? fallback)
+    }
+
+    /// Discover the signed canonical URL through the authenticated gateway.
+    /// No token from one origin is sent to another origin.
+    func refreshNodeIdentity() async throws {
+        let name = selectedMasterName
+        if let flight = identityFlight, identityFlightName == name {
+            try await flight.value
+            return
+        }
+        // A selection change may occur while a prior network request finishes.
+        // Its response cannot mutate the new selection.
+        let id = UUID()
+        identityFlightID = id
+        identityFlightName = name
+        let task = Task { try await self.resolveNodeIdentity(name: name) }
+        identityFlight = task
+        defer {
+            if identityFlightID == id {
+                identityFlight = nil; identityFlightName = nil; identityFlightID = nil
+            }
+        }
+        try await task.value
+    }
+
+    private func resolveNodeIdentity(name: String) async throws {
+        guard !endpoint.isEmpty else { throw RemoteError.invalidEndpoint }
+        let retiredKey = "neox.retiredNodeAddress." + name
+        var obsolete = UserDefaults.standard.string(forKey: retiredKey)
+        for _ in 0..<2 {
+            let selected = endpoint
+            let generation = credentialGeneration
+            let expectedID = pinnedNodeID
+            guard selectedMasterName == name, hasCredential else { throw RemoteError.missingCredential }
+            let token = try await currentBearer(enroll: true)
+            guard selectedMasterName == name, endpoint == selected, credentialGeneration == generation else {
+                throw CancellationError()
+            }
+            let challenge = UUID().uuidString
+            guard var components = URLComponents(string: selected), components.scheme == "https" else {
+                throw RemoteError.invalidEndpoint
+            }
+            components.path = "/mobile/node-identity"
+            components.queryItems = [URLQueryItem(name: "challenge", value: challenge)]
+            guard let url = components.url else { throw RemoteError.invalidEndpoint }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.timeoutInterval = 12
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = false
+            config.urlCache = nil
+            let session = URLSession(configuration: config, delegate: NeoMobileOAuthNoRedirect(), delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+            let (bytes, response) = try await session.data(for: request)
+            guard !Task.isCancelled, selectedMasterName == name, endpoint == selected,
+                  credentialGeneration == generation else { throw CancellationError() }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                throw RemoteError.http((response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+            let proof = try JSONDecoder().decode(MobileNodeIdentity.self, from: bytes)
+            try proof.verify(challenge: challenge, pinnedID: expectedID)
+            guard let canonical = Self.validEndpoint(proof.remoteURL) else { throw RemoteError.invalidEndpoint }
+            pinNode(proof.nodeId)
+            let nodeKey = "node:" + proof.nodeId
+            // Existing endpoint-scoped login is migrated only after its own
+            // authenticated signed identity has been verified.
+            if let legacy = MacScreenCredentials.load(for: selected) {
+                if MacScreenCredentials.load(for: nodeKey) == nil {
+                    try MacScreenCredentials.save(username: legacy.username, password: legacy.password, for: nodeKey)
+                }
+                MacScreenCredentials.delete(for: selected)
+            }
+            verifiedNode = (selected, proof.nodeId)
+            if canonical == selected {
+                var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
+                known[name] = canonical
+                UserDefaults.standard.set(known, forKey: namedMastersKey)
+                rememberCurrentMac()
+                if let obsolete, obsolete != selected {
+                    Self.deleteSecret(account: Self.oauthAccount(for: obsolete))
+                    Self.deleteSecret(account: Self.credentialAccount(for: obsolete))
+                    savedMacs.removeAll { $0.url == obsolete }
+                    UserDefaults.standard.set(savedMacs.map(\.url), forKey: savedMacsKey)
+                    UserDefaults.standard.removeObject(forKey: retiredKey)
+                }
+                return
+            }
+            // An authenticated server may declare a different current URL.
+            // Move the selection, never the issuer-bound bearer.
+            obsolete = selected
+            UserDefaults.standard.set(selected, forKey: retiredKey)
+            endpoint = canonical
+            activeEndpoint = nil
+            localEndpoint = nil
+            verifiedNode = nil
+            loadSavedCredential(for: canonical)
+            disconnect()
+            var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
+            known[name] = canonical
+            UserDefaults.standard.set(known, forKey: namedMastersKey)
+            UserDefaults.standard.set(canonical, forKey: "remoteMCPURL")
+        }
+        throw RemoteError.invalidEndpoint
     }
 
     func hasSavedCredential(for raw: String) -> Bool {
@@ -138,22 +282,28 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     private static func validEndpoint(_ raw: String) -> String? {
-        guard let url = URL(string: raw), url.scheme == "https",
-              url.host != nil, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil else { return nil }
-        let value = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return value.hasSuffix("/mcp") ? value : value + "/mcp"
+        guard let origin = try? NeoMobileOAuth.origin(for: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        return origin + "/mcp"
     }
     var isTerminalActive: Bool { sessionID != nil }
     var hasTerminalTool: Bool { !terminalTool.isEmpty }
 
     func openVNCTunnel() async throws -> VNCLoopbackRelay {
-        guard hasConfiguredAddress, !bearer.isEmpty else { throw RemoteError.missingCredential }
+        guard hasConfiguredAddress, !bearer.isEmpty, desktopCredentialKey != nil else {
+            throw RemoteError.nodeIdentityMismatch
+        }
         let selected = endpoint, generation = credentialGeneration
         let token = try await currentBearer()
-        guard endpoint == selected, credentialGeneration == generation else { throw RemoteError.missingCredential }
-        let isLAN = oauthGrant == nil && activeEndpoint?.hasPrefix("http://") == true
-        return try await VNCLoopbackRelay.start(url: remoteURL(path: "/vnc", scheme: isLAN ? "ws" : "wss"), token: token)
+        guard endpoint == selected, credentialGeneration == generation, desktopCredentialKey != nil else {
+            throw RemoteError.nodeIdentityMismatch
+        }
+        guard var components = URLComponents(string: selected), components.scheme == "https" else {
+            throw RemoteError.invalidEndpoint
+        }
+        components.scheme = "wss"
+        components.path = "/vnc"
+        guard let url = components.url else { throw RemoteError.invalidEndpoint }
+        return try await VNCLoopbackRelay.start(url: url, token: token)
     }
 
     /// Feature routes share the configured Neo Remote host and HTTPS gateway.
@@ -234,6 +384,11 @@ final class RemoteMCPClient: ObservableObject {
         }
         guard endpoint==selected,credentialGeneration==generation else{return}
         MacScreenCredentials.delete(for: endpoint)
+        if let id = pinnedNodeID { MacScreenCredentials.delete(for: "node:" + id) }
+        var pins = UserDefaults.standard.dictionary(forKey: nodePinsKey) as? [String: String] ?? [:]
+        pins.removeValue(forKey: selectedMasterName)
+        UserDefaults.standard.set(pins, forKey: nodePinsKey)
+        UserDefaults.standard.removeObject(forKey: "neox.retiredNodeAddress." + selectedMasterName)
         credentialRevisions[endpoint]=UUID()
         Self.deleteSecret(account: Self.oauthAccount(for:endpoint))
         Self.deleteSecret(account: Self.credentialAccount(for: endpoint))
@@ -876,6 +1031,7 @@ final class RemoteMCPClient: ObservableObject {
         return grant
     }
     private func loadSavedCredential(for endpoint:String) {
+        verifiedNode = nil
         credentialGeneration=UUID()
         // A refresh request already sent must be allowed to finish writing
         // its rotated credential. Its result is never used by a new selection.
@@ -983,13 +1139,14 @@ final class RemoteMCPClient: ObservableObject {
 }
 
 enum RemoteError: LocalizedError {
-    case invalidEndpoint, missingCredential, invalidResponse, toolsUnavailable, credentialSave
+    case invalidEndpoint, missingCredential, invalidResponse, toolsUnavailable, credentialSave, nodeIdentityMismatch
     case http(Int), toolFailure(String), rpcFault(Int, String)
 
     var errorDescription: String? {
         switch self {
         case .invalidEndpoint: "Enter your Mac's secure address."
         case .missingCredential: "Enter your Mac's access code."
+        case .nodeIdentityMismatch: "Could not verify this Mac’s identity. Check its secure address and pairing."
         case .invalidResponse: "Your Mac sent an unexpected reply."
         case .toolsUnavailable: "Commands are not available on this Mac."
         case .credentialSave: "Could not save the access code."

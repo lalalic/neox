@@ -809,6 +809,30 @@ public final class MCPServer {
             return
         }
 
+        // A signed installation identity lets a paired phone verify a new
+        // HTTPS origin without ever forwarding the previous issuer's token.
+        if path == "/mobile/node-identity" {
+            guard method == "GET", gatewayBearer else {
+                sendHTTP(connection: connection, status: 403, body: nil,
+                         extraHeaders: ["Cache-Control": "no-store"])
+                return
+            }
+            let challenges = URLComponents(string: "http://localhost" + requestTarget)?
+                .queryItems?.filter { $0.name == "challenge" } ?? []
+            guard challenges.count == 1, let challenge = challenges[0].value,
+                  UUID(uuidString: challenge) != nil else {
+                sendHTTP(connection: connection, status: 400, body: nil)
+                return
+            }
+            guard let proof = try? NeoMobileNodeIdentity.response(challenge: challenge) else {
+                sendHTTP(connection: connection, status: 500, body: nil)
+                return
+            }
+            sendHTTP(connection: connection, status: 200, body: proof,
+                     contentType: "application/json", extraHeaders: ["Cache-Control": "no-store"])
+            return
+        }
+
         // Mobile device registration is protected by the Master Access Code.
         // Notification submission is strictly loopback-only. Neither is MCP.
         if path.hasPrefix("/mobile/") {

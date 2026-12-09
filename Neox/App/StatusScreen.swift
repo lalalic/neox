@@ -95,15 +95,25 @@ struct StatusView: View {
 
     private func checkSavedMaster() async {
         guard !showingRemote, !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
-        if savedMaster.selectedMasterName != preferred || !savedMaster.hasConfiguredAddress {
-            let advertised = bridge.discoveredBridges.first { $0.name == preferred }
-            savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL)
-        }
+        let advertised = bridge.discoveredBridges.first { $0.name == preferred }
+        savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL, advertisedNodeID: advertised?.nodeID)
         // Missing credentials are a setup state, not proof that the Mac is offline.
         guard savedMaster.hasCredential && savedMaster.hasConfiguredAddress else {
             remoteChecked = false
             return
         }
+        // A legacy server can still serve existing review/chat operations;
+        // Desktop always requires the signed identity before sending its login.
+        do { try await savedMaster.refreshNodeIdentity() }
+        catch {
+            if case RemoteError.nodeIdentityMismatch = error {
+                savedMaster.disconnect()
+                remoteChecked = true
+                return
+            }
+            if !savedMaster.hasCredential { remoteChecked = false; return }
+        }
+        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
         await savedMaster.connect()
         guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
         if savedMaster.connected {

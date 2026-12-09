@@ -235,7 +235,7 @@ struct VNCViewerView: View {
                     }
                     .accessibilityLabel("Open keyboard")
                     Button {
-                        if let saved = MacScreenCredentials.load(for: remote.endpoint) {
+                        if let key = remote.desktopCredentialKey, let saved = MacScreenCredentials.load(for: key) {
                             input = saved.password
                             passwordInInput = true
                         }
@@ -245,7 +245,7 @@ struct VNCViewerView: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Type saved password")
-                    .disabled(MacScreenCredentials.load(for: remote.endpoint) == nil)
+                    .disabled(remote.desktopCredentialKey.flatMap { MacScreenCredentials.load(for: $0) } == nil)
                     Spacer()
                 }
                 .font(.caption)
@@ -306,7 +306,7 @@ struct VNCViewerView: View {
         if !retrying { automaticRetries = 0 }
         retryPending = false
         closeDesktop()
-        guard let saved = MacScreenCredentials.load(for: remote.endpoint),
+        guard let key = remote.desktopCredentialKey, let saved = MacScreenCredentials.load(for: key),
               !saved.username.isEmpty, !saved.password.isEmpty else {
             viewer.error = "Enter your Mac account and password in Settings."
             return
