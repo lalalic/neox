@@ -243,10 +243,15 @@ final class DeploymentSettingsTests: XCTestCase {
         settings.aiConnectorName = "neo-home98"
         settings.tunnelMode = .quick
         let first = settings.effectiveAIConnectorName(endpoint: "https://first.trycloudflare.com/mcp")
-        XCTAssertTrue(first.hasPrefix("neo-home98-"))
+        XCTAssertEqual(first,"neo-home98")
         XCTAssertEqual(first, settings.effectiveAIConnectorName(endpoint: "https://first.trycloudflare.com/mcp"))
-        XCTAssertNotEqual(first, settings.effectiveAIConnectorName(endpoint: "https://second.trycloudflare.com/mcp"))
+        XCTAssertEqual(first, settings.effectiveAIConnectorName(endpoint: "https://second.trycloudflare.com/mcp"))
+        settings.aiConnectorName = nil
+        let defaultFirst=settings.effectiveAIConnectorName(endpoint: "https://first.trycloudflare.com/mcp")
+        XCTAssertTrue(defaultFirst.hasPrefix("neo-"))
+        XCTAssertNotEqual(defaultFirst,settings.effectiveAIConnectorName(endpoint: "https://second.trycloudflare.com/mcp"))
         settings.tunnelMode = .named
+        settings.aiConnectorName = "neo-home98"
         XCTAssertEqual(settings.effectiveAIConnectorName(endpoint: "https://neo.example/mcp"), "neo-home98")
     }
 }

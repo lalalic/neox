@@ -21,10 +21,14 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     /// Optional for backwards-compatible decoding of existing deployment.json files.
     var aiConnectorName: String? = nil
     var configuredAIConnectorName: String { aiConnectorName ?? "neo" }
-    /// Temporary URLs are ephemeral. Do not replace a connector belonging
-    /// to another installation (or an earlier temporary tunnel).
+    /// An explicit name is authoritative, including for temporary tunnels.
+    /// With no explicit name, use an endpoint-specific identity so a fresh
+    /// default installation cannot collide with another machine.
+    /// Setup Actions must verify the existing exact-name endpoint before
+    /// reusing or changing it after any tunnel rotation.
     func effectiveAIConnectorName(endpoint: String) -> String {
-        guard tunnelMode == .quick else { return configuredAIConnectorName }
+        guard tunnelMode == .quick, aiConnectorName == nil
+        else { return configuredAIConnectorName }
         let digest = SHA256.hash(data: Data(endpoint.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
         return String(configuredAIConnectorName.prefix(50)) + "-" + digest
     }
