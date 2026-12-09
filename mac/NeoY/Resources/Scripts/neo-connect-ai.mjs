@@ -229,7 +229,8 @@ async function main(){
   // this input. The Action receives a pathname, never credential contents.
   let inputFile=null,securityInput=null;
   if(Object.hasOwn(setup.fields,'security_input_file')){
-   securityInput=await deferredSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid});
+   securityInput=await deferredSetupSecurityInput({provider:platform,endpoint:publicEndpoint,sessionId:sid,
+     supportDirectory:process.env.NEO_SETUP_SUPPORT_DIRECTORY||null});
    inputFile=securityInput.path;
   }
   try {

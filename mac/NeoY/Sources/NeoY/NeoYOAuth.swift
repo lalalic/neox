@@ -390,6 +390,7 @@ final class NeoYOAuthService: @unchecked Sendable {
     func issueSetupAuthorization(provider: String) -> (secret: String, expiresAt: Date)? {
         let redirect: String
         switch provider {
+        case "chatgpt": redirect = "https://chatgpt.com/connector_platform_oauth_redirect"
         case "claude": redirect = "https://claude.ai/api/mcp/auth_callback"
         case "grok": redirect = "https://grok.com/connectors-oauth-exchange-code/"
         default: return nil

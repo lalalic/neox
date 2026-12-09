@@ -48,7 +48,7 @@ test('Neo.app refuses unsafe local credentials and mismatched response',async()=
     endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
     http:async()=>assert.fail('never call the issuer with an unsafe token')}));
   await fs.chmod(path.join(f.home,'.neo','data','app','core-token'),0o600);
-  await assert.rejects(prepareSetupSecurityInput({provider:'chatgpt',
+  await assert.rejects(prepareSetupSecurityInput({provider:'unapproved',
     endpoint:'https://neo.example.test/mcp',sessionId:'c381a4fadd21e7bd',home:f.home,
     http:async()=>assert.fail('unapproved provider')}));
   await assert.rejects(prepareSetupSecurityInput({provider:'claude',
@@ -76,4 +76,27 @@ test('deferred OAuth input is minted only on exact non-secret request and cleane
   await lease.close();await assert.rejects(fs.stat(lease.path),{code:'ENOENT'});
   await assert.rejects(fs.stat(lease.path+'.request'),{code:'ENOENT'});
  }finally{await lease?.close().catch(()=>{});await f.clean()}
+});
+
+test('ChatGPT quick tunnel issues a provider-bound short-lived input using the selected layout',async()=>{
+ const f=await fixture();
+ try{
+  const source=path.join(f.home,'.neo','data','app'),selected=path.join(f.home,'legacy');
+  await fs.rename(source,selected);
+  await fs.writeFile(path.join(selected,'deployment.json'),
+    JSON.stringify({mcpPort:6767,tunnelMode:'quick'}),{mode:0o600});
+  await fs.writeFile(path.join(selected,'public-url'),'https://current.trycloudflare.com',{mode:0o600});
+  const config={provider:'chatgpt',endpoint:'https://current.trycloudflare.com/mcp',
+    sessionId:'c381a4fadd21e7bd',home:f.home,supportDirectory:selected,
+    http:async()=>({status:200,json:async()=>({provider:'chatgpt',
+      secret:'synthetic-short-lived-one-use-secret-12345678',
+      expires_at:new Date(Date.now()+110000).toISOString()})})};
+  const file=await prepareSetupSecurityInput(config);
+  const content=JSON.parse(await fs.readFile(file,'utf8'));
+  assert.equal(content.redirect_uri,'https://chatgpt.com/connector_platform_oauth_redirect');
+  assert.equal(content.session_id,'c381a4fadd21e7bd');
+  await assert.rejects(prepareSetupSecurityInput({...config,
+    endpoint:'https://old.trycloudflare.com/mcp',
+    http:async()=>assert.fail('Never request for stale endpoint')}));
+ }finally{await f.clean()}
 });

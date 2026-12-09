@@ -13,8 +13,10 @@ final class NeoYOAuthTests: XCTestCase {
             clientID:"test",
             consentToken:"synthetic-core-consent-test-0123456789abcdef",
             stateURL:directory.appendingPathComponent("native-oauth-state.json"))
-        XCTAssertNil(service.issueSetupAuthorization(provider:"chatgpt"),
+        XCTAssertNil(service.issueSetupAuthorization(provider:"unapproved"),
                      "Only explicitly supported providers can receive short-lived setup inputs.")
+        let chatgpt=try XCTUnwrap(service.issueSetupAuthorization(provider:"chatgpt"))
+        XCTAssertFalse(service.isAuthorizedBearer(chatgpt.secret))
         let issued=try XCTUnwrap(service.issueSetupAuthorization(provider:"claude"))
         XCTAssertFalse(service.isAuthorizedBearer(issued.secret),
                        "Short-lived setup token must never grant MCP tool access.")

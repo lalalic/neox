@@ -8,6 +8,7 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 
 export const CALLBACKS=Object.freeze({
+  chatgpt:'https://chatgpt.com/connector_platform_oauth_redirect',
   claude:'https://claude.ai/api/mcp/auth_callback',
   grok:'https://grok.com/connectors-oauth-exchange-code/'
 });
@@ -17,11 +18,12 @@ const privateStat=st=>st.isFile()&&!st.isSymbolicLink()&&(st.mode&0o077)===0
 
 export async function prepareSetupSecurityInput({
   provider,endpoint,sessionId,
-  home=os.homedir(),http=fetch,now=Date.now(),destination=null
+  home=os.homedir(),http=fetch,now=Date.now(),destination=null,supportDirectory=null
 }){
   if(!Object.hasOwn(CALLBACKS,provider)||!/^https:\/\/[a-z0-9.-]+\/mcp$/.test(endpoint)
      ||typeof sessionId!=='string'||!/^[-a-f0-9]{8,64}$/.test(sessionId))throw fail();
-  const app=path.join(home,'.neo','data','app');
+  const app=supportDirectory??path.join(home,'.neo','data','app');
+  if(!path.isAbsolute(app))throw fail();
   const coreFile=path.join(app,'core-token');
   const s=await fs.lstat(coreFile);
   if(!privateStat(s)||s.size<16||s.size>8192)throw fail();
@@ -34,9 +36,19 @@ export async function prepareSetupSecurityInput({
   }finally{await fd.close()}
   if(core.length<16)throw fail();
   const deployment=JSON.parse(await fs.readFile(path.join(app,'deployment.json'),'utf8'));
+  let expected;
+  if(deployment.tunnelMode==='named'){
+    expected='https://'+deployment.publicHostname+'/mcp';
+  }else if(deployment.tunnelMode==='quick'){
+    const publicFile=path.join(app,'public-url'),st=await fs.lstat(publicFile);
+    if(!st.isFile()||st.isSymbolicLink()||st.size>512
+      ||(typeof process.getuid==='function'&&st.uid!==process.getuid()))throw fail();
+    const publicOrigin=(await fs.readFile(publicFile,'utf8')).trim();
+    if(!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(publicOrigin))throw fail();
+    expected=publicOrigin+'/mcp';
+  }
   if(!Number.isInteger(deployment.mcpPort)||deployment.mcpPort<1||deployment.mcpPort>65535
-     ||deployment.tunnelMode!=='named'
-     ||'https://'+deployment.publicHostname+'/mcp'!==endpoint)throw fail();
+     ||expected!==endpoint)throw fail();
   const uri='http://127.0.0.1:'+deployment.mcpPort+'/setup/security-input/v1/issue';
   const response=await http(uri,{
     method:'POST',

@@ -211,7 +211,8 @@ enum NeoConnectAI {
         }
         guard verified else { throw verificationError }
         let env = ProcessInfo.processInfo.environment.merging([
-            "PATH": "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            "PATH": "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "NEO_SETUP_SUPPORT_DIRECTORY": NeoYPaths.supportDirectory.path
         ]) { _, configured in configured }
         let connectorName = NeoYDeploymentSettingsStore.load().effectiveAIConnectorName(endpoint: endpoint)
         // Rebind prior evidence to the current MCP identity before reading
