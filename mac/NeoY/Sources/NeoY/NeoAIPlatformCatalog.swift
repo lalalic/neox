@@ -43,10 +43,40 @@ enum NeoAIPlatformCatalog {
         return result
     }
 
+    static func decodeBulk(_ data: Data) throws -> [NeoAIPlatform] {
+        guard let profiles = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw NSError(domain: "NeoAIPlatformCatalog", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid WebHelm bulk platform profiles"])
+        }
+        var byID: [String: Data] = [:]
+        var duplicates = Set<String>()
+        for profile in profiles {
+            guard let id = profile["platform"] as? String, NeoAIPlatform.validID(id) else { continue }
+            if byID[id] != nil { duplicates.insert(id) }
+            byID[id] = try JSONSerialization.data(withJSONObject: profile)
+        }
+        for id in duplicates { byID.removeValue(forKey: id) }
+        let ids = try JSONSerialization.data(withJSONObject: byID.keys.sorted())
+        return try decode(ids) { id in byID[id] ?? Data() }
+    }
+
     static func installed() throws -> [NeoAIPlatform] {
         let executable = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/webhelm")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { return [] }
         let env = ProcessInfo.processInfo.environment.merging(["PATH": NeoCLISetup.nodeEnvironmentPath]) { _, configured in configured }
+        let bulk = try NeoCLISetup.runCLI(executable: executable,
+            arguments: ["platform", "profile", "--all"], environment: env)
+        if bulk.status == 0, let raw = bulk.stdout.data(using: .utf8) {
+            return try decodeBulk(raw)
+        }
+        // Older installed runtimes can still connect; only an unsupported
+        // option falls back to the existing per-platform discovery path.
+        guard bulk.stderr.contains("invalid platform or action name: --all") ||
+              bulk.stderr.contains("unknown platform: --all") ||
+              bulk.stderr.contains("unknown command") else {
+            throw NSError(domain: "NeoAIPlatformCatalog", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Cannot read WebHelm platform profiles."])
+        }
         let list = try NeoCLISetup.runCLI(executable: executable,
                                           arguments: ["platform", "list"], environment: env)
         guard list.status == 0, let data = list.stdout.data(using: .utf8) else { return [] }

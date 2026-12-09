@@ -722,21 +722,12 @@ final class NeoYSetupModel: ObservableObject {
             let message: String
             let needsAttention: Bool
             do {
-                try await NeoConnectAI.waitUntilReady(for: platform)
-                try Task.checkCancellation()
-                let approved = try await MainActor.run { [weak self] () throws -> Bool in
+                let outcome = try await NeoConnectAI.run(platform: platform) { [weak self] in
                     guard let self else { return false }
                     return try self.approveRemoteConnectionIfNeeded(platform: platform)
                 }
-                try Task.checkCancellation()
-                if approved {
-                    let outcome = try await NeoConnectAI.run(platform: platform)
-                    message = outcome.message
-                    needsAttention = outcome.needsAttention
-                } else {
-                    message = "Neo connection cancelled. Remote access was not changed."
-                    needsAttention = false
-                }
+                message = outcome.message
+                needsAttention = outcome.needsAttention
             } catch is CancellationError {
                 message = "Neo connection cancelled."
                 needsAttention = false

@@ -160,7 +160,7 @@ else if(a[0]==='session'&&a[1]==='exec'){
  const body=fs.readFileSync(a[a.indexOf('--code-file')+1],'utf8');
  if(body.includes('neoSetupReady ==='))result={stdout:'true'};
  else if(body.includes('neo:setup-catalog'))result={stdout:JSON.stringify({ok:true,count:1})};
- else if(body.includes('page_info'))result={stdout:JSON.stringify({url:'https://neo.qili2.com/setup/?platform=chatgpt'})};
+ else if(body.includes('page_info'))result={stdout:JSON.stringify({url:mode==='moved-preview'?'https://example.invalid/':'https://neo.qili2.com/setup/?platform=chatgpt'})};
  else result={stdout:'true'};
 }
 else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
@@ -172,14 +172,14 @@ else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
 console.log(JSON.stringify(result));
 `,{mode:0o700});
   const script=fileURLToPath(new URL('../../Resources/Scripts/neo-connect-ai.mjs',import.meta.url));
-  const run=async mode=>{
+  const run=async (mode,preview='')=>{
    await fs.writeFile(log,'');
    const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log,NEO_SETUP_STATE_DIR:path.join(d,'state-'+mode)};
    const catalogFile=path.join(d,'native-catalog.json');
    await fs.writeFile(catalogFile,JSON.stringify({version:1,platforms:[
      {id:'chatgpt',title:'ChatGPT',connected:false}
    ]}));
-   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt',catalogFile],{env});
+   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt',catalogFile,preview],{env});
   };
   const calls=async()=> (await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   const good=await run('ready');
@@ -204,6 +204,16 @@ console.log(JSON.stringify(result));
   assert.equal(reviewCalls.filter(a=>a[0]==='platform'&&a[1]==='run').length,1);
   assert.equal(reviewCalls.some(a=>a[1]==='ask-user'),false);
   assert.equal(reviewCalls.at(-1)[1],'stop');
+  const adopted=JSON.parse((await run('adopted','1234567890abcdef')).stdout);
+  assert.equal(adopted.status,'ready');
+  const adoptedCalls=await calls();
+  assert.equal(adoptedCalls.some(a=>a[0]==='session'&&a[1]==='start'),false);
+  assert.ok(adoptedCalls.some(a=>a[0]==='platform'&&a[1]==='run'&&a.includes('1234567890abcdef')));
+  assert.equal(adoptedCalls.at(-1)[2],'1234567890abcdef');
+  await assert.rejects(run('invalid-preview','another-session'),/Invalid native setup preview/);
+  await assert.rejects(run('moved-preview','1234567890abcdef'),/Setup preview navigated away/);
+  assert.equal((await calls()).some(a=>a[0]==='platform'&&a[1]==='run'),false);
+  assert.equal((await calls()).at(-1)[2],'1234567890abcdef');
   await assert.rejects(run('bad-receipt'),/incompatible receipt/);
   assert.equal((await calls()).at(-1)[1],'stop');
  }finally{await fs.rm(d,{recursive:true,force:true});}

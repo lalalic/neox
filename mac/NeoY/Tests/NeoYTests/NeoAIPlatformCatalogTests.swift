@@ -41,4 +41,16 @@ final class NeoAIPlatformCatalogTests: XCTestCase {
         XCTAssertTrue(NeoAIPlatform.validID("next_ai_2"))
         XCTAssertThrowsError(try NeoAIPlatformCatalog.decode(Data(#"{"not":"an array"}"#.utf8)) { _ in Data() })
     }
+
+    func testBulkCatalogPreservesOfficialFilteringAndRejectsDuplicateProfiles() throws {
+        let grok = #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}},{"name":"status-neo","source":"Official","platform":"grok","fields":{"connector_name":{}}}]}"#
+        let local = #"{"platform":"local","actions":[{"name":"setup-neo","source":"Local"}]}"#
+        let blocked = #"{"platform":"broken","blocked":true}"#
+        let raw = Data(("["+grok+","+local+","+blocked+"]").utf8)
+        XCTAssertEqual(try NeoAIPlatformCatalog.decodeBulk(raw), [NeoAIPlatform(id:"grok",title:"Grok")])
+        XCTAssertEqual(try NeoAIPlatformCatalog.decodeBulk(Data(("["+grok+","+grok+"]").utf8)), [])
+        XCTAssertThrowsError(try NeoAIPlatformCatalog.decodeBulk(Data("{}".utf8)))
+        XCTAssertTrue(NeoConnectAI.validSetupSessionID("1234567890abcdef"))
+        XCTAssertFalse(NeoConnectAI.validSetupSessionID("../another-session"))
+    }
 }

@@ -76,8 +76,95 @@ enum NeoConnectAI {
         let needsAttention: Bool
     }
 
-    static func run(platform: NeoAIPlatform? = nil) async throws -> Outcome {
+    // The preview is a managed WebHelm Session, not an unmanaged browser tab.
+    // It carries no endpoint or credentials and cannot initiate provider setup.
+    // Only the native preflight can hand it to the independent coordinator.
+    private static func openSetupPreview(platform: NeoAIPlatform?) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let fm = FileManager.default
+        let state = home.appendingPathComponent(".neo/data/app/ai-setup-coordinator/active.json")
+        let webhelm = home.appendingPathComponent(".local/bin/webhelm")
+        // Reattach to a durable coordinator without acquiring a second tab.
+        guard !fm.fileExists(atPath: state.path), fm.isExecutableFile(atPath: webhelm.path) else { return nil }
+        let env = ProcessInfo.processInfo.environment.merging(["PATH": NeoCLISetup.nodeEnvironmentPath]) { _, configured in configured }
+        var owned: String?
+        do {
+            guard var url = URLComponents(string: "https://neo.qili2.com/setup/") else { return nil }
+            if let platform { url.queryItems = [URLQueryItem(name: "platform", value: platform.id)] }
+            guard let address = url.url?.absoluteString else { return nil }
+            let started = try NeoCLISetup.runCLI(executable: webhelm,
+                arguments: ["session", "start", "--url", address], environment: env)
+            guard started.status == 0,
+                  let data = started.stdout.data(using: .utf8),
+                  let receipt = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let sid = receipt["session_id"] as? String, validSetupSessionID(sid) else { return nil }
+            owned = sid
+            let code = fm.temporaryDirectory.appendingPathComponent("neo-setup-preview-\(UUID().uuidString).mjs")
+            let source = #"""
+                await activate_tab();
+                await wait_for_load();
+                await js(`(()=>{if(location.origin!=='https://neo.qili2.com'||!['/setup','/setup/'].includes(location.pathname))return false;
+                const el=document.getElementById('platform-loading');if(el){el.id='platform-preparing';el.textContent='Preparing Neo…';}return true;})()`);
+                """#
+            guard fm.createFile(atPath: code.path, contents: Data(source.utf8),
+                                attributes: [.posixPermissions: 0o600]) else { throw failure("Cannot prepare setup preview.") }
+            defer { try? fm.removeItem(at: code) }
+            let activated = try NeoCLISetup.runCLI(executable: webhelm,
+                arguments: ["session", "exec", sid, "--code-file", code.path], environment: env)
+            guard activated.status == 0 else { throw failure("Cannot activate setup preview.") }
+            return sid
+        } catch {
+            if let owned { releaseSetupPreview(owned) }
+            // Fresh installs may not yet have a ready WebHelm. The existing
+            // readiness path will open the selector once the runtime exists.
+            return nil
+        }
+    }
+
+    static func validSetupSessionID(_ id: String) -> Bool {
+        id.range(of: "^[a-f0-9]{16}$", options: .regularExpression) != nil
+    }
+
+    private static func releaseSetupPreview(_ sid: String) {
+        let webhelm = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/webhelm")
+        let env = ProcessInfo.processInfo.environment.merging(["PATH": NeoCLISetup.nodeEnvironmentPath]) { _, configured in configured }
+        _ = try? NeoCLISetup.runCLI(executable: webhelm, arguments: ["session", "stop", sid], environment: env)
+    }
+
+    private static func maintainSetupPreview(_ sid: String) -> Task<Void, Never> {
+        Task.detached {
+            let webhelm = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/webhelm")
+            let env = ProcessInfo.processInfo.environment.merging(["PATH": NeoCLISetup.nodeEnvironmentPath]) { _, configured in configured }
+            while !Task.isCancelled {
+                do { try await NeoYSleep.sleep(for: .seconds(20)) } catch { return }
+                if Task.isCancelled { return }
+                _ = try? NeoCLISetup.runCLI(executable: webhelm,
+                    arguments: ["session", "heartbeat", sid], environment: env)
+            }
+        }
+    }
+
+    static func run(platform: NeoAIPlatform? = nil,
+                    approve: @MainActor @Sendable () throws -> Bool) async throws -> Outcome {
+        try Task.checkCancellation()
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let preview = openSetupPreview(platform: platform)
+        if preview != nil {
+            NSLog("Neo setup preview ready in %.2f s", ProcessInfo.processInfo.systemUptime - startedAt)
+        }
+        let keepAlive = preview.map { maintainSetupPreview($0) }
+        // On failed preflight or cancelled handoff, release only this exact
+        // preview lease; stopping an already-released session is harmless.
+        defer {
+            keepAlive?.cancel()
+            if let preview { releaseSetupPreview(preview) }
+        }
         try await waitUntilReady(for: platform)
+        try Task.checkCancellation()
+        guard try await approve() else {
+            return Outcome(message: "Neo connection cancelled. Remote access was not changed.", needsAttention: false)
+        }
+        try Task.checkCancellation()
         guard let resource = Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs")
             ?? Bundle.main.url(forResource: "neo-connect-ai", withExtension: "mjs", subdirectory: "Scripts") else {
             throw failure("Missing bundled Connect AI workflow.")
@@ -104,6 +191,8 @@ enum NeoConnectAI {
         guard let endpoint else {
             throw failure("Remote MCP is not ready. Check the existing tunnel in Setup.")
         }
+        // Read the installed catalog concurrently with remote verification.
+        async let discoveredPlatforms = NeoAIPlatformCatalog.installed()
         // A recorded URL does not prove that the tunnel routes to *this* Neo.
         // Validate the OAuth discovery document before modifying any AI account.
         var verificationError: Error = failure("Public MCP endpoint is not reachable")
@@ -127,7 +216,7 @@ enum NeoConnectAI {
         // Rebind prior evidence to the current MCP identity before reading
         // connected statuses. A changed tunnel must invalidate stale checks.
         try NeoAIConnectionStore.rebind(to: endpoint, connectorName: connectorName)
-        let available = try NeoAIPlatformCatalog.installed()
+        let available = try await discoveredPlatforms
         let platforms: [[String: Any]] = available.map { item in
             ["id": item.id, "title": item.title,
              "connected": NeoAIConnectionStore.isVerified(item.id,
@@ -146,9 +235,11 @@ enum NeoConnectAI {
             throw failure("Could not prepare the platform catalog.")
         }
         defer { try? FileManager.default.removeItem(at: catalogFile) }
+        NSLog("Neo setup preflight ready in %.2f s", ProcessInfo.processInfo.systemUptime - startedAt)
+        keepAlive?.cancel()
         let output = try await runCoordinator(
             arguments: ["node", resource.path, endpoint, connectorName,
-                        platform?.id ?? "", catalogFile.path],
+                        platform?.id ?? "", catalogFile.path, preview ?? ""],
             environment: env
         )
         guard output.status == 0,

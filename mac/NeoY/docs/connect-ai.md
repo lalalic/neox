@@ -4,8 +4,7 @@ Neo.app owns local installation and Remote MCP authorization. The Connect Neo to
 
 ## Neo.app-owned dynamic setup catalog
 
-Neo.app has one Connect Neo to… menu entry, which does not open the native Setup window. Setup uses the same configuration view on macOS 11 and newer, with availability guards for visual controls. While a connection is in progress, the menu can cancel it; the browser shows the platform catalog and progress. Native dialogs are reserved for required consent and unresolved connection results. It checks local readiness and the
-approved Remote MCP endpoint, discovers installed Official setup-neo and
+Neo.app has one Connect Neo to… menu entry, which does not open the native Setup window. Setup uses the same configuration view on macOS 11 and newer, with availability guards for visual controls. While a connection is in progress, the menu can cancel it; the browser shows the platform catalog and progress. Native dialogs are reserved for required consent and unresolved connection results. It opens a managed /setup preview before local readiness and remote consent/endpoint checks. The preview is leased and kept alive during preflight; it contains no provider choices or credentials. After a single readiness check and one bulk `webhelm platform profile --all` call, native code hands the same Session to the coordinator. Older Runtime versions fall back to individual profiles; missing WebHelm falls back to opening the selector after installation. It discovers installed Official setup-neo and
 status-neo Actions with the full Pilot contract, and loads per-platform
 verification flags bound to the exact current MCP URL and connector name.
 Only platform ID, display label and verified boolean pass through a temporary

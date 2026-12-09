@@ -163,10 +163,19 @@ async function main(){
   if(requested&&!platforms.some(item=>item.id===requested))
     throw Error('This platform has no installed Official Neo setup Action.');
   let setup=requested?await requireOfficialSetupAction(requested):null;
-  const started=await cli(['session','start','--url',setupStartURL(requested)],90000,{cleanup:true});
-  sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
+  const initial=process.argv[6];
+  if(initial){
+    if(!/^[a-f0-9]{16}$/.test(initial))throw Error('Invalid native setup preview session.');
+    sid=initial;
+    const info=await browser(sid,'console.log(await page_info());');
+    if(info.url!==setupStartURL(requested))throw Error('Setup preview navigated away; no provider changes made.');
+  }else{
+    const started=await cli(['session','start','--url',setupStartURL(requested)],90000,{cleanup:true});
+    sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
+    setupSignal?.throwIfAborted();
+    await browser(sid,'await activate_tab(); console.log(await page_info());');
+  }
   setupSignal?.throwIfAborted();
-  await browser(sid,'await activate_tab(); console.log(await page_info());');
   await showSetupCatalog(sid,platforms,{selected:requested,
     phase:requested?'connecting':'select'});
   let platform=requested;
