@@ -41,9 +41,10 @@ final class VNCViewerController: NSObject, ObservableObject, VNCConnectionDelega
     }
 
     func disconnect() {
-        connection?.disconnect()
-        connection?.delegate = nil
+        let previous = connection
         connection = nil
+        previous?.delegate = nil
+        previous?.disconnect()
         credentialLock.withLock { credentials.password = "" }
         status = "Not connected"
         frame = nil
@@ -115,7 +116,11 @@ final class VNCViewerController: NSObject, ObservableObject, VNCConnectionDelega
         DispatchQueue.main.async { [weak self] in
             guard let self, self.connection === connection else { return }
             switch state.status {
-            case .disconnected: self.status = "Not connected"
+            case .disconnected:
+                self.status = "Not connected"
+                self.frame = nil
+                self.framebufferSize = .zero
+                if state.error == nil { self.error = "The desktop connection closed. Try again." }
             case .connecting: self.status = "Connecting…"
             case .connected: self.status = "Connected"
             case .disconnecting: self.status = "Closing…"
@@ -184,8 +189,6 @@ struct VNCViewerView: View {
     @ObservedObject var remote: RemoteMCPClient
     @ObservedObject var viewer: VNCViewerController
     @ObservedObject var resources: RemoteDesktopResources
-    @State private var username = ""
-    @State private var password = ""
     @State private var input = ""
     @State private var forwardedInput = ""
     @State private var passwordInInput = false
@@ -193,6 +196,8 @@ struct VNCViewerView: View {
     @State private var connectionGeneration = 0
     @State private var automaticRetries = 0
     @State private var retryPending = false
+    @State private var connectionTask: Task<Void, Never>?
+    @State private var frameTimeoutTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -271,13 +276,9 @@ struct VNCViewerView: View {
             }
         }
         .onAppear {
-            if resources.relay == nil && viewer.status == "Not connected",
-               let saved = MacScreenCredentials.load(for: remote.endpoint) {
-                username = saved.username
-                password = saved.password
-                connectDesktop()
-            }
+            if resources.relay == nil { connectDesktop() }
         }
+        .onDisappear { closeDesktop() }
         .onChange(of: viewer.error) { _, message in
             guard let message,
                   (message.contains("Receive Server Init") || remote.usingLAN),
@@ -292,6 +293,9 @@ struct VNCViewerView: View {
                 connectDesktop(retrying: true)
             }
         }
+        .onChange(of: viewer.frame != nil) { _, hasFrame in
+            if hasFrame { frameTimeoutTask?.cancel(); frameTimeoutTask = nil }
+        }
         .onChange(of: scenePhase) { _, phase in
             // A brief inactive transition is not a request to disconnect.
             // iOS may suspend the socket in the background; reconnect only if it died.
@@ -301,50 +305,54 @@ struct VNCViewerView: View {
     private func connectDesktop(retrying: Bool = false) {
         if !retrying { automaticRetries = 0 }
         retryPending = false
-        let saved = MacScreenCredentials.load(for: remote.endpoint)
-        let name = username.isEmpty ? (saved?.username ?? "") : username
-        let secret = password.isEmpty ? (saved?.password ?? "") : password
-        guard !name.isEmpty, !secret.isEmpty else {
-            viewer.error = "Enter your Mac account and password."
-            return
-        }
-        do {
-            try MacScreenCredentials.save(username: name, password: secret, for: remote.endpoint)
-        } catch {
-            viewer.error = error.localizedDescription
+        closeDesktop()
+        guard let saved = MacScreenCredentials.load(for: remote.endpoint),
+              !saved.username.isEmpty, !saved.password.isEmpty else {
+            viewer.error = "Enter your Mac account and password in Settings."
             return
         }
         viewer.error = nil
-        closeDesktop()
         let generation = connectionGeneration
-        Task {
+        let selected = remote.endpoint
+        connectionTask = Task {
             do {
                 let tunnelStartedAt = Date()
                 let created = try await remote.openVNCTunnel()
                 NSLog("Neo Desktop: tunnel ready after %.2f s", Date().timeIntervalSince(tunnelStartedAt))
-                guard generation == connectionGeneration else {
+                guard !Task.isCancelled, generation == connectionGeneration, selected == remote.endpoint else {
                     created.close()
                     return
                 }
                 resources.relay = created
                 viewer.connect(host: "127.0.0.1", port: created.port,
-                               username: name, password: secret)
-                password = ""
+                               username: saved.username, password: saved.password)
             } catch {
-                if generation == connectionGeneration { viewer.error = error.localizedDescription }
+                if !Task.isCancelled && generation == connectionGeneration {
+                    viewer.error = error.localizedDescription
+                }
             }
+        }
+        frameTimeoutTask = Task {
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard generation == connectionGeneration, viewer.frame == nil else { return }
+            let failure = viewer.error ?? "The desktop did not send a frame within 20 seconds. Check Screen Sharing and Mac sign-in, then try again."
+            closeDesktop()
+            viewer.error = failure
         }
     }
 
     private func closeDesktop() {
         connectionGeneration += 1
+        connectionTask?.cancel()
+        connectionTask = nil
+        frameTimeoutTask?.cancel()
+        frameTimeoutTask = nil
         viewer.disconnect()
         keyboardActive = false
         input = ""
         forwardedInput = ""
         passwordInInput = false
         resources.close()
-        password = ""
     }
 
     private func forwardInput(_ value: String) {

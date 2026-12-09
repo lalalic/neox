@@ -72,7 +72,8 @@ struct StatusView: View {
                 }
             }
         }
-        .task(id: bridge.preferredBridge) {
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)") {
+            guard !showingRemote else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
                 do { try await Task.sleep(for: .seconds(30)) }
@@ -93,17 +94,18 @@ struct StatusView: View {
     }
 
     private func checkSavedMaster() async {
-        guard let preferred = bridge.preferredBridge else { return }
-        if savedMaster.selectedMasterName != preferred {
-            savedMaster.selectMaster(name: preferred, advertisedURL: nil)
+        guard !showingRemote, !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
+        if savedMaster.selectedMasterName != preferred || !savedMaster.hasConfiguredAddress {
+            let advertised = bridge.discoveredBridges.first { $0.name == preferred }
+            savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL)
         }
-        savedMaster.useLocalEndpoint(ip: nil, port: nil)
         // Missing credentials are a setup state, not proof that the Mac is offline.
         guard savedMaster.hasCredential && savedMaster.hasConfiguredAddress else {
             remoteChecked = false
             return
         }
         await savedMaster.connect()
+        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
         if savedMaster.connected {
             await ReviewPushCoordinator.shared.retryRegistration()
             await ReviewPushCoordinator.shared.syncPending()

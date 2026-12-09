@@ -12,4 +12,14 @@ final class MacScreenCredentialsTests: XCTestCase {
         MacScreenCredentials.delete(for: endpoint)
         XCTAssertNil(MacScreenCredentials.load(for: endpoint))
     }
+    func testCredentialReplacementDoesNotAffectAnotherMac() throws {
+        let first = "https://desktop-a.example.invalid/mcp"
+        let second = "https://desktop-b.example.invalid/mcp"
+        defer { MacScreenCredentials.delete(for: first); MacScreenCredentials.delete(for: second) }
+        try MacScreenCredentials.save(username: "a", password: "first", for: first)
+        try MacScreenCredentials.save(username: "b", password: "second", for: second)
+        try MacScreenCredentials.save(username: "a", password: "updated", for: first)
+        XCTAssertEqual(MacScreenCredentials.load(for: first)?.password, "updated")
+        XCTAssertEqual(MacScreenCredentials.load(for: second)?.password, "second")
+    }
 }

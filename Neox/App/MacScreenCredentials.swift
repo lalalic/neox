@@ -27,7 +27,14 @@ enum MacScreenCredentials {
 
     static func save(username: String, password: String, for endpoint: String) throws {
         let data = try JSONEncoder().encode(Credentials(username: username, password: password))
-        delete(for: endpoint)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account(for: endpoint)
+        ]
+        let updated = SecItemUpdate(query as CFDictionary,
+                                    [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound else { throw CredentialError.saveFailed }
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: account(for: endpoint),

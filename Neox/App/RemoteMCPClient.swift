@@ -29,6 +29,7 @@ final class RemoteMCPClient: ObservableObject {
     private var cursor = 0
     private var terminalPollInFlight = false
     private var requestID = 0
+    private var connectionAttempt = UUID()
     private let legacyCredentialKey = "com.neox.app.remote-mcp-token"
     private let savedMacsKey = "remoteMCPHistoryV1"
     private let namedMastersKey = "neox.knownMastersV1"
@@ -101,11 +102,15 @@ final class RemoteMCPClient: ObservableObject {
         selectedMasterName = name
         UserDefaults.standard.set(name, forKey: "neox.selectedMasterName")
         let advertised = advertisedURL.flatMap(Self.validEndpoint)
-        let target = advertised ?? known[name] ?? (firstBinding ? endpoint : "")
+        let paired = known[name].flatMap(Self.validEndpoint).flatMap { hasSavedCredential(for: $0) ? $0 : nil }
+        let target = Self.preferredEndpoint(paired: paired, advertised: advertised,
+                                           fallback: known[name] ?? (firstBinding ? endpoint : ""))
         guard !target.isEmpty else {
             endpoint = ""
+            activeEndpoint = nil
+            localEndpoint = nil
             loadSavedCredential(for:"")
-            connected = false
+            disconnect()
             return
         }
         if target != endpoint {
@@ -119,6 +124,19 @@ final class RemoteMCPClient: ObservableObject {
         UserDefaults.standard.set(target, forKey: "remoteMCPURL")
     }
 
+    static func preferredEndpoint(paired: String?, advertised: String?, fallback: String) -> String {
+        // An authenticated, user-saved address is not replaced by an
+        // unauthenticated Bonjour announcement. Users can explicitly re-pair.
+        paired ?? advertised ?? fallback
+    }
+
+    func hasSavedCredential(for raw: String) -> Bool {
+        guard let normalized = Self.validEndpoint(raw) else { return false }
+        if normalized == endpoint && hasCredential { return true }
+        return Self.loadGrant(for: normalized) != nil ||
+            Self.readSecret(account: Self.credentialAccount(for: normalized))?.isEmpty == false
+    }
+
     private static func validEndpoint(_ raw: String) -> String? {
         guard let url = URL(string: raw), url.scheme == "https",
               url.host != nil, url.user == nil, url.password == nil,
@@ -130,8 +148,10 @@ final class RemoteMCPClient: ObservableObject {
     var hasTerminalTool: Bool { !terminalTool.isEmpty }
 
     func openVNCTunnel() async throws -> VNCLoopbackRelay {
-        guard connected, !bearer.isEmpty else { throw RemoteError.missingCredential }
+        guard hasConfiguredAddress, !bearer.isEmpty else { throw RemoteError.missingCredential }
+        let selected = endpoint, generation = credentialGeneration
         let token = try await currentBearer()
+        guard endpoint == selected, credentialGeneration == generation else { throw RemoteError.missingCredential }
         let isLAN = oauthGrant == nil && activeEndpoint?.hasPrefix("http://") == true
         return try await VNCLoopbackRelay.start(url: remoteURL(path: "/vnc", scheme: isLAN ? "ws" : "wss"), token: token)
     }
@@ -155,6 +175,9 @@ final class RemoteMCPClient: ObservableObject {
         guard let normalized = Self.validEndpoint(url.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw RemoteError.invalidEndpoint
         }
+        // Validate the candidate without mutating the currently selected
+        // credential. A rejected re-pair must never mix credentials/origins.
+        guard !token.isEmpty || hasSavedCredential(for: normalized) else { throw RemoteError.missingCredential }
         if !token.isEmpty {
             credentialRevisions[normalized]=UUID()
             try Self.saveSecret(token, account: Self.credentialAccount(for: normalized))
@@ -191,6 +214,8 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     func disconnect() {
+        connectionAttempt = UUID()
+        busy = false
         connected = false
         terminalTool = ""
     }
@@ -223,15 +248,24 @@ final class RemoteMCPClient: ObservableObject {
         disconnect()
     }
 
-    func connect() async {
+    @discardableResult
+    func connect() async -> Bool {
+        let attempt = UUID()
+        connectionAttempt = attempt
+        let selected = endpoint
+        let generation = credentialGeneration
         busy = true
         error = nil
-        defer { busy = false }
+        defer { if connectionAttempt == attempt { busy = false } }
         do {
             // Existing paired Mobile devices can migrate the saved Master
             // access code using the same OAuth PKCE flow, without prompting.
             _ = try await currentBearer(enroll:true)
+            guard !Task.isCancelled, connectionAttempt == attempt, endpoint == selected,
+                  credentialGeneration == generation else { return false }
             let result = try await rpc(method: "tools/list", params: [:])
+            guard !Task.isCancelled, connectionAttempt == attempt, endpoint == selected,
+                  credentialGeneration == generation else { return false }
             let tools = result["tools"] as? [[String: Any]] ?? []
             let names = tools.compactMap { $0["name"] as? String }
             remoteToolNames = names
@@ -242,9 +276,13 @@ final class RemoteMCPClient: ObservableObject {
             // Device registration is part of connecting to a verified Master.
             // APNs credentials may arrive later and update this same record.
             Task { [weak self] in try? await self?.registerDevice() }
+            return true
         } catch {
+            guard !Task.isCancelled, connectionAttempt == attempt, endpoint == selected,
+                  credentialGeneration == generation else { return false }
             connected = false
             self.error = error.localizedDescription
+            return false
         }
     }
 
@@ -744,34 +782,48 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     private func rpc(method: String, params: [String: Any]) async throws -> [String: Any] {
+        let selection = endpoint, revision = credentialGeneration
+        func verifySelection() throws {
+            guard !Task.isCancelled, endpoint == selection, credentialGeneration == revision else {
+                throw CancellationError()
+            }
+        }
         if oauthGrant != nil {
             // Renewable OAuth credentials are never sent to a Bonjour LAN
             // hint or plaintext HTTP, even when legacy LAN mode is enabled.
             let selected=endpoint
             let response=try await requestRPC(method:method,params:params,address:selected)
-            guard endpoint==selected else{throw RemoteError.missingCredential}
+            try verifySelection()
             activeEndpoint=selected
             return response
         }
         if let activeEndpoint {
             do {
-                return try await requestRPC(method: method, params: params, address: activeEndpoint)
+                let response = try await requestRPC(method: method, params: params, address: activeEndpoint)
+                try verifySelection()
+                return response
             } catch {
+                try verifySelection()
                 guard activeEndpoint != endpoint else { throw error }
                 self.activeEndpoint = endpoint
-                return try await requestRPC(method: method, params: params, address: endpoint)
+                let response = try await requestRPC(method: method, params: params, address: endpoint)
+                try verifySelection()
+                return response
             }
         }
         if let localEndpoint {
             do {
                 let response = try await requestRPC(method: method, params: params, address: localEndpoint)
+                try verifySelection()
                 activeEndpoint = localEndpoint
                 return response
             } catch {
+                try verifySelection()
                 // LAN unavailable or rejects this credential: use the existing gateway.
             }
         }
         let response = try await requestRPC(method: method, params: params, address: endpoint)
+        try verifySelection()
         activeEndpoint = endpoint
         return response
     }

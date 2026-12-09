@@ -16,25 +16,41 @@ struct RemoteControlView: View {
     @State private var showSettings = false
     @State private var showAdvanced = false
     @State private var commandsOpened = false
+    // Desktop presentation owns its own lifecycle; only the credential broker
+    // and selected Mac are shared with background review/chat synchronization.
+    @State private var connectionReady = false
+    @State private var connecting = false
+    @State private var connectionError: String?
+    @State private var connectionAttempt = UUID()
+
+    static func configurationRequired(hasAddress: Bool, hasAccessCode: Bool, hasMacLogin: Bool) -> Bool {
+        !hasAddress || !hasAccessCode || !hasMacLogin
+    }
+
+    private var needsConfiguration: Bool {
+        Self.configurationRequired(hasAddress: remote.hasConfiguredAddress,
+            hasAccessCode: remote.hasCredential,
+            hasMacLogin: MacScreenCredentials.load(for: remote.endpoint) != nil)
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                if !remote.connected && !showSettings {
+                if !connectionReady && !showSettings {
                     VStack(spacing: 14) {
-                        if remote.busy || remote.error == nil {
+                        if connecting {
                             ProgressView("Connecting to your Mac…")
                         } else {
                             Text("Could not connect to your Mac.")
-                            Button("Try again") { Task { await remote.connect() } }
-                            if let error = remote.error {
+                            Button("Try again") { Task { await prepareConnection() } }
+                            if let error = connectionError {
                                 Text(error).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if remote.connected {
+                if connectionReady && !showSettings {
                     VStack(spacing: 0) {
                         Picker("Choose view", selection: $tab) {
                         Text("Desktop").tag(0)
@@ -72,7 +88,20 @@ struct RemoteControlView: View {
                         .font(.headline)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button { showSettings.toggle() } label: {
+                    Button {
+                        if showSettings {
+                            if needsConfiguration {
+                                connectionError = "Enter the access code and Mac sign-in for this Mac, then Save and connect."
+                            } else {
+                                showSettings = false
+                            }
+                        } else {
+                            connectionAttempt = UUID()
+                            connecting = false
+                            connectionReady = false
+                            showSettings = true
+                        }
+                    } label: {
                         Image(systemName: showSettings ? "checkmark" : "gearshape")
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
@@ -92,41 +121,40 @@ struct RemoteControlView: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
-            .task {
-                syncSelectedMaster()
-                if !remote.hasCredential || !remote.hasConfiguredAddress ||
-                   MacScreenCredentials.load(for: remote.endpoint) == nil {
-                    showSettings = true
-                } else {
-                    await remote.connect()
-                }
-            }
-            .onChange(of: bridge.preferredBridge) { _, _ in
-                Task { await remote.closeTerminal() }
+            .task(id: bridge.preferredBridge) {
+                connectionAttempt = UUID()
+                connectionReady = false
+                connecting = false
+                connectionError = nil
                 desktopViewer.disconnect()
                 desktopResources.close()
-                remote.disconnect()
                 commandsOpened = false
+                tab = 0
+                await remote.closeTerminal()
+                guard !Task.isCancelled else { return }
                 syncSelectedMaster()
-                if !remote.hasCredential || MacScreenCredentials.load(for: remote.endpoint) == nil {
+                if needsConfiguration {
                     showSettings = true
+                    connectionError = !remote.hasConfiguredAddress ? "Enter this Mac’s secure address." :
+                        !remote.hasCredential ? "Enter this Mac’s access code." :
+                        "Enter this Mac’s account and password for Screen Sharing."
+                } else {
+                    showSettings = false
+                    await prepareConnection()
                 }
             }
-            .onChange(of: bridge.discoveredBridges) { _, _ in
-                // Keep an established remote session stable through Bonjour refreshes.
-                guard !remote.connected else { return }
-                syncSelectedMaster()
-                if !remote.hasCredential { showSettings = true }
-            }
             .onChange(of: showSettings) { _, showing in
-                if !showing && remote.hasCredential && !remote.connected {
-                    Task { await remote.connect() }
+                if !showing && !connectionReady && !connecting {
+                    Task { await prepareConnection() }
                 }
             }
             .onChange(of: tab) { _, newValue in
                 if newValue == 1 { commandsOpened = true }
             }
             .onDisappear {
+                connectionAttempt = UUID()
+                connectionReady = false
+                connecting = false
                 desktopViewer.disconnect()
                 desktopResources.close()
                 Task { await remote.closeTerminal() }
@@ -134,15 +162,46 @@ struct RemoteControlView: View {
         }
     }
 
+    private func prepareConnection() async {
+        guard !Task.isCancelled, !connecting else { return }
+        guard !needsConfiguration else {
+            connectionReady = false
+            showSettings = true
+            connectionError = "Enter the access code and Mac sign-in for this Mac, then Save and connect."
+            return
+        }
+        let attempt = UUID()
+        connectionAttempt = attempt
+        let selected = remote.endpoint
+        connecting = true
+        connectionError = nil
+        let success = await remote.connect()
+        guard !Task.isCancelled, connectionAttempt == attempt, remote.endpoint == selected else {
+            if connectionAttempt == attempt { connecting = false }
+            return
+        }
+        connecting = false
+        connectionReady = success
+        if !connectionReady {
+            connectionError = remote.error ?? "Could not authenticate to your Mac. Try again or check Settings."
+        }
+    }
+
     private func syncSelectedMaster() {
+        token = ""
+        password = ""
         let selected = bridge.discoveredBridges.first { $0.name == bridge.preferredBridge }
             ?? (bridge.preferredBridge == nil ? bridge.discoveredBridges.first : nil)
         if let selected {
             remote.selectMaster(name: selected.name, advertisedURL: selected.remoteURL)
-            remote.useLocalEndpoint(ip: selected.ip, port: selected.port)
+            // The saved origin, not an unauthenticated Bonjour IP, owns
+            // the Desktop bearer and Mac sign-in.
+            remote.useLocalEndpoint(ip: nil, port: nil)
+            remote.preferPublicForDesktop()
         } else if let preferred = bridge.preferredBridge {
             remote.selectMaster(name: preferred, advertisedURL: nil)
             remote.useLocalEndpoint(ip: nil, port: nil)
+            remote.preferPublicForDesktop()
         }
         address = remote.endpoint
         if let saved = MacScreenCredentials.load(for: remote.endpoint) {
@@ -154,15 +213,30 @@ struct RemoteControlView: View {
         }
     }
 
+    private var discoveredAddress: String? {
+        bridge.discoveredBridges.first { $0.name == bridge.preferredBridge }?.remoteURL
+    }
+
+    private func chooseAddress(_ value: String) {
+        address = value
+        token = ""
+        password = ""
+        account = MacScreenCredentials.load(for: value)?.username ?? ""
+        connectionError = nil
+    }
+
     private var configuration: some View {
         Form {
             Section("Neo Master") {
                 Label(remote.selectedMasterName, systemImage: "desktopcomputer")
                 Text("Desktop and Commands use this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("neoDesktopBuild")
             }
             Section("Connect") {
-                SecureField(remote.hasCredential ? "Access code saved" : "Access code", text: $token)
+                SecureField(remote.hasSavedCredential(for: address) ? "Access code saved" : "Access code", text: $token)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Text("The access code is stored on this iPhone.")
@@ -171,12 +245,12 @@ struct RemoteControlView: View {
             Section("Mac sign-in") {
                 TextField("Mac account", text: $account)
                     .textInputAutocapitalization(.never)
-                SecureField("Mac password", text: $password)
-                Text("Leave the password blank to keep the saved one.")
+                SecureField(MacScreenCredentials.load(for: address) == nil ? "Mac password" : "Mac password saved", text: $password)
+                Text("Leave the password blank to keep the saved one for this secure address.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Button(remote.busy ? "Connecting…" : "Save and connect") {
+                Button(connecting ? "Connecting…" : "Save and connect") {
                     do {
                         try remote.saveConfiguration(url: address, token: token)
                         if !account.isEmpty && !password.isEmpty {
@@ -185,18 +259,18 @@ struct RemoteControlView: View {
                         }
                         token = ""
                         password = ""
-                        Task {
-                            await remote.connect()
-                            if remote.connected {
-                                await ReviewPushCoordinator.shared.retryRegistration()
-                                showSettings = false
-                            }
+                        guard !needsConfiguration else {
+                            connectionError = "Enter your Mac account and password, then Save and connect."
+                            return
                         }
+                        connectionError = nil
+                        connectionReady = false
+                        showSettings = false
                     } catch {
-                        remote.error = error.localizedDescription
+                        connectionError = error.localizedDescription
                     }
                 }
-                .disabled(remote.busy)
+                .disabled(connecting)
             }
             Section {
                 DisclosureGroup("Connection details", isExpanded: $showAdvanced) {
@@ -204,8 +278,35 @@ struct RemoteControlView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Only needed when your Mac cannot be found automatically.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .onChange(of: address) { _, _ in
+                            token = ""
+                            password = ""
+                            account = MacScreenCredentials.load(for: address)?.username ?? ""
+                        }
+                    if let discoveredAddress, discoveredAddress != address {
+                        Button("Use advertised address: " + discoveredAddress) { chooseAddress(discoveredAddress) }
+                    } else if discoveredAddress == nil {
+                        Text("This Mac does not advertise a secure remote address. Enable its secure Neo gateway or enter a previously paired address.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !remote.savedMacs.isEmpty {
+                        Text("Previously paired addresses")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(remote.savedMacs) { mac in
+                            Button {
+                                chooseAddress(mac.url)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(mac.url).font(.footnote)
+                                    Text(MacScreenCredentials.load(for: mac.url) == nil ? "Mac sign-in required" : "Saved Mac sign-in")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityIdentifier("neoDesktopSavedAddress-" + mac.name)
+                        }
+                        Text("Choose an address only if it belongs to this Mac. Existing credentials stay scoped to their original address.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if remote.hasCredential {
                     Button("Forget this Mac", role: .destructive) {
@@ -213,7 +314,7 @@ struct RemoteControlView: View {
                     }
                 }
             }
-            if let error = remote.error {
+            if let error = connectionError {
                 Text(error).foregroundStyle(.red)
             }
         }
