@@ -21,26 +21,28 @@ it does not own. Moving an existing installation to `@lalalic/neo` requires
 an explicitly accepted migration, backup of the previous executable/package
 identity, and tested rollback. Do not remove the legacy package in setup.
 
-## Release workflow
+## Local-first release workflow
 
-The workflow `.github/workflows/neo-macos-release.yml` runs on an
-`neo-v<VERSION>` tag, where VERSION must equal the native app's
-`CFBundleShortVersionString`. It builds/tests, Developer-ID signs, notarizes
-and staples a DMG, emits SHA-256, and creates a GitHub Release. Manual
-`workflow_dispatch` builds the selected existing tag but does not publish.
+Build and Developer ID sign the universal macOS DMG locally using the existing
+native and Harness build requirements. Use the local release command from the
+repository root (the DMG name must match the app version):
 
-Configure GitHub environment `macos-release` with:
+```sh
+python3 mac/NeoY/scripts/release-local.py notarize --dmg /path/to/Neo-X.Y.Z-macos.dmg
+python3 mac/NeoY/scripts/release-local.py verify --dmg /path/to/Neo-X.Y.Z-macos.dmg
+# Install the verified DMG on the authorized test Mac and verify live behavior.
+python3 mac/NeoY/scripts/release-local.py publish --dmg /path/to/Neo-X.Y.Z-macos.dmg --revision HEAD
+```
 
-- `NEO_DEVELOPER_ID_P12_BASE64`: base64 of exported Developer ID Application P12.
-- `NEO_DEVELOPER_ID_P12_PASSWORD`: P12 password.
-- `NEO_DEVELOPER_ID_IDENTITY`: exact `security find-identity` name.
-- `NEO_APPLE_TEAM_ID`: Apple team identifier.
-- `ASC_API_KEY`: App Store Connect API private key P8 content.
-- `ASC_KEY_ID` and `ASC_ISSUER_ID`: matching key IDs.
-
-Protect signing credentials in an approved release environment. Only trusted
-tag writers may run the signing workflow. No P12/private keys belong in Git.
-An Apple Development certificate cannot substitute for Developer ID.
+The notarization command uses the existing private local Apple delivery
+configuration, saves the submission ID bound to the unstapled artifact hash,
+and can resume a pending submission without resubmitting. The publish command
+requires a valid staple, Gatekeeper acceptance, correct signer, universal
+binaries and a clean checkout at the intended release revision. It verifies
+uploaded bytes in a draft before publishing. Never put credentials in Git.
+GitHub distributes the finished artifact; the GitHub macOS build workflow
+is manual validation only. The older manual notarization workflow remains a
+fallback and must not run concurrently for the same draft.
 
 ## Release gates
 
