@@ -87,11 +87,11 @@ function endpoint(raw){
 // A provider Action is the sole authority for connection verification.
 export function validateSetupReceipt(value,connectorName){
  const states=['ready','waiting_user','probe_required','failed','unsupported'];
- const bootstrap=['configured','unsupported','waiting_user','failed','pending'];
+ const bootstrap=['configured','preserved','unsupported','waiting_user','failed','pending'];
  if(!value||!states.includes(value.status)||value.connector_name!==connectorName||
     ![true,false,null].includes(value.mcp_ready)||!bootstrap.includes(value.bootstrap))
   throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
- if(value.status==='ready'&&(value.mcp_ready!==true||!['configured','unsupported'].includes(value.bootstrap)))
+ if(value.status==='ready'&&(value.mcp_ready!==true||!['configured','preserved','unsupported'].includes(value.bootstrap)))
   throw Error('Official setup-neo returned an inconsistent readiness receipt.');
  if(value.status!=='ready'&&(typeof value.message!=='string'||!value.message.trim()))
   throw Error('Official setup-neo returned no actionable result.');

@@ -83,3 +83,5 @@ reattaches to the original coordinator, or replays its unacknowledged receipt;
 only native readback/persistence acknowledges the result. No new Relay Job
 or permanent daemon is introduced. If the coordinator itself died without a
 receipt, report interruption and require a fresh readback, not a blind retry.
+
+For accounts shared by multiple Neo installations, configure a distinct connector name per device. Preserve any existing different endpoint and account-wide default. A preserved default is a successful setup only after independent functional MCP verification of the explicitly selected connector.

@@ -251,7 +251,7 @@ enum NeoConnectAI {
               ["ready", "failed", "probe_required", "unsupported"].contains(setupStatus),
               receipt["connector_name"] as? String == connectorName,
               let bootstrap = receipt["bootstrap"] as? String,
-              ["configured", "unsupported", "waiting_user", "failed", "pending"].contains(bootstrap),
+              ["configured", "preserved", "unsupported", "waiting_user", "failed", "pending"].contains(bootstrap),
               let connectedPlatform = receipt["platform"] as? String,
               NeoAIPlatform.validID(connectedPlatform),
               platform == nil || connectedPlatform == platform?.id else {
@@ -266,7 +266,7 @@ enum NeoConnectAI {
             throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
         }
         let mcpReady = receipt["mcp_ready"] as? Bool == true
-        guard setupStatus != "ready" || (mcpReady && ["configured", "unsupported"].contains(bootstrap)) else {
+        guard setupStatus != "ready" || (mcpReady && ["configured", "preserved", "unsupported"].contains(bootstrap)) else {
             throw failure("Official setup-neo returned an inconsistent readiness receipt.")
         }
         if mcpReady {
@@ -280,7 +280,7 @@ enum NeoConnectAI {
                                       environment: env)
         let detail = receipt["message"] as? String ?? ""
         if setupStatus == "ready" {
-            return Outcome(message: "Neo connection verified: \(connectedPlatform). Orchestrator bootstrap: \(bootstrap).", needsAttention: false)
+            return Outcome(message: "Neo connection verified: \(connectedPlatform). " + (bootstrap == "preserved" ? "Existing account-wide default preserved; select this connector explicitly." : "Orchestrator bootstrap: \(bootstrap)."), needsAttention: false)
         }
         return Outcome(message: "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)", needsAttention: true)
 

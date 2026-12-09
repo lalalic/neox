@@ -50,6 +50,7 @@ test('only the new typed setup receipt can establish readiness',()=>{
  const ready={status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'configured'};
  assert.deepEqual(validateSetupReceipt(ready,'neo'),ready);
  assert.equal(validateSetupReceipt({...ready,bootstrap:'unsupported'},'neo').mcp_ready,true);
+ assert.equal(validateSetupReceipt({...ready,bootstrap:'preserved'},'neo').mcp_ready,true);
  assert.equal(validateSetupReceipt({...ready,status:'failed',bootstrap:'failed',message:'Bootstrap failed'},'neo').mcp_ready,true);
  for(const bad of [
   {status:'verified'}, {...ready,connector_name:'other'}, {...ready,mcp_ready:false},
