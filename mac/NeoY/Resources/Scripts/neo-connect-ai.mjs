@@ -38,7 +38,12 @@ export function validateSetupCatalog(value){
        typeof item.connected!=='boolean'||ids.has(item.id))
       throw Error('Invalid or duplicate Neo.app platform status.');
     ids.add(item.id);
-    return {id:item.id,title:item.title.trim(),connected:item.connected};
+    const stages=['not_verified','authorization_required','permissions_required',
+      'verification_required','connected'];
+    const state=item.state??(item.connected?'connected':'not_verified');
+    if(!stages.includes(state)||item.connected!== (state==='connected'))
+      throw Error('Inconsistent Neo.app platform connection status.');
+    return {id:item.id,title:item.title.trim(),connected:item.connected,state};
   });
 }
 export function setupCatalogPayload(platforms,{selected=null,phase='select',message=''}={}){
@@ -52,6 +57,20 @@ export function setupCatalogPayload(platforms,{selected=null,phase='select',mess
     ...(phase==='attention'&&typeof message==='string'
       ?{message:message.slice(0,350)}:{})};
 }
+export function catalogAfterSetup(platforms,platform,result){
+  return platforms.map(item=>{
+    if(item.id!==platform)return item;
+    const revoked=['authorization_required','permissions_required'].includes(result.setup_stage);
+    const connected=!revoked&&(item.connected||result.mcp_ready===true);
+    const proposed=connected?"connected":result.setup_stage??item.state;
+    const stages=['not_verified','authorization_required','permissions_required',
+      'verification_required','connected'];
+    if(!stages.includes(proposed)||connected!==(proposed==='connected'))
+      throw Error('Official setup result cannot be displayed as a verified connector.');
+    return {...item,connected,state:proposed};
+  });
+}
+
 export function setupCatalogBridgeCode(payload){
   // Only display data flows to the website: never endpoint, OAuth or token.
   const expression='(()=>{'+
@@ -88,8 +107,12 @@ function endpoint(raw){
 export function validateSetupReceipt(value,connectorName){
  const states=['ready','waiting_user','probe_required','failed','unsupported'];
  const bootstrap=['configured','preserved','unsupported','waiting_user','failed','pending'];
+ const stages=['not_verified','authorization_required','permissions_required','verification_required','connected'];
  if(!value||!states.includes(value.status)||value.connector_name!==connectorName||
-    ![true,false,null].includes(value.mcp_ready)||!bootstrap.includes(value.bootstrap))
+    ![true,false,null].includes(value.mcp_ready)||!bootstrap.includes(value.bootstrap)||
+    (value.setup_stage!==undefined&&!stages.includes(value.setup_stage))||
+    (value.setup_stage==='connected'&&value.mcp_ready!==true)||
+    (value.setup_stage!==undefined&&value.setup_stage!=='connected'&&value.mcp_ready===true))
   throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
  if(value.status==='ready'&&(value.mcp_ready!==true||!['configured','preserved','unsupported'].includes(value.bootstrap)))
   throw Error('Official setup-neo returned an inconsistent readiness receipt.');
@@ -225,8 +248,7 @@ async function main(){
   // retry an ambiguous write. The Action owns status-neo and bootstrap.
   // Return to the website that Neo.app opened, without writing any local
   // verification record. Only the native receiver can persist MCP proof.
-  const finished=platforms.map(item=>item.id===platform
-    ?{...item,connected:item.connected||result.mcp_ready===true}:item);
+  const finished=catalogAfterSetup(platforms,platform,result);
   try{
     await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
     await showSetupCatalog(sid,finished,{selected:platform,

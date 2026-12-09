@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 
 /// Platform verification belongs to one exact Neo MCP URL and connector name.
-/// Exactly two visible states: verified or not. No OAuth credentials or
-/// intermediate connector state is persisted.
+/// MCP verification remains authoritative. A separate endpoint-bound
+/// display hint records an incomplete setup without inventing readiness.
+
 enum NeoAIConnectionStore {
     private struct Evidence: Codable, Equatable {
         let endpointFingerprint: String
@@ -11,10 +12,24 @@ enum NeoAIConnectionStore {
         let verified: Bool
     }
 
+    private struct SetupHint: Codable, Equatable {
+        let endpointFingerprint: String
+        let connectorName: String
+        let state: String
+    }
+
     private struct Document: Codable {
         let version: Int
         var verified: [String: Evidence]
+        // Optional for backwards compatibility with existing version-2 files.
+        var hints: [String: SetupHint]? = nil
     }
+
+    static let displayStates: Set<String> = [
+        "not_verified", "authorization_required", "permissions_required",
+        "verification_required", "connected"
+    ]
+
 
     private struct LegacyEvidence: Codable {
         let endpointFingerprint: String
@@ -83,7 +98,54 @@ enum NeoAIConnectionStore {
         var document = try load(from: url) // Malformed/newer data must never be overwritten.
         document.verified[platform] = Evidence(endpointFingerprint: fingerprint(endpoint),
                                                connectorName: connectorName, verified: true)
+        if document.hints != nil {
+            document.hints?[platform] = SetupHint(endpointFingerprint: fingerprint(endpoint),
+                connectorName: connectorName, state: "connected")
+        }
         try save(document, at: url)
+    }
+
+    /// Store only an allowlisted status for the exact endpoint and provider.
+    /// The website sees no endpoint, credentials or provider account details.
+    static func recordSetupState(_ platform: String, endpoint: String,
+                                 connectorName: String, state: String,
+                                 at url: URL = file) throws {
+        guard NeoAIPlatform.validID(platform), validBinding(endpoint, connectorName: connectorName),
+              displayStates.contains(state) else {
+            throw NSError(domain: "NeoAIConnectionStore", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid setup status binding"])
+        }
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        var document = try load(from: url)
+        var hints = document.hints ?? [:]
+        hints[platform] = SetupHint(endpointFingerprint: fingerprint(endpoint),
+            connectorName: connectorName, state: state)
+        document.hints = hints
+        // A fresh, exact readback showing disconnected OAuth or downgraded
+        // permissions invalidates an older positive MCP proof.
+        if ["authorization_required", "permissions_required"].contains(state),
+           let old = document.verified[platform],
+           old.endpointFingerprint == fingerprint(endpoint),
+           old.connectorName == connectorName, old.verified {
+            document.verified[platform] = Evidence(endpointFingerprint: old.endpointFingerprint,
+                connectorName: old.connectorName, verified: false)
+        }
+        try save(document, at: url)
+    }
+
+    static func displayState(_ platform: String, endpoint: String,
+                             connectorName: String, at url: URL = file) -> String {
+        if isVerified(platform, endpoint: endpoint, connectorName: connectorName, at: url) {
+            return "connected"
+        }
+        guard validBinding(endpoint, connectorName: connectorName),
+              let hint = try? load(from: url).hints?[platform],
+              hint.endpointFingerprint == fingerprint(endpoint),
+              hint.connectorName == connectorName, displayStates.contains(hint.state) else {
+            return "not_verified"
+        }
+        return hint.state == "connected" ? "verification_required" : hint.state
     }
 
     /// When Neo's MCP URL rotates, rebind existing provider records to the new
@@ -106,6 +168,16 @@ enum NeoAIConnectionStore {
             if old.endpointFingerprint != next || old.connectorName != connectorName {
                 document.verified[platform] = Evidence(endpointFingerprint: next,
                                                         connectorName: connectorName, verified: false)
+                changed = true
+            }
+        }
+        if var hints = document.hints {
+            let originalCount = hints.count
+            hints = hints.filter { _, hint in
+                hint.endpointFingerprint == next && hint.connectorName == connectorName
+            }
+            if hints.count != originalCount {
+                document.hints = hints
                 changed = true
             }
         }

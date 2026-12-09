@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {setupHealagentTemplate,requestedPlatform,setupStartURL,providerStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig,validateSetupCatalog,setupCatalogPayload,setupCatalogBridgeCode} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {setupHealagentTemplate,requestedPlatform,setupStartURL,providerStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig,validateSetupCatalog,setupCatalogPayload,setupCatalogBridgeCode,catalogAfterSetup} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('every platform enters via the one Neo.app-driven /setup page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini']){
   assert.equal(requestedPlatform(p),p);
@@ -23,6 +23,8 @@ test('only native validated Official Actions populate /setup, with bool connecti
   {id:'chatgpt',title:'ChatGPT',connected:true},
   {id:'claude',title:'Claude',connected:false}
  ]});
+ assert.equal(platforms[0].state,'connected');
+ assert.equal(platforms[1].state,'not_verified');
  const payload=setupCatalogPayload(platforms,{selected:'chatgpt',phase:'ready'});
  assert.equal(payload.platforms.length,2);
  assert.equal(payload.platforms[0].connected,true);
@@ -42,6 +44,24 @@ test('only native validated Official Actions populate /setup, with bool connecti
  }
  assert.throws(()=>setupCatalogPayload(platforms,{selected:'not_installed'}),/not in/);
 });
+test('the current setup stage is displayed without creating a false Connected state',()=>{
+ const catalog=[
+  {id:'chatgpt',title:'ChatGPT',connected:false,state:'not_verified'},
+  {id:'claude',title:'Claude',connected:true,state:'connected'}
+ ];
+ const pending=catalogAfterSetup(catalog,'chatgpt',{mcp_ready:null,setup_stage:'authorization_required'});
+ assert.deepEqual(pending[0],{id:'chatgpt',title:'ChatGPT',connected:false,state:'authorization_required'});
+ assert.equal(pending[1].state,'connected');
+ const verified=catalogAfterSetup(pending,'chatgpt',{mcp_ready:true,setup_stage:'connected'});
+ assert.equal(verified[0].connected,true);
+ assert.equal(verified[0].state,'connected');
+ assert.equal(catalog[0].state,'not_verified');
+ assert.throws(()=>catalogAfterSetup(catalog,'chatgpt',{mcp_ready:null,setup_stage:'connected'}));
+ const downgraded=catalogAfterSetup(verified,'chatgpt',{mcp_ready:false,setup_stage:'authorization_required'});
+ assert.equal(downgraded[0].connected,false);
+ assert.equal(downgraded[0].state,'authorization_required');
+});
+
 test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);
@@ -49,6 +69,10 @@ test('only explicit selector result determines platform',()=>{
 test('only the new typed setup receipt can establish readiness',()=>{
  const ready={status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'configured'};
  assert.deepEqual(validateSetupReceipt(ready,'neo'),ready);
+ assert.equal(validateSetupReceipt({...ready,setup_stage:'connected'},'neo').setup_stage,'connected');
+ assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'unauthorized_access'},'neo'));
+ assert.throws(()=>validateSetupReceipt({...ready,mcp_ready:null,setup_stage:'connected',status:'probe_required',message:'incomplete'},'neo'));
+ assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'authorization_required'},'neo'));
  assert.equal(validateSetupReceipt({...ready,bootstrap:'unsupported'},'neo').mcp_ready,true);
  assert.equal(validateSetupReceipt({...ready,bootstrap:'preserved'},'neo').mcp_ready,true);
  assert.equal(validateSetupReceipt({...ready,status:'failed',bootstrap:'failed',message:'Bootstrap failed'},'neo').mcp_ready,true);

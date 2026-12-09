@@ -74,6 +74,7 @@ enum NeoConnectAI {
     struct Outcome {
         let message: String
         let needsAttention: Bool
+        var setupStage: String? = nil
     }
 
     // The preview is a managed WebHelm Session, not an unmanaged browser tab.
@@ -220,6 +221,8 @@ enum NeoConnectAI {
         let platforms: [[String: Any]] = available.map { item in
             ["id": item.id, "title": item.title,
              "connected": NeoAIConnectionStore.isVerified(item.id,
+                endpoint: endpoint, connectorName: connectorName),
+             "state": NeoAIConnectionStore.displayState(item.id,
                 endpoint: endpoint, connectorName: connectorName)]
         }
         let catalog = try JSONSerialization.data(withJSONObject: [
@@ -266,12 +269,21 @@ enum NeoConnectAI {
             throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
         }
         let mcpReady = receipt["mcp_ready"] as? Bool == true
+        let setupStage = receipt["setup_stage"] as? String ?? "verification_required"
+        guard NeoAIConnectionStore.displayStates.contains(setupStage),
+              (setupStage == "connected") == mcpReady ||
+              (mcpReady && receipt["setup_stage"] == nil) else {
+            throw failure("Official setup-neo returned an invalid setup stage.")
+        }
         guard setupStatus != "ready" || (mcpReady && ["configured", "preserved", "unsupported"].contains(bootstrap)) else {
             throw failure("Official setup-neo returned an inconsistent readiness receipt.")
         }
         if mcpReady {
             try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
                 connectorName: connectorName)
+        } else {
+            try NeoAIConnectionStore.recordSetupState(connectedPlatform, endpoint: endpoint,
+                connectorName: connectorName, state: setupStage)
         }
         // The durable receipt remains recoverable until native validation
         // and persistence have completed. A failed acknowledgement is safe:
@@ -282,7 +294,7 @@ enum NeoConnectAI {
         if setupStatus == "ready" {
             return Outcome(message: "Neo connection verified: \(connectedPlatform). " + (bootstrap == "preserved" ? "Existing account-wide default preserved; select this connector explicitly." : "Orchestrator bootstrap: \(bootstrap)."), needsAttention: false)
         }
-        return Outcome(message: "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)", needsAttention: true)
+        return Outcome(message: "Neo MCP: \(mcpReady ? "verified" : "not verified"). Orchestrator bootstrap: \(bootstrap). Setup: \(setupStatus). \(detail)", needsAttention: true, setupStage: setupStage)
 
     }
 

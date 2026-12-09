@@ -88,4 +88,49 @@ final class NeoAIConnectionStoreTests: XCTestCase {
         XCTAssertThrowsError(try NeoAIConnectionStore.markVerified("grok", endpoint: "http://neo.test/mcp", connectorName: "neo", at: file))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
+
+    func testIncompleteSetupStageSurvivesReopenWithoutInventingMCPProof() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("neo-stage-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let endpoint = "https://current.trycloudflare.com/mcp"
+        let connector = "neo-home98"
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url), "not_verified")
+        try NeoAIConnectionStore.recordSetupState("chatgpt", endpoint:endpoint,
+            connectorName:connector, state:"authorization_required", at:url)
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url), "authorization_required")
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url))
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt",
+            endpoint:"https://other.trycloudflare.com/mcp", connectorName:connector,
+            at:url), "not_verified")
+        XCTAssertThrowsError(try NeoAIConnectionStore.recordSetupState("chatgpt",
+            endpoint:endpoint, connectorName:connector, state:"fake_connected", at:url))
+        try NeoAIConnectionStore.rebind(to:"https://other.trycloudflare.com/mcp",
+            connectorName:connector, at:url)
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url), "not_verified")
+        try NeoAIConnectionStore.markVerified("chatgpt",
+            endpoint:endpoint, connectorName:connector, at:url)
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url), "connected")
+        try NeoAIConnectionStore.recordSetupState("chatgpt", endpoint:endpoint,
+            connectorName:connector, state:"authorization_required", at:url)
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url))
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:endpoint,
+            connectorName:connector, at:url), "authorization_required")
+    }
+
+    func testExistingVersionTwoProofFileRemainsReadable() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("neo-stage-old-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"version":2,"verified":{}}"#.utf8).write(to:file)
+        let url = "https://neo.example.com/mcp"
+        try NeoAIConnectionStore.recordSetupState("chatgpt", endpoint:url,
+            connectorName:"neo", state:"permissions_required", at:file)
+        XCTAssertEqual(NeoAIConnectionStore.displayState("chatgpt", endpoint:url,
+            connectorName:"neo", at:file), "permissions_required")
+    }
 }

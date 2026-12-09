@@ -86,11 +86,18 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard !setupModel.isBusy else { return }
         sender.title = "Cancel Neo connection…"
-        setupModel.connectAI { message, needsAttention in
+        setupModel.connectAI { message, needsAttention, setupStage in
             sender.title = "Connect Neo to…"
             guard needsAttention else { return }
             let alert = NSAlert()
-            alert.messageText = "Neo connection needs attention"
+            switch setupStage {
+            case "authorization_required":
+                alert.messageText = "Authorize the Neo connector in ChatGPT"
+            case "permissions_required":
+                alert.messageText = "Review Neo connector permissions"
+            default:
+                alert.messageText = "Neo connection needs attention"
+            }
             alert.informativeText = message
             alert.addButton(withTitle: "OK")
             NSApp.activate(ignoringOtherApps: true)

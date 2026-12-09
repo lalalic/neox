@@ -714,13 +714,14 @@ final class NeoYSetupModel: ObservableObject {
     /// The Connect menu owns the entry; native consent is shown only if required.
     /// Run the local readiness check *first*, without enabling remote access;
     /// the Setup model reports the result of the actual Neo MCP tool probe.
-    func connectAI(platform: NeoAIPlatform? = nil, onCompletion: (@MainActor @Sendable (String, Bool) -> Void)? = nil) {
+    func connectAI(platform: NeoAIPlatform? = nil, onCompletion: (@MainActor @Sendable (String, Bool, String?) -> Void)? = nil) {
         guard !isBusy else { return }
         isBusy = true
         result = "Checking local Neo, WebHelm, NATS and Relay before connecting…"
         connectTask = Task.detached { [weak self] in
             let message: String
             let needsAttention: Bool
+            let setupStage: String?
             do {
                 let outcome = try await NeoConnectAI.run(platform: platform) { [weak self] in
                     guard let self else { return false }
@@ -728,19 +729,22 @@ final class NeoYSetupModel: ObservableObject {
                 }
                 message = outcome.message
                 needsAttention = outcome.needsAttention
+                setupStage = outcome.setupStage
             } catch is CancellationError {
                 message = "Neo connection cancelled."
                 needsAttention = false
+                setupStage = nil
             } catch {
                 message = error.localizedDescription
                 needsAttention = true
+                setupStage = nil
             }
             await MainActor.run {
                 self?.result = message
                 self?.isBusy = false
                 self?.connectTask = nil
                 self?.reload()
-                onCompletion?(message, needsAttention)
+                onCompletion?(message, needsAttention, setupStage)
             }
         }
     }

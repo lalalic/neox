@@ -13,7 +13,12 @@ credentials, setup session IDs or local file paths are sent to the public
 website. The public /setup UI has no hardcoded provider choices; only a
 locally managed Neo.app Session can inject and display its catalog.
 
-The page distinguishes Connected from Not verified. Missing local evidence
+The page distinguishes Connected, Authorize, Review permissions,
+Verify connection, and Not verified. The native v2 proof store persists a
+strictly allowlisted display hint, scoped to the exact MCP endpoint and
+connector name, without credentials or browser account content. If a later
+readback proves authorization or permissions were revoked, it invalidates
+the previous verified flag. A new Tunnel invalidates old evidence. Missing local evidence
 does not mean a connector is absent, including when setup-neo was run directly
 outside Neo.app. Selecting a platform already connected is a safe recheck:
 the provider Action owns reuse and actual verification. The page shows
