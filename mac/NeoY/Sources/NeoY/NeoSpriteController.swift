@@ -21,10 +21,14 @@ final class NeoSpriteController {
     private var pauseMovementUntil = Date.distantPast
     private var celebrationStarted: Date?
     private var priorMood: NeoSpriteMood?
+    private var jevTask: Task<Void, Never>?
+    private var orchestratorEventsTask: Task<Void, Never>?
+    private var jevPose: NeoSpritePose?
+    private var jevMood: NeoSpriteMood?
+    private var jevUpdated = Date.distantPast
     private(set) var isRoamingEnabled: Bool
     private var panel: NSPanel?
     private var renderer: NeoSpriteRenderer?
-    private var bubble: NSTextField?
     private var observers: [NSObjectProtocol] = []
     private var pendingReset: DispatchWorkItem?
     private var activity = NeoSpriteActivity()
@@ -67,6 +71,16 @@ final class NeoSpriteController {
         observers.append(center.addObserver(forName: .captureTourCancelled, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.activity.setCapturing(false); self?.renderActivity() }
         })
+        observers.append(center.addObserver(forName: .neoSpriteOrchestratorActivity, object: nil, queue: .main) { [weak self] note in
+            guard let state = note.userInfo?["state"] as? String else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                let mood: NeoSpriteMood = (state == "working" || state == "processing")
+                    ? .working : (state == "completed" ? .completed : .attention)
+                self.activity.setOrchestratorMood(mood)
+                self.renderActivity()
+            }
+        })
         observers.append(center.addObserver(forName: .neoSpriteVoiceChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.renderActivity() }
         })
@@ -78,6 +92,10 @@ final class NeoSpriteController {
     }
 
     func stop() {
+        jevTask?.cancel()
+        jevTask = nil
+        orchestratorEventsTask?.cancel()
+        orchestratorEventsTask = nil
         motionTimer?.invalidate()
         motionTimer = nil
         pendingReset?.cancel()
@@ -88,7 +106,6 @@ final class NeoSpriteController {
         panel?.orderOut(nil)
         panel = nil
         renderer = nil
-        bubble = nil
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -119,6 +136,16 @@ final class NeoSpriteController {
         if panel == nil { makePanel() }
         renderer?.isPlaying = true
         panel?.orderFrontRegardless()
+        if orchestratorEventsTask == nil, #available(macOS 14.0, *) {
+            orchestratorEventsTask = Task.detached(priority: .utility) {
+                await NeoOrchestratorClient().watchEvents { status in
+                    Task { @MainActor in
+                        NotificationCenter.default.post(name: .neoSpriteOrchestratorActivity,
+                                                         object: nil, userInfo: ["state": status])
+                    }
+                }
+            }
+        }
         if motionTimer == nil, #available(macOS 14.0, *) {
             lastMotionTick = Date()
             motionTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
@@ -129,6 +156,10 @@ final class NeoSpriteController {
     }
 
     private func hide() {
+        orchestratorEventsTask?.cancel()
+        orchestratorEventsTask = nil
+        jevTask?.cancel()
+        jevTask = nil
         motionTimer?.invalidate()
         motionTimer = nil
         renderer?.isPlaying = false
@@ -154,11 +185,10 @@ final class NeoSpriteController {
         root.layer?.backgroundColor = NSColor.clear.cgColor
         let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width, height: 176))
         robot.autoresizingMask = [.width]
-        robot.toolTip = "Neo — double-click for Setup, drag to move, right-click for options"
+        robot.toolTip = nil
         robot.onClick = { [weak self] in
             guard let self else { return }
             self.pauseMovementUntil = Date().addingTimeInterval(8)
-            self.showBubble(temporarily: true)
             self.onListen()
         }
         robot.onDoubleClick = { [weak self] in self?.onOpenSetup() }
@@ -172,22 +202,9 @@ final class NeoSpriteController {
         }
         root.addSubview(robot)
 
-        let label = NSTextField(labelWithString: "Neo is ready")
-        label.frame = NSRect(x: 6, y: 174, width: size.width - 12, height: 20)
-        label.alignment = .center
-        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        label.textColor = .white
-        label.lineBreakMode = .byTruncatingTail
-        label.wantsLayer = true
-        label.layer?.backgroundColor = NSColor(calibratedWhite: 0.1, alpha: 0.83).cgColor
-        label.layer?.cornerRadius = 10
-        label.isHidden = true
-        root.addSubview(label)
-
         window.contentView = root
         panel = window
         renderer = robot
-        bubble = label
     }
 
     private func renderActivity() {
@@ -195,26 +212,18 @@ final class NeoSpriteController {
         if snapshot.mood != priorMood {
             celebrationStarted = snapshot.mood == .completed ? Date() : nil
             priorMood = snapshot.mood
+            jevTask?.cancel()
+            jevPose = nil
+            jevMood = nil
             renderer?.apply(snapshot.mood)
+            chooseGesture(for: snapshot.mood)
         }
         renderer?.preferredFramesPerSecond = snapshot.mood == .idle ? 15 : 24
         renderer?.setPose(currentPose())
-        let voiceMessage: String?
-        if voice.isSpeaking {
-            voiceMessage = voice.state == .listening ? "Speaking + listening" : "Neo is speaking"
-        }
-        else if voice.state == .listening { voiceMessage = "Neo is listening" }
-        else if voice.state == .muted { voiceMessage = "Neo microphone is muted" }
-        else { voiceMessage = nil }
-        renderer?.toolTip = (voiceMessage ?? snapshot.message) + " — click to talk; drag to move"
+        // Only character color, gesture, and motion indicate activity.
+        // No floating status bubbles or textual tooltips (including voice state).
         pendingReset?.cancel()
         pendingReset = nil
-        guard snapshot.mood != .idle || voiceMessage != nil else {
-            bubble?.isHidden = true
-            return
-        }
-        bubble?.stringValue = voiceMessage ?? snapshot.message
-        bubble?.isHidden = false
         if snapshot.mood == .completed || snapshot.mood == .attention {
             let reset = DispatchWorkItem { [weak self] in
                 guard let self, self.activity.snapshot.activeCount == 0 else { return }
@@ -223,16 +232,6 @@ final class NeoSpriteController {
             }
             pendingReset = reset
             DispatchQueue.main.asyncAfter(deadline: .now() + (snapshot.mood == .attention ? 9 : 4), execute: reset)
-        }
-    }
-
-    private func showBubble(temporarily: Bool) {
-        bubble?.stringValue = activity.snapshot.message
-        bubble?.isHidden = false
-        guard temporarily && activity.snapshot.mood == .idle else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.activity.snapshot.mood == .idle else { return }
-            self.bubble?.isHidden = true
         }
     }
 
@@ -262,13 +261,28 @@ final class NeoSpriteController {
     @objc private func resetFromSprite() { resetPosition() }
     @objc private func hideFromSprite() { setEnabled(false) }
 
+    private func chooseGesture(for mood: NeoSpriteMood) {
+        guard #available(macOS 14.0, *), isEnabled,
+              Date().timeIntervalSince(jevUpdated) >= 8 else { return }
+        jevUpdated = Date()
+        let fallback = currentPose()
+        jevTask = Task { @MainActor [weak self] in
+            let choice = await NeoSpriteJev().choose(mood: mood, prior: fallback)
+            guard let self, !Task.isCancelled, self.isEnabled,
+                  self.activity.snapshot.mood == mood, let choice else { return }
+            self.jevPose = choice
+            self.jevMood = mood
+        }
+    }
+
     private func currentPose() -> NeoSpritePose {
         if voice.isSpeaking { return .speaking }
         if voice.state == .listening || voice.state == .starting { return .listening }
         let status = activity.snapshot.mood
+        if jevMood == status, let jevPose { return jevPose }
         switch status {
         case .idle: return isRoamingEnabled ? .walk : .idle
-        case .working: return .idle
+        case .working: return .working
         case .healing: return .recovering
         case .attention: return .run
         case .completed:

@@ -3,7 +3,7 @@ import AppKit
 /// Desktop movement remains local, deterministic, and bounded by the visible screen.
 /// The agent/event bus never supplies window coordinates.
 enum NeoSpritePose: Equatable {
-    case idle, walk, run, jump, listening, speaking, recovering
+    case idle, walk, run, jump, working, listening, speaking, recovering
 }
 
 struct NeoSpriteMotion {

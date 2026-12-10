@@ -231,6 +231,16 @@ final class NeoSpriteRenderer: SCNView {
                 ])), forKey: "gait")
             }
         }
+        if pose == .working {
+            // Alternating hand motions signal actual tool activity without text.
+            for (index, arm) in arms.enumerated() {
+                let direction: CGFloat = index == 0 ? -1 : 1
+                arm.runAction(.repeatForever(.sequence([
+                    .rotateTo(x: 0, y: 0, z: direction * 0.35, duration: 0.45),
+                    .rotateTo(x: 0, y: 0, z: -direction * 0.15, duration: 0.45)
+                ])), forKey: "work")
+            }
+        }
         if pose == .speaking {
             mouth?.runAction(.repeatForever(.sequence([
                 .scale(to: 1.5, duration: 0.13),

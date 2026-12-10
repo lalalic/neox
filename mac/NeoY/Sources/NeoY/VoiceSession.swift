@@ -844,37 +844,19 @@ private enum VoiceToolError: LocalizedError {
 @available(macOS 14.0, *)
 struct VoiceSessionView: View {
     @ObservedObject var controller: VoiceSessionController
-    @ObservedObject var selection: VoiceThreadSelection
     let onHandsFreeChanged: () -> Void
-    @AppStorage("neo.voice.replyEnabled") private var voiceReplyEnabled = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Listen & Talk").font(.title2)
-            if !selection.title.isEmpty {
-                Text(selection.title).font(.headline).lineLimit(2)
-                Text("ChatGPT · \(VoiceThreadBinding.load()?.threadID ?? "")")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Text(selection.input.isEmpty ? "No ChatGPT thread selected" : selection.input)
-                    .font(.system(.caption, design: .monospaced))
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Refresh") { selection.refreshFromChrome() }
-                    .disabled(![VoiceSessionState.idle, .completed, .error].contains(controller.state))
-            }
-            if !selection.message.isEmpty {
-                Text(selection.message).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(VoiceThreadBinding.load() == nil ? "Open a ChatGPT tab in Chrome, then Refresh." : "Speech is sent to the selected thread.").font(.caption).foregroundStyle(.secondary)
-            Toggle("Voice Reply", isOn: $voiceReplyEnabled)
+            Text("Local Codex Orchestrator · Shared with Neo Mobile")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Speech is sent to Neo's resident conversation. Neo discusses and delegates tasks instead of executing them in the Sprite thread.")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("Hands-free", isOn: Binding(
                 get: { controller.handsFreeEnabled },
                 set: { enabled in Task { await controller.setHandsFree(enabled); onHandsFreeChanged() } }
             ))
-            .disabled(VoiceThreadBinding.load() == nil && !controller.handsFreeEnabled)
             Label(controller.state.rawValue.capitalized, systemImage: controller.state == .listening ? "mic.fill" : "mic.slash")
                 .foregroundStyle(controller.state == .error ? .red : .primary)
             if let error = controller.errorMessage { Text(error).foregroundStyle(.red) }
@@ -885,7 +867,7 @@ struct VoiceSessionView: View {
             Text(controller.transcript.isEmpty ? "No speech recognized yet." : controller.transcript)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             HStack {
-                Button("Start once") { Task { await controller.start() } }.disabled(controller.handsFreeEnabled || VoiceThreadBinding.load() == nil || controller.state == .listening || controller.state == .muted)
+                Button("Start once") { Task { await controller.start() } }.disabled(controller.handsFreeEnabled || controller.state == .listening || controller.state == .muted)
                 Button("Stop") { Task { await controller.stop() } }.disabled(controller.handsFreeEnabled || controller.state == .idle || controller.state == .completed)
                 Button(controller.muted ? "Unmute" : "Mute") { controller.setMuted(!controller.muted) }.disabled(controller.state != .listening && controller.state != .muted)
             }

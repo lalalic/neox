@@ -22,6 +22,8 @@ second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 Neo.app includes a lightweight, local 3D robot rendered with SceneKit in a transparent
 non-activating macOS panel. It is enabled by default; toggle **Show Neo Sprite**
 from the Neo menu-bar menu or hide it from the sprite's right-click menu.
+Status is communicated exclusively through pose, gestures, and glow color;
+no floating state labels or textual hover tooltips are used.
 Drag the robot to move it, single-click to show its current status, double-click
 to open Neo Setup, or right-click for controls. **Reset Sprite Position** recovers
 it after a monitor arrangement change. Visibility and position are stored locally.
@@ -34,6 +36,21 @@ operation, and teal for idle. Capture-tour events also affect activity. This
 is not a claim that an entire Agents Relay job finished. UI notifications use
 only tool ID/name/status, never input arguments, results, tokens, or credentials.
 Reduced Motion is respected, and hiding the sprite pauses rendering.
+
+### Animated desktop behavior and duplex voice (macOS 14+)
+
+Neo Sprite speaks to the **resident Codex Sprite Orchestrator** also used by Neo
+Mobile. Sprite sends authorized `source=sprite` requests to Neo Models' existing
+`/orchestrator-chat/messages` route; Neo Mobile's existing messages (with no
+`source`) still work unchanged and use the same durable queue, conversation
+thread and event stream. The resident agent contract is
+`neo/agents/sprite-orchestrator.agent.md`: talk, understand and **delegate**
+tasks, never implement them inside the conversational thread. Orchestrator
+runs with low/fast reasoning effort. Sprite listens to authenticated SSE
+status changes across both clients and communicates them through **colors,
+poses and movement, without floating text**. Optional OpenRouter Jev 1.14
+chooses one of a small whitelist of gestures from sanitized local state;
+missing/offline credentials fall back to deterministic local animations.
 
 ### Animated desktop behavior and duplex voice (macOS 14+)
 

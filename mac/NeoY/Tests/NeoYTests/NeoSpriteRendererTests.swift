@@ -18,6 +18,7 @@ final class NeoSpriteRendererTests: XCTestCase {
         renderer.apply(.healing)
         renderer.apply(.attention)
         renderer.apply(.completed)
+        renderer.setPose(.working)
         renderer.setPose(.walk)
         renderer.setPose(.run)
         renderer.setPose(.listening)
@@ -65,6 +66,8 @@ final class NeoSpriteRendererTests: XCTestCase {
         XCTAssertFalse(sprite?.canBecomeKey ?? true)
         XCTAssertFalse(sprite?.canBecomeMain ?? true)
         XCTAssertEqual(sprite?.isOpaque, false)
+        XCTAssertFalse(sprite?.contentView?.subviews.contains(where: { $0 is NSTextField }) ?? true,
+                       "Sprite must express state through motion and color, not text")
         controller.setEnabled(false)
         XCTAssertFalse(sprite?.isVisible ?? true)
         controller.stop()

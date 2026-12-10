@@ -46,7 +46,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var voiceWindow: NSWindow?
     private var voiceAvatarWindow: NSPanel?
     private let voiceController = VoiceSessionController()
-    private let voiceThreadSelection = VoiceThreadSelection()
     private var runtimeControl: NeoYRuntimeControl?
     private let coreNodes = NeoYNodeService()
     private var observers: [NSObjectProtocol] = []
@@ -139,11 +138,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
         guard availableVoice?.showsVoice != false else { showSetupWindow(); return }
-        guard VoiceThreadBinding.load() != nil else {
-            // There is no selected destination for speech; let the owner bind one.
-            showVoiceWindow()
-            return
-        }
         if voiceController.isSpeaking { voiceController.cancelAudio() }
         if voiceController.muted { voiceController.setMuted(false) }
         if !voiceController.handsFreeEnabled {
@@ -331,12 +325,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             alert.runModal()
             return
         }
-        if [.idle, .completed, .error].contains(voiceController.state) {
-            voiceThreadSelection.refreshFromChrome()
-        }
         if voiceWindow == nil {
             let controller = NSHostingController(rootView: VoiceSessionView(
-                controller: voiceController, selection: voiceThreadSelection,
+                controller: voiceController,
                 onHandsFreeChanged: { [weak self] in self?.updateVoiceAvatar() }))
             let value = NSWindow(contentViewController: controller)
             value.title = "Neo Listen & Talk"
@@ -424,18 +415,31 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard !result.isEmpty else { throw NeoYRuntimeControlError.event("Neo status returned no result") }
                 return .completed(result)
             }
-            guard let binding = VoiceThreadBinding.load() else {
-                throw NSError(domain: "NeoVoice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open ChatGPT in Chrome and select Refresh in Listen & Talk."])
+            guard #available(macOS 14.0, *) else {
+                throw NSError(domain: "NeoVoice", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Sprite Orchestrator voice requires macOS 14 or later."])
             }
-            let replyEnabled = (UserDefaults.standard.object(forKey: "neo.voice.replyEnabled") as? Bool) ?? true
-            let message = replyEnabled
-                ? "Voice request: \(text)\n\nReply using the Neo MCP voice.reply(text) tool to speak your answer."
-                : text
-            try await Task.detached(priority: .userInitiated) {
-                try VoiceWebHelmDelivery.enqueue(binding: binding, message: message,
-                                                correlationID: correlationID)
-            }.value
-            // The verified queue receipt is submission, not completion.
+            let client = NeoOrchestratorClient()
+            let requestID = try await client.submit(text: text, correlationID: correlationID)
+            NotificationCenter.default.post(name: .neoSpriteOrchestratorActivity, object: nil,
+                                             userInfo: ["state": "working"])
+            Task { @MainActor [weak self] in
+                do {
+                    let answer = try await client.awaitAnswer(requestID: requestID)
+                    NotificationCenter.default.post(name: .neoSpriteOrchestratorActivity, object: nil,
+                                                     userInfo: ["state": "completed"])
+                    if let self {
+                        _ = try await self.voiceController.completeSubmittedReply(
+                            sessionID: sessionID, correlationID: correlationID, answer: answer.text)
+                        try await client.acknowledge(answer.deliveryID)
+                    }
+                } catch {
+                    NotificationCenter.default.post(name: .neoSpriteOrchestratorActivity, object: nil,
+                                                     userInfo: ["state": "attention"])
+                    NSLog("Neo Sprite Orchestrator delivery unavailable: %@", error.localizedDescription)
+                }
+            }
+            // Durable 202 acceptance is not a completed reply.
             return .submitted
         }
         VoiceSessionTools.register(on: value, controller: voiceController)

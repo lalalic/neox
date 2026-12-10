@@ -24,8 +24,17 @@ struct NeoSpriteActivity {
     private(set) var active: [UUID: String] = [:]
     private(set) var recentTerminal: NeoSpriteMood = .idle
     private(set) var captureActive = false
+    private(set) var orchestratorMood: NeoSpriteMood?
 
     var snapshot: NeoSpriteSnapshot {
+        if let orchestratorMood {
+            switch orchestratorMood {
+            case .working: return NeoSpriteSnapshot(mood: .working, activeCount: max(1, active.count), message: "")
+            case .completed: return NeoSpriteSnapshot(mood: .completed, activeCount: 0, message: "")
+            case .attention: return NeoSpriteSnapshot(mood: .attention, activeCount: 0, message: "")
+            default: break
+            }
+        }
         if active.values.contains(where: Self.isRecovery) {
             return NeoSpriteSnapshot(mood: .healing, activeCount: active.count,
                                      message: "Neo is recovering…")
@@ -64,8 +73,15 @@ struct NeoSpriteActivity {
         recentTerminal = capturing ? .idle : (finished ? .completed : .idle)
     }
 
+    mutating func setOrchestratorMood(_ mood: NeoSpriteMood?) {
+        orchestratorMood = mood
+    }
+
     mutating func clearTerminal() {
         recentTerminal = .idle
+        if orchestratorMood == .completed || orchestratorMood == .attention {
+            orchestratorMood = nil
+        }
     }
 
     private static func isRecovery(_ name: String) -> Bool {
