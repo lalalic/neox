@@ -387,14 +387,20 @@ final class NeoYOAuthService: @unchecked Sendable {
     /// Issue a short-lived, one-use consent input for an explicitly selected
     /// third-party provider. The Core token is never copied to a browser node.
     /// Callers must enforce local authenticated operator access before use.
-    func issueSetupAuthorization(provider: String) -> (secret: String, expiresAt: Date)? {
+    func issueSetupAuthorization(provider: String, redirectURI: String? = nil) -> (secret: String, expiresAt: Date)? {
         let redirect: String
         switch provider {
         case "chatgpt": redirect = "https://chatgpt.com/connector_platform_oauth_redirect"
         case "claude": redirect = "https://claude.ai/api/mcp/auth_callback"
         case "grok": redirect = "https://grok.com/connectors-oauth-exchange-code/"
+        case "gemini":
+            // Gemini's redirect is per custom MCP connector. Only its
+            // canonical Google OAuth relay family may receive a voucher.
+            guard let requested = redirectURI, Self.isGeminiRelay(requested) else { return nil }
+            redirect = requested
         default: return nil
         }
+        if provider != "gemini" && redirectURI != nil { return nil }
         return lock.withLock {
             let now = Date()
             setupAuthorizations = setupAuthorizations.filter { $0.value.expiresAt > now }

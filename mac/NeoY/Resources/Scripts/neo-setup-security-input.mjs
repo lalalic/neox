@@ -12,15 +12,21 @@ export const CALLBACKS=Object.freeze({
   claude:'https://claude.ai/api/mcp/auth_callback',
   grok:'https://grok.com/connectors-oauth-exchange-code/'
 });
+// Keep the dynamic Gemini family in sync with NeoYOAuth.isGeminiRelay and
+// WebHelm secure-fill. Never accept arbitrary Google redirect URLs.
+export const isGeminiCallback=value=>typeof value==='string'&&
+  /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/user_bound_custom-mcp-(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(value);
 const fail=()=>Error('Neo setup security input unavailable or invalid');
 const privateStat=st=>st.isFile()&&!st.isSymbolicLink()&&(st.mode&0o077)===0
   &&(typeof process.getuid!=='function'||st.uid===process.getuid());
 
 export async function prepareSetupSecurityInput({
   provider,endpoint,sessionId,
-  home=os.homedir(),http=fetch,now=Date.now(),destination=null,supportDirectory=null
+  home=os.homedir(),http=fetch,now=Date.now(),destination=null,supportDirectory=null,
+  redirectURI=null
 }){
-  if(!Object.hasOwn(CALLBACKS,provider)||!/^https:\/\/[a-z0-9.-]+\/mcp$/.test(endpoint)
+  if(!(Object.hasOwn(CALLBACKS,provider)||provider==='gemini'&&isGeminiCallback(redirectURI))
+     ||(provider!=='gemini'&&redirectURI!==null)||!/^https:\/\/[a-z0-9.-]+\/mcp$/.test(endpoint)
      ||typeof sessionId!=='string'||!/^[-a-f0-9]{8,64}$/.test(sessionId))throw fail();
   const app=supportDirectory??path.join(home,'.neo','data','app');
   if(!path.isAbsolute(app))throw fail();
@@ -53,7 +59,7 @@ export async function prepareSetupSecurityInput({
   const response=await http(uri,{
     method:'POST',
     headers:{authorization:'Bearer '+core,'content-type':'application/json'},
-    body:JSON.stringify({provider}),
+    body:JSON.stringify({provider,...(provider==='gemini'?{redirect_uri:redirectURI}:{})}),
     signal:AbortSignal.timeout(5000)
   });
   core=null;
@@ -74,7 +80,7 @@ export async function prepareSetupSecurityInput({
   const temp=dest+'.tmp-'+randomBytes(8).toString('hex');
   const document={
     version:1,purpose:'oauth_authorization',origin:new URL(endpoint).origin,
-    path:'/authorize',redirect_uri:CALLBACKS[provider],
+    path:'/authorize',redirect_uri:provider==='gemini'?redirectURI:CALLBACKS[provider],
     fields:{token:data.secret},expires_at:data.expires_at,
     session_id:sessionId,delete_after_use:true
   };
@@ -109,8 +115,15 @@ export async function deferredSetupSecurityInput(options){
       let marker;
       try{marker=await fs.lstat(request)}catch(error){if(error.code==='ENOENT')return;throw error}
       issued=true;
-      if(!privateStat(marker)||marker.size!==0)throw fail();
-      await prepareSetupSecurityInput({...options,now:Date.now(),destination:dest});
+      if(!privateStat(marker)||marker.size>512)throw fail();
+      let redirectURI=null;
+      if(options.provider==='gemini'){
+        if(marker.size===0)throw fail();
+        const input=JSON.parse(await fs.readFile(request,'utf8'));
+        redirectURI=input?.redirect_uri;
+        if(Object.keys(input||{}).length!==1||!isGeminiCallback(redirectURI))throw fail();
+      }else if(marker.size!==0)throw fail();
+      await prepareSetupSecurityInput({...options,redirectURI,now:Date.now(),destination:dest});
     })().catch(async()=>{
       issued=true;
       await fs.writeFile(failed,'',{flag:'wx',mode:0o600}).catch(()=>{});

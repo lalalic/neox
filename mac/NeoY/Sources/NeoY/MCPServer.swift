@@ -561,7 +561,8 @@ public final class MCPServer {
             }
             let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             guard let provider = object?["provider"] as? String,
-                  let issued = _snapshotOAuthService?.issueSetupAuthorization(provider: provider) else {
+                  let issued = _snapshotOAuthService?.issueSetupAuthorization(
+                    provider: provider, redirectURI: object?["redirect_uri"] as? String) else {
                 sendHTTP(connection: connection, status: 400, body: nil,
                          extraHeaders: ["Cache-Control": "no-store"])
                 return

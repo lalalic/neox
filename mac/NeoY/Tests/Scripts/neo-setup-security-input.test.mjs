@@ -100,3 +100,42 @@ test('ChatGPT quick tunnel issues a provider-bound short-lived input using the s
     http:async()=>assert.fail('Never request for stale endpoint')}));
  }finally{await f.clean()}
 });
+
+test('Gemini vouchers are exactly bound to the dynamic Google relay callback',async()=>{
+  const callback='https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-d34d03a6c281870b96979948';
+  const f=await fixture();let lease;
+  try{
+    let body;
+    const http=async(_,options)=>{
+      body=JSON.parse(options.body);
+      return {status:200,json:async()=>({provider:'gemini',
+        secret:'synthetic-gemini-short-lived-voucher-12345678',
+        expires_at:new Date(Date.now()+110000).toISOString()})};
+    };
+    lease=await deferredSetupSecurityInput({provider:'gemini',endpoint:'https://neo.example.test/mcp',
+      sessionId:'c381a4fadd21e7bd',home:f.home,http});
+    await fs.writeFile(lease.path+'.request',JSON.stringify({redirect_uri:callback}),{flag:'wx',mode:0o600});
+    let document;
+    for(let i=0;i<40&&!document;i++){
+      await new Promise(r=>setTimeout(r,50));
+      document=await fs.readFile(lease.path,'utf8').catch(()=>null);
+    }
+    assert.ok(document);assert.deepEqual(body,{provider:'gemini',redirect_uri:callback});
+    const input=JSON.parse(document);
+    assert.equal(input.redirect_uri,callback);
+    assert.equal(input.session_id,'c381a4fadd21e7bd');
+  }finally{await lease?.close();await f.clean()}
+});
+test('Gemini voucher issuer rejects spoofed callback before reaching local HTTP',async()=>{
+  const f=await fixture();
+  try{
+    const cfg={provider:'gemini',endpoint:'https://neo.example.test/mcp',
+      sessionId:'c381a4fadd21e7bd',home:f.home,
+      http:async()=>assert.fail('issuer must never receive unsafe redirect')};
+    for(const redirectURI of [null,'https://evil.test/r/user_bound_custom-mcp-d34d03a6c281870b96979948',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-INVALID',
+      'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-d34d03a6c281870b96979948?foo=1']){
+      await assert.rejects(prepareSetupSecurityInput({...cfg,redirectURI}));
+    }
+  }finally{await f.clean()}
+});

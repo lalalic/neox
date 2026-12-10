@@ -13,6 +13,12 @@ final class NeoYOAuthTests: XCTestCase {
             clientID:"test",
             consentToken:"synthetic-core-consent-test-0123456789abcdef",
             stateURL:directory.appendingPathComponent("native-oauth-state.json"))
+        let geminiCallback="https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-d34d03a6c281870b96979948"
+        XCTAssertNotNil(service.issueSetupAuthorization(provider:"gemini",redirectURI:geminiCallback))
+        XCTAssertNil(service.issueSetupAuthorization(provider:"gemini"))
+        XCTAssertNil(service.issueSetupAuthorization(provider:"gemini",redirectURI:"https://evil.example/steal"))
+        XCTAssertNil(service.issueSetupAuthorization(provider:"gemini",redirectURI:geminiCallback+"?state=leak"))
+        XCTAssertNil(service.issueSetupAuthorization(provider:"grok",redirectURI:geminiCallback))
         XCTAssertNil(service.issueSetupAuthorization(provider:"unapproved"),
                      "Only explicitly supported providers can receive short-lived setup inputs.")
         let chatgpt=try XCTUnwrap(service.issueSetupAuthorization(provider:"chatgpt"))
