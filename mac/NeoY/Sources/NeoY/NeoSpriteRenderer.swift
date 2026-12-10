@@ -10,6 +10,8 @@ final class NeoSpriteRenderer: SCNView {
     var onDragFinished: (() -> Void)?
 
     private let character = SCNNode()
+    // The action timeline must never become the source of the model's world position.
+    private let restPosition = SCNVector3(0, 0.04, 0)
     private let head = SCNNode()
     private let leftEye = SCNNode()
     private let rightEye = SCNNode()
@@ -85,6 +87,7 @@ final class NeoSpriteRenderer: SCNView {
         fill.light?.type = .ambient
         fill.light?.color = NSColor(white: 0.65, alpha: 1)
         world.rootNode.addChildNode(fill)
+        character.name = "NeoSpriteCharacter"
         world.rootNode.addChildNode(character)
 
         let shell = material(NSColor(calibratedRed: 0.86, green: 0.94, blue: 1, alpha: 1),
@@ -111,6 +114,7 @@ final class NeoSpriteRenderer: SCNView {
         ellipsoid(0.12, scale: SCNVector3(1, 1, 0.35),
                   at: SCNVector3(0, -0.56, 0.27), material: heartMaterial, parent: character)
 
+        head.name = "NeoSpriteHead"
         character.addChildNode(head)
         ellipsoid(0.67, scale: SCNVector3(1.08, 0.78, 0.75),
                   at: SCNVector3(0, 0, 0), material: shell, parent: head)
@@ -133,7 +137,7 @@ final class NeoSpriteRenderer: SCNView {
         character.addChildNode(antennaNode)
         ellipsoid(0.08, scale: SCNVector3(1, 1, 1),
                   at: SCNVector3(0, 1.05, 0), material: heartMaterial, parent: character)
-        character.position.y = 0.04
+        character.position = restPosition
 
         if !reduceMotion {
             let blink = SCNAction.repeatForever(.sequence([
@@ -159,6 +163,10 @@ final class NeoSpriteRenderer: SCNView {
     func apply(_ mood: NeoSpriteMood) {
         character.removeAllActions()
         head.removeAllActions()
+        // Cancelling a relative action mid-flight can leave a permanent offset.
+        // Reset the anchor on EVERY state change, not only with Reduce Motion.
+        character.position = restPosition
+        head.eulerAngles = SCNVector3Zero
         let glow: NSColor
         switch mood {
         case .idle: glow = .systemTeal
@@ -168,25 +176,19 @@ final class NeoSpriteRenderer: SCNView {
         case .attention: glow = .systemOrange
         }
         setGlow(glow)
-        guard !reduceMotion else {
-            character.position.y = 0.04
-            head.eulerAngles.z = 0
-            return
-        }
+        guard !reduceMotion else { return }
         let amplitude: CGFloat = mood == .working ? 0.13 : 0.08
         let duration: TimeInterval = mood == .working ? 0.65 : 1.8
         character.runAction(.repeatForever(.sequence([
-            .moveBy(x: 0, y: amplitude, z: 0, duration: duration),
-            .moveBy(x: 0, y: -amplitude, z: 0, duration: duration)
+            .move(to: SCNVector3(0, restPosition.y + amplitude, 0), duration: duration),
+            .move(to: restPosition, duration: duration)
         ])), forKey: "float")
         if mood == .healing || mood == .attention {
             head.runAction(.repeatForever(.sequence([
-                .rotateBy(x: 0, y: 0, z: 0.11, duration: 0.42),
-                .rotateBy(x: 0, y: 0, z: -0.22, duration: 0.84),
-                .rotateBy(x: 0, y: 0, z: 0.11, duration: 0.42)
+                .rotateTo(x: 0, y: 0, z: 0.11, duration: 0.42),
+                .rotateTo(x: 0, y: 0, z: -0.11, duration: 0.84),
+                .rotateTo(x: 0, y: 0, z: 0, duration: 0.42)
             ])), forKey: "look")
-        } else {
-            head.eulerAngles.z = 0
         }
     }
 

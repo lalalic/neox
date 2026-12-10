@@ -22,6 +22,24 @@ final class NeoSpriteRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedStateChangesCannotAccumulatePositionOrRotationDrift() throws {
+        let renderer = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: 176, height: 176))
+        let character = try XCTUnwrap(renderer.scene?.rootNode.childNode(withName: "NeoSpriteCharacter", recursively: false))
+        let head = try XCTUnwrap(character.childNode(withName: "NeoSpriteHead", recursively: false))
+        let expectedY = CGFloat(0.04)
+        for i in 0..<500 {
+            // Simulate interruption at arbitrary phase of a previously running action.
+            character.position.y = CGFloat(i % 3 == 0 ? 50 : -50)
+            head.eulerAngles.z = 0.5
+            renderer.apply([.idle, .working, .healing, .attention, .completed][i % 5])
+            XCTAssertEqual(character.position.y, expectedY, accuracy: 0.0001,
+                           "A state transition must reset the rest position")
+            XCTAssertEqual(head.eulerAngles.z, 0, accuracy: 0.0001)
+        }
+        renderer.isPlaying = false
+    }
+
+    @MainActor
     func testOverlayNeverBecomesKeyAndCanBeToggledWithoutNewServices() {
         let defaults = UserDefaults.standard
         let original = defaults.object(forKey: NeoSpriteController.enabledKey)
