@@ -126,7 +126,7 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertFalse(controller.handsFreeEnabled)
     }
 
-    func testHandsFreePlaybackMutesMicrophoneUntilSpeechEnds() async {
+    func testHandsFreePlaybackKeepsMicrophoneOpenForInterruptions() async {
         let synth = FakeSynthesizer()
         synth.deferPlayback = true
         let controller = VoiceSessionController(synthesizer: synth)
@@ -134,11 +134,40 @@ final class VoiceSessionTests: XCTestCase {
         await controller.setHandsFree(true)
         controller.speak("reply")
         XCTAssertTrue(controller.isSpeaking)
-        XCTAssertTrue(controller.muted)
-        synth.pending?(true)
-        XCTAssertFalse(controller.isSpeaking)
+        XCTAssertFalse(controller.muted)
+        await controller.acceptRecognition(text: "reply", isFinal: false)
+        XCTAssertTrue(controller.isSpeaking, "echo must not barge in")
+        XCTAssertEqual(controller.transcript, "")
+        await controller.acceptRecognition(text: "Neo please stop", isFinal: false)
+        XCTAssertFalse(controller.isSpeaking, "user interruption must cancel speech")
+        XCTAssertEqual(controller.transcript, "Neo please stop")
         XCTAssertFalse(controller.muted)
         await controller.setHandsFree(false)
+    }
+
+    func testResumingFullDuplexKeepsPendingReplyCorrelation() async throws {
+        let synth = FakeSynthesizer()
+        let controller = VoiceSessionController(synthesizer: synth) { _, _, _ in .submitted }
+        controller.beginTestingSession(id: "duplex-session")
+        let pending = await controller.inject(text: "What is Neo doing?")
+        XCTAssertEqual(pending.status, "submitted")
+        controller.beginTestingSession(id: "duplex-session", preservingPendingReply: true)
+        XCTAssertEqual(controller.lastReceipt?.correlationID, pending.correlationID)
+        let delivered = try await controller.completeSubmittedReply(
+            sessionID: pending.sessionID, correlationID: pending.correlationID,
+            answer: "Neo is working")
+        XCTAssertEqual(delivered.status, "completed")
+        XCTAssertEqual(synth.spoken, ["Neo is working"])
+    }
+
+    func testDuplexPolicyFiltersOwnSpeechAndAllowsDistinctBargeIn() {
+        XCTAssertFalse(VoiceDuplexPolicy.isBargeIn(recognized: "", playback: "Hello there"))
+        XCTAssertFalse(VoiceDuplexPolicy.isBargeIn(recognized: "Hello there", playback: "Hello there"))
+        XCTAssertFalse(VoiceDuplexPolicy.isBargeIn(recognized: "there", playback: "Hello there"))
+        XCTAssertFalse(VoiceDuplexPolicy.isBargeIn(recognized: "uh", playback: "Hello there"))
+        XCTAssertTrue(VoiceDuplexPolicy.isBargeIn(recognized: "Neo stop", playback: "Hello there"))
+        XCTAssertTrue(VoiceDuplexPolicy.isBargeIn(recognized: "请停止说话", playback: "现在我正在解释其他事情"))
+        XCTAssertTrue(VoiceDuplexPolicy.isBargeIn(recognized: "I have a question", playback: "Hello there"))
     }
 
     func testTextInjectionUsesCommandCompletionAndTTS() async {

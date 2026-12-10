@@ -35,6 +35,34 @@ is not a claim that an entire Agents Relay job finished. UI notifications use
 only tool ID/name/status, never input arguments, results, tokens, or credentials.
 Reduced Motion is respected, and hiding the sprite pauses rendering.
 
+### Animated desktop behavior and duplex voice (macOS 14+)
+
+Native capability and behavior contract: [Neo Sprite behavior](docs/neo-sprite-behavior.md).
+
+On modern Macs, Neo Sprite roams the lower desktop band and animates its legs and
+arms while walking. It runs when an operation needs attention, paces during
+recovery, and runs/jumps on an observed **operation** completion. It stops walking
+while actively listening or speaking. It stays inside the currently selected
+screen's visible bounds, avoids the pointer, pauses after a manual drag, and
+honors Reduce Motion. Disable **Autonomous Roaming** in the Neo menu or the
+sprite's right-click menu; the setting is local and persistent. Older macOS
+versions retain the basic stationary sprite.
+
+Click the sprite to begin hands-free conversation (when an existing voice
+thread is bound); double-click to open Setup. If no thread is bound, the voice
+UI guides the owner through selecting a ChatGPT conversation. The microphone
+is **never opened merely by showing the sprite**. Speech still uses the existing
+Neo voice command/delivery contracts, not a new MCP tool or independent agent.
+On a supported microphone/audio interface, the input engine enables Apple voice
+processing for acoustic echo cancellation. During synthesis, input remains
+live and may interrupt audio when a distinct user utterance is recognized;
+likely TTS echoes are suppressed. Audio cancellation **does not** cancel an
+accepted agent task. Because audio routing varies, use headphones if the UI
+indicates echo cancellation is unavailable. There is no guarantee of perfect
+echo suppression, and activation still requires macOS microphone and Speech
+Recognition permissions. The owner can explicitly stop listening at any time.
+
+
 ## Agent-driven first-run setup
 
 Compatible agents can install the public [Neo Setup Skill](../../skills/neo-setup/SKILL.md) and use it to check native readiness, diagnose permissions, and guide the official app installation. The Skill uses Neo.app's existing MCP `setup` tool; it does not invent a `neo setup` CLI or bypass macOS consent.

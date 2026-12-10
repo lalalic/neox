@@ -18,6 +18,12 @@ final class NeoSpriteRendererTests: XCTestCase {
         renderer.apply(.healing)
         renderer.apply(.attention)
         renderer.apply(.completed)
+        renderer.setPose(.walk)
+        renderer.setPose(.run)
+        renderer.setPose(.listening)
+        renderer.setPose(.speaking)
+        renderer.setPose(.jump)
+        renderer.setPose(.recovering)
         renderer.isPlaying = false
     }
 
@@ -49,7 +55,7 @@ final class NeoSpriteRendererTests: XCTestCase {
         }
         defaults.set(false, forKey: NeoSpriteController.enabledKey)
         let existingWindowIDs = Set(NSApp.windows.map { ObjectIdentifier($0) })
-        let controller = NeoSpriteController(onOpenSetup: {})
+        let controller = NeoSpriteController(voice: VoiceSessionController(), onOpenSetup: {}, onListen: {}, onOpenVoice: {})
         controller.start()
         controller.setEnabled(true)
         let sprite = NSApp.windows.first {

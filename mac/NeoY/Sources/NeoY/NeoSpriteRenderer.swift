@@ -13,6 +13,10 @@ final class NeoSpriteRenderer: SCNView {
     // The action timeline must never become the source of the model's world position.
     private let restPosition = SCNVector3(0, 0.04, 0)
     private let head = SCNNode()
+    private var arms: [SCNNode] = []
+    private var legs: [SCNNode] = []
+    private var mouth: SCNNode?
+    private var currentPose: NeoSpritePose = .idle
     private let leftEye = SCNNode()
     private let rightEye = SCNNode()
     private let eyeMaterial = SCNMaterial()
@@ -21,6 +25,7 @@ final class NeoSpriteRenderer: SCNView {
     private var dragStart: NSPoint?
     private var windowStart: NSPoint?
     private var didDrag = false
+    private var pendingSingleClick: DispatchWorkItem?
 
     override init(frame: NSRect, options: [String: Any]? = nil) {
         super.init(frame: frame, options: options)
@@ -104,10 +109,20 @@ final class NeoSpriteRenderer: SCNView {
         ellipsoid(0.42, scale: SCNVector3(1, 1.05, 0.74),
                   at: SCNVector3(0, -0.54, -0.05), material: shell, parent: character)
         for side: Float in [-1, 1] {
-            ellipsoid(0.16, scale: SCNVector3(0.75, 1.4, 0.8),
-                      at: SCNVector3(side * 0.54, -0.57, 0), material: shell, parent: character)
+            let arm = SCNNode()
+            arm.position = SCNVector3(side * 0.51, -0.36, 0)
+            character.addChildNode(arm)
+            ellipsoid(0.16, scale: SCNVector3(0.75, 1.3, 0.8),
+                      at: SCNVector3(0, -0.17, 0), material: shell, parent: arm)
+            arms.append(arm)
+            let leg = SCNNode()
+            leg.position = SCNVector3(side * 0.23, -0.78, 0)
+            character.addChildNode(leg)
+            ellipsoid(0.13, scale: SCNVector3(0.8, 1.1, 0.8),
+                      at: SCNVector3(0, -0.09, 0), material: shell, parent: leg)
             ellipsoid(0.17, scale: SCNVector3(1, 0.55, 0.9),
-                      at: SCNVector3(side * 0.22, -1.0, 0.09), material: seam, parent: character)
+                      at: SCNVector3(0, -0.22, 0.09), material: seam, parent: leg)
+            legs.append(leg)
             ellipsoid(0.16, scale: SCNVector3(0.7, 1.15, 0.7),
                       at: SCNVector3(side * 0.68, 0.26, -0.04), material: shell, parent: character)
         }
@@ -127,8 +142,8 @@ final class NeoSpriteRenderer: SCNView {
             if side < 0 { leftEye.addChildNode(eye) } else { rightEye.addChildNode(eye) }
         }
         // A small centered mouth; not a flat photo or a static image sprite.
-        ellipsoid(0.055, scale: SCNVector3(1.5, 0.30, 0.22),
-                  at: SCNVector3(0, -0.18, 0.64), material: eyeMaterial, parent: head)
+        mouth = ellipsoid(0.055, scale: SCNVector3(1.5, 0.30, 0.22),
+                          at: SCNVector3(0, -0.18, 0.64), material: eyeMaterial, parent: head)
         head.position.y = 0.34
         let antenna = SCNCylinder(radius: 0.045, height: 0.20)
         antenna.firstMaterial = seam
@@ -192,6 +207,53 @@ final class NeoSpriteRenderer: SCNView {
         }
     }
 
+    func setPose(_ pose: NeoSpritePose) {
+        guard currentPose != pose else { return }
+        currentPose = pose
+        for limb in arms + legs {
+            limb.removeAllActions()
+            limb.eulerAngles = SCNVector3Zero
+        }
+        mouth?.removeAllActions()
+        mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
+        head.removeAction(forKey: "pose")
+        guard !reduceMotion else { return }
+
+        if pose == .walk || pose == .run || pose == .recovering {
+            let running = pose == .run
+            let period = running ? 0.18 : 0.36
+            let swing: CGFloat = running ? 0.65 : 0.34
+            for (index, limb) in (arms + legs).enumerated() {
+                let sign: CGFloat = index % 2 == 0 ? 1 : -1
+                limb.runAction(.repeatForever(.sequence([
+                    .rotateTo(x: 0, y: 0, z: swing * sign, duration: period),
+                    .rotateTo(x: 0, y: 0, z: -swing * sign, duration: period)
+                ])), forKey: "gait")
+            }
+        }
+        if pose == .speaking {
+            mouth?.runAction(.repeatForever(.sequence([
+                .scale(to: 1.5, duration: 0.13),
+                .scale(to: 0.8, duration: 0.15)
+            ])), forKey: "talk")
+        }
+        if pose == .listening {
+            head.runAction(.rotateTo(x: 0, y: 0, z: -0.17, duration: 0.22), forKey: "pose")
+        }
+        if pose == .jump {
+            character.removeAction(forKey: "float")
+            character.position = restPosition
+            character.runAction(.sequence([
+                .move(to: SCNVector3(0, restPosition.y + 0.52, 0), duration: 0.23),
+                .move(to: restPosition, duration: 0.30)
+            ]), forKey: "celebrate")
+            for (i, arm) in arms.enumerated() {
+                let sign: CGFloat = i == 0 ? -1 : 1
+                arm.runAction(.rotateTo(x: 0, y: 0, z: sign * 0.8, duration: 0.20))
+            }
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         dragStart = NSEvent.mouseLocation
         windowStart = window?.frame.origin
@@ -210,11 +272,27 @@ final class NeoSpriteRenderer: SCNView {
 
     override func mouseUp(with event: NSEvent) {
         defer { dragStart = nil; windowStart = nil }
-        if didDrag { onDragFinished?(); return }
-        if event.clickCount > 1 { onDoubleClick?() } else { onClick?() }
+        if didDrag {
+            pendingSingleClick?.cancel()
+            onDragFinished?()
+            return
+        }
+        if event.clickCount > 1 {
+            pendingSingleClick?.cancel()
+            pendingSingleClick = nil
+            onDoubleClick?()
+        } else {
+            // First mouseUp also occurs in a double-click. Do not launch an
+            // unexpected microphone permission prompt when opening Setup.
+            pendingSingleClick?.cancel()
+            let click = DispatchWorkItem { [weak self] in self?.onClick?() }
+            pendingSingleClick = click
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: click)
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        pendingSingleClick?.cancel()
         onRightClick?(event)
     }
 }

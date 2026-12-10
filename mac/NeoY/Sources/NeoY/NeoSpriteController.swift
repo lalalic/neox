@@ -4,12 +4,24 @@ import AppKit
 @MainActor
 final class NeoSpriteController {
     static let enabledKey = "NeoSpriteEnabled"
+    static let roamingKey = "NeoSpriteRoamingEnabled"
     private static let positionXKey = "NeoSpritePositionX"
     private static let positionYKey = "NeoSpritePositionY"
     private static let panelSize = NSSize(width: 176, height: 196)
 
     var onVisibilityChanged: ((Bool) -> Void)?
+    var onRoamingChanged: ((Bool) -> Void)?
     private let onOpenSetup: () -> Void
+    private let onListen: () -> Void
+    private let onOpenVoice: () -> Void
+    private let voice: VoiceSessionController
+    private var motion = NeoSpriteMotion()
+    private var motionTimer: Timer?
+    private var lastMotionTick = Date()
+    private var pauseMovementUntil = Date.distantPast
+    private var celebrationStarted: Date?
+    private var priorMood: NeoSpriteMood?
+    private(set) var isRoamingEnabled: Bool
     private var panel: NSPanel?
     private var renderer: NeoSpriteRenderer?
     private var bubble: NSTextField?
@@ -18,10 +30,19 @@ final class NeoSpriteController {
     private var activity = NeoSpriteActivity()
     private(set) var isEnabled: Bool
 
-    init(onOpenSetup: @escaping () -> Void) {
+    init(voice: VoiceSessionController, onOpenSetup: @escaping () -> Void,
+         onListen: @escaping () -> Void, onOpenVoice: @escaping () -> Void) {
+        self.voice = voice
         self.onOpenSetup = onOpenSetup
-        UserDefaults.standard.register(defaults: [Self.enabledKey: true])
+        self.onListen = onListen
+        self.onOpenVoice = onOpenVoice
+        UserDefaults.standard.register(defaults: [Self.enabledKey: true, Self.roamingKey: true])
         isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        if #available(macOS 14.0, *) {
+            isRoamingEnabled = UserDefaults.standard.bool(forKey: Self.roamingKey)
+        } else {
+            isRoamingEnabled = false
+        }
     }
 
     func start() {
@@ -46,6 +67,9 @@ final class NeoSpriteController {
         observers.append(center.addObserver(forName: .captureTourCancelled, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.activity.setCapturing(false); self?.renderActivity() }
         })
+        observers.append(center.addObserver(forName: .neoSpriteVoiceChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.renderActivity() }
+        })
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                             object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.restoreVisiblePosition() }
@@ -54,6 +78,8 @@ final class NeoSpriteController {
     }
 
     func stop() {
+        motionTimer?.invalidate()
+        motionTimer = nil
         pendingReset?.cancel()
         pendingReset = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }
@@ -72,6 +98,16 @@ final class NeoSpriteController {
         if enabled { show() } else { hide() }
     }
 
+    func setRoamingEnabled(_ enabled: Bool) {
+        guard #available(macOS 14.0, *) else { return }
+        isRoamingEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.roamingKey)
+        onRoamingChanged?(enabled)
+        pauseMovementUntil = .distantPast
+        lastMotionTick = Date()
+        renderActivity()
+    }
+
     func resetPosition() {
         UserDefaults.standard.removeObject(forKey: Self.positionXKey)
         UserDefaults.standard.removeObject(forKey: Self.positionYKey)
@@ -83,10 +119,18 @@ final class NeoSpriteController {
         if panel == nil { makePanel() }
         renderer?.isPlaying = true
         panel?.orderFrontRegardless()
+        if motionTimer == nil, #available(macOS 14.0, *) {
+            lastMotionTick = Date()
+            motionTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.advanceMotion() }
+            }
+        }
         renderActivity()
     }
 
     private func hide() {
+        motionTimer?.invalidate()
+        motionTimer = nil
         renderer?.isPlaying = false
         panel?.orderOut(nil)
     }
@@ -111,9 +155,17 @@ final class NeoSpriteController {
         let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width, height: 176))
         robot.autoresizingMask = [.width]
         robot.toolTip = "Neo — double-click for Setup, drag to move, right-click for options"
-        robot.onClick = { [weak self] in self?.showBubble(temporarily: true) }
+        robot.onClick = { [weak self] in
+            guard let self else { return }
+            self.pauseMovementUntil = Date().addingTimeInterval(8)
+            self.showBubble(temporarily: true)
+            self.onListen()
+        }
         robot.onDoubleClick = { [weak self] in self?.onOpenSetup() }
-        robot.onDragFinished = { [weak self] in self?.persistPosition() }
+        robot.onDragFinished = { [weak self] in
+            self?.persistPosition()
+            self?.pauseMovementUntil = Date().addingTimeInterval(20)
+        }
         robot.onRightClick = { [weak self, weak robot] event in
             guard let self, let robot else { return }
             NSMenu.popUpContextMenu(self.contextMenu(), with: event, for: robot)
@@ -140,16 +192,28 @@ final class NeoSpriteController {
 
     private func renderActivity() {
         let snapshot = activity.snapshot
+        if snapshot.mood != priorMood {
+            celebrationStarted = snapshot.mood == .completed ? Date() : nil
+            priorMood = snapshot.mood
+            renderer?.apply(snapshot.mood)
+        }
         renderer?.preferredFramesPerSecond = snapshot.mood == .idle ? 15 : 24
-        renderer?.apply(snapshot.mood)
-        renderer?.toolTip = snapshot.message + " — double-click for Neo Setup; drag to move"
+        renderer?.setPose(currentPose())
+        let voiceMessage: String?
+        if voice.isSpeaking {
+            voiceMessage = voice.state == .listening ? "Speaking + listening" : "Neo is speaking"
+        }
+        else if voice.state == .listening { voiceMessage = "Neo is listening" }
+        else if voice.state == .muted { voiceMessage = "Neo microphone is muted" }
+        else { voiceMessage = nil }
+        renderer?.toolTip = (voiceMessage ?? snapshot.message) + " — click to talk; drag to move"
         pendingReset?.cancel()
         pendingReset = nil
-        guard snapshot.mood != .idle else {
+        guard snapshot.mood != .idle || voiceMessage != nil else {
             bubble?.isHidden = true
             return
         }
-        bubble?.stringValue = snapshot.message
+        bubble?.stringValue = voiceMessage ?? snapshot.message
         bubble?.isHidden = false
         if snapshot.mood == .completed || snapshot.mood == .attention {
             let reset = DispatchWorkItem { [weak self] in
@@ -175,15 +239,59 @@ final class NeoSpriteController {
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
         let open = NSMenuItem(title: "Open Neo Setup…", action: #selector(openSetupFromSprite), keyEquivalent: "")
+        let voiceItem = NSMenuItem(title: "Listen & Talk…", action: #selector(openVoiceFromSprite), keyEquivalent: "")
+        let listenItem = NSMenuItem(title: voice.handsFreeEnabled ? "Stop Listening" : "Start Listening",
+                                    action: #selector(toggleListeningFromSprite), keyEquivalent: "")
+        let roaming = NSMenuItem(title: "Autonomous Roaming", action: #selector(toggleRoamingFromSprite), keyEquivalent: "")
+        roaming.state = isRoamingEnabled ? .on : .off
+        if #unavailable(macOS 14.0) { roaming.isEnabled = false; listenItem.isEnabled = false }
         let reset = NSMenuItem(title: "Reset Sprite Position", action: #selector(resetFromSprite), keyEquivalent: "")
         let hide = NSMenuItem(title: "Hide Neo Sprite", action: #selector(hideFromSprite), keyEquivalent: "")
-        for item in [open, reset, hide] { item.target = self; menu.addItem(item) }
+        for item in [voiceItem, listenItem, roaming, open, reset, hide] { item.target = self; menu.addItem(item) }
         return menu
     }
 
     @objc private func openSetupFromSprite() { onOpenSetup() }
+    @objc private func openVoiceFromSprite() { onOpenVoice() }
+    @objc private func toggleListeningFromSprite() {
+        if voice.handsFreeEnabled {
+            Task { await voice.setHandsFree(false) }
+        } else { onListen() }
+    }
+    @objc private func toggleRoamingFromSprite() { setRoamingEnabled(!isRoamingEnabled) }
     @objc private func resetFromSprite() { resetPosition() }
     @objc private func hideFromSprite() { setEnabled(false) }
+
+    private func currentPose() -> NeoSpritePose {
+        if voice.isSpeaking { return .speaking }
+        if voice.state == .listening || voice.state == .starting { return .listening }
+        let status = activity.snapshot.mood
+        switch status {
+        case .idle: return isRoamingEnabled ? .walk : .idle
+        case .working: return .idle
+        case .healing: return .recovering
+        case .attention: return .run
+        case .completed:
+            let elapsed = Date().timeIntervalSince(celebrationStarted ?? Date())
+            return elapsed >= 1.3 && elapsed < 1.9 ? .jump : .run
+        }
+    }
+
+    private func advanceMotion() {
+        guard isEnabled, let panel, let renderer else { return }
+        let now = Date()
+        let elapsed = min(max(now.timeIntervalSince(lastMotionTick), 0), 0.15)
+        lastMotionTick = now
+        let pose = currentPose()
+        renderer.setPose(pose)
+        guard isRoamingEnabled, now >= pauseMovementUntil,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) else { return }
+        let next = motion.advance(position: panel.frame.origin, size: panel.frame.size,
+                                  visible: screen.visibleFrame, cursor: NSEvent.mouseLocation,
+                                  seconds: elapsed, pose: pose)
+        if next != panel.frame.origin { panel.setFrameOrigin(next) }
+    }
 
     private func persistPosition() {
         guard let origin = panel?.frame.origin else { return }

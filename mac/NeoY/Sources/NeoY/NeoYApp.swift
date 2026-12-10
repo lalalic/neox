@@ -28,9 +28,11 @@ struct NeoYMenuVisibility {
 final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var legacyStatusItem: NSStatusItem?
     private var spriteMenuItem: NSMenuItem?
-    private lazy var spriteController = NeoSpriteController(onOpenSetup: { [weak self] in
-        self?.showSetupWindow()
-    })
+    private var roamingMenuItem: NSMenuItem?
+    private lazy var spriteController = NeoSpriteController(voice: voiceController,
+        onOpenSetup: { [weak self] in self?.showSetupWindow() },
+        onListen: { [weak self] in self?.startSpriteListening() },
+        onOpenVoice: { [weak self] in self?.showVoiceWindow() })
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
@@ -75,6 +77,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         spriteItem.state = spriteController.isEnabled ? .on : .off
         spriteMenuItem = spriteItem
         menu.addItem(spriteItem)
+        if #available(macOS 14.0, *) {
+            let roam = NSMenuItem(title: "Autonomous Roaming", action: #selector(toggleRoamingFromMenu), keyEquivalent: "")
+            roam.state = spriteController.isRoamingEnabled ? .on : .off
+            roamingMenuItem = roam
+            menu.addItem(roam)
+        }
         menu.addItem(NSMenuItem(title: "Reset Sprite Position", action: #selector(resetSpriteFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Neo", action: #selector(quitFromMenu), keyEquivalent: ""))
@@ -122,6 +130,26 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         spriteMenuItem?.state = spriteController.isEnabled ? .on : .off
     }
     @objc private func resetSpriteFromMenu() { spriteController.resetPosition() }
+    @objc private func toggleRoamingFromMenu() {
+        spriteController.setRoamingEnabled(!spriteController.isRoamingEnabled)
+    }
+
+    private func startSpriteListening() {
+        guard #available(macOS 14.0, *) else { showVoiceWindow(); return }
+        let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
+            .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
+        guard availableVoice?.showsVoice != false else { showSetupWindow(); return }
+        guard VoiceThreadBinding.load() != nil else {
+            // There is no selected destination for speech; let the owner bind one.
+            showVoiceWindow()
+            return
+        }
+        if voiceController.isSpeaking { voiceController.cancelAudio() }
+        if voiceController.muted { voiceController.setMuted(false) }
+        if !voiceController.handsFreeEnabled {
+            Task { await voiceController.setHandsFree(true) }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isFirstInstall = !FileManager.default.fileExists(atPath: NeoYDeploymentSettingsStore.file.path)
@@ -130,6 +158,10 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configureLegacyStatusMenu()
         spriteController.onVisibilityChanged = { [weak self] visible in
             self?.spriteMenuItem?.state = visible ? .on : .off
+            self?.updateVoiceAvatar()
+        }
+        spriteController.onRoamingChanged = { [weak self] active in
+            self?.roamingMenuItem?.state = active ? .on : .off
         }
         spriteController.start()
         // Seed Core synchronously, then validate it without blocking the UI.
@@ -319,6 +351,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func updateVoiceAvatar() {
         guard #available(macOS 14.0, *) else { return }
+        // One companion overlay, not a second voice avatar on top of Neo Sprite.
+        if spriteController.isEnabled {
+            voiceAvatarWindow?.orderOut(nil)
+            return
+        }
         guard voiceController.handsFreeEnabled else {
             voiceAvatarWindow?.orderOut(nil)
             return

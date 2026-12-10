@@ -223,15 +223,47 @@ enum VoiceCommandRouting {
     }
 }
 
+/// Guard against the speech recognizer re-transcribing Neo's own loudspeaker output.
+/// Acoustic echo cancellation is the primary defense; this is a secondary text filter.
+enum VoiceDuplexPolicy {
+    static func normalized(_ text: String) -> String {
+        text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+            .map { String($0) }.joined()
+    }
+
+    static func isBargeIn(recognized: String, playback: String) -> Bool {
+        let phrase = normalized(recognized)
+        let own = normalized(playback)
+        guard !phrase.isEmpty else { return false }
+        // Suppress partial or complete echo. A later portion of a long reply may
+        // appear as the first recognition result, not necessarily at its start.
+        if !own.isEmpty && (own.contains(phrase) || phrase == own) { return false }
+        let explicit = phrase.hasPrefix("neo") || phrase.hasPrefix("stop")
+            || phrase.hasPrefix("停止") || phrase.hasPrefix("停下") || phrase.hasPrefix("打断")
+        // Brief recognizer noise should not cut off long spoken replies.
+        return explicit || phrase.count >= 5
+    }
+}
+
+extension Notification.Name {
+    static let neoSpriteVoiceChanged = Notification.Name("neoSpriteVoiceChanged")
+}
+
 @MainActor
 final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
-    @Published private(set) var state: VoiceSessionState = .idle
+    @Published private(set) var state: VoiceSessionState = .idle {
+        didSet { NotificationCenter.default.post(name: .neoSpriteVoiceChanged, object: nil) }
+    }
     @Published private(set) var muted = false
     @Published private(set) var transcript = ""
     @Published private(set) var lastReceipt: VoiceCommandReceipt?
     @Published private(set) var errorMessage: String?
     @Published private(set) var handsFreeEnabled = false
-    @Published private(set) var isSpeaking = false
+    @Published private(set) var isSpeaking = false {
+        didSet { NotificationCenter.default.post(name: .neoSpriteVoiceChanged, object: nil) }
+    }
+    @Published private(set) var echoCancellationAvailable = false
+    private var currentSpeech = ""
     private(set) var sessionID: String?
 
     private let synthesizer: VoiceSynthesizer
@@ -307,17 +339,21 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         restartTask = Task { [weak self] in
             do { try await NeoYSleep.sleep(for: .milliseconds(350)) } catch { return }
             guard let self, self.handsFreeEnabled else { return }
-            await self.start()
+            // Keep the pending reply's session/correlation identity while
+            // opening another microphone turn during speech synthesis.
+            await self.start(preservingPendingReply: true)
         }
     }
 
-    func start(language: String = "en-US") async {
+    func start(language: String = "en-US", preservingPendingReply: Bool = false) async {
         guard state == .idle || state == .completed || state == .error else { return }
         state = .starting
         errorMessage = nil
         transcript = ""
-        lastReceipt = nil
-        replyState = nil
+        if !preservingPendingReply {
+            lastReceipt = nil
+            replyState = nil
+        }
         muted = false
         didSubmitTurn = false
         finalResultReceived = false
@@ -354,6 +390,17 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         speechRequest.shouldReportPartialResults = true
         self.engine = audioEngine
         let input = audioEngine.inputNode
+        // Voice-processing I/O enables platform acoustic echo cancellation so
+        // microphone capture can stay live while AVSpeechSynthesizer is playing.
+        // Some audio interfaces do not support it; preserve listening and use
+        // the additional recognized-text echo filter in that case.
+        do {
+            try input.setVoiceProcessingEnabled(true)
+            echoCancellationAvailable = input.isVoiceProcessingEnabled
+        } catch {
+            echoCancellationAvailable = false
+            NSLog("Neo duplex voice: voice processing unavailable (%@)", error.localizedDescription)
+        }
         let format = input.outputFormat(forBus: 0)
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
             Task { @MainActor in
@@ -371,9 +418,10 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
             return
         }
         self.request = speechRequest
-        self.sessionID = UUID().uuidString
+        if !preservingPendingReply || sessionID == nil {
+            self.sessionID = UUID().uuidString
+        }
         self.state = .listening
-        if handsFreeEnabled && isSpeaking { setMuted(true) }
         recognitionTask = recognizer.recognitionTask(with: speechRequest) { [weak self] result, error in
             Task { @MainActor in
                 guard let self, recognitionID == self.recognitionGeneration else { return }
@@ -418,11 +466,13 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     // Deterministic seam for lifecycle tests; production callers use start().
     var currentRecognitionGeneration: Int { recognitionGeneration }
 
-    func beginTestingSession(id: String = "test-session") {
+    func beginTestingSession(id: String = "test-session", preservingPendingReply: Bool = false) {
         sessionID = id
         recognitionGeneration += 1
-        lastReceipt = nil
-        replyState = nil
+        if !preservingPendingReply {
+            lastReceipt = nil
+            replyState = nil
+        }
         transcript = ""
         errorMessage = nil
         didSubmitTurn = false
@@ -438,6 +488,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     }
 
     func speak(_ text: String) {
+        currentSpeech = text
         beginPlayback()
         synthesizer.speak(text) { [weak self] _ in self?.endPlayback() }
     }
@@ -445,13 +496,13 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     private func beginPlayback() {
         speakingCount += 1
         isSpeaking = true
-        if handsFreeEnabled { silenceTask?.cancel(); setMuted(true) }
+        if handsFreeEnabled { silenceTask?.cancel() }
     }
 
     private func endPlayback() {
         speakingCount = max(0, speakingCount - 1)
         isSpeaking = speakingCount > 0
-        if !isSpeaking, handsFreeEnabled { setMuted(false) }
+        if !isSpeaking { currentSpeech = "" }
     }
 
     // Bind delivery to the active session and its pending turn. The caller
@@ -538,6 +589,7 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     }
 
     private func speakAndWait(_ text: String) async -> Bool {
+        currentSpeech = text
         beginPlayback()
         return await withCheckedContinuation { continuation in
             synthesizer.speak(text) { [weak self] delivered in
@@ -551,6 +603,12 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     func acceptRecognition(text: String, isFinal: Bool, generation: Int? = nil) async {
         guard generation == nil || generation == recognitionGeneration else { return }
         guard !didSubmitTurn, state == .listening || state == .muted || state == .stopping else { return }
+        // Full duplex: keep accepting microphone audio during playback, but
+        // do not submit Neo's own speech as a new command.
+        if handsFreeEnabled && isSpeaking {
+            guard VoiceDuplexPolicy.isBargeIn(recognized: text, playback: currentSpeech) else { return }
+            cancelAudio() // barge-in stops audio, NEVER the in-flight agent task
+        }
         let changed = transcript != text
         transcript = text
         if handsFreeEnabled, changed, !muted, !isFinal, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -581,8 +639,10 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         request = nil
         engine = nil
         state = .completed
-        await submit(text: finalText)
+        // Do NOT wait for a completed command's TTS before restarting input.
+        // Submission/TTS and the next recognition turn can now overlap.
         restartListening()
+        await submit(text: finalText)
     }
 
     private func submit(text: String) async {
@@ -818,6 +878,10 @@ struct VoiceSessionView: View {
             Label(controller.state.rawValue.capitalized, systemImage: controller.state == .listening ? "mic.fill" : "mic.slash")
                 .foregroundStyle(controller.state == .error ? .red : .primary)
             if let error = controller.errorMessage { Text(error).foregroundStyle(.red) }
+            if controller.handsFreeEnabled && !controller.echoCancellationAvailable {
+                Text("Acoustic echo cancellation is unavailable on this audio device. Headphones improve barge-in accuracy.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Text(controller.transcript.isEmpty ? "No speech recognized yet." : controller.transcript)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             HStack {
