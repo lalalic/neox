@@ -17,6 +17,24 @@ a compatible installed Harness.
 Agents Relay is an external orchestration service; NeoY must not implement a
 second Job/Task lifecycle or require a Neo source checkout for CLI installation.
 
+## Neo Sprite desktop companion
+
+Neo.app includes a lightweight, local 3D robot rendered with SceneKit in a transparent
+non-activating macOS panel. It is enabled by default; toggle **Show Neo Sprite**
+from the Neo menu-bar menu or hide it from the sprite's right-click menu.
+Drag the robot to move it, single-click to show its current status, double-click
+to open Neo Setup, or right-click for controls. **Reset Sprite Position** recovers
+it after a monitor arrangement change. Visibility and position are stored locally.
+No model download, extra native permission, remote endpoint, or MCP tool is added.
+
+The sprite follows **real local Neo MCP tool execution**, not guessed agent/mission
+states: cyan for active operations, purple when a tool explicitly identifies
+recovery/healing, green for a completed operation, orange for a failed or denied
+operation, and teal for idle. Capture-tour events also affect activity. This
+is not a claim that an entire Agents Relay job finished. UI notifications use
+only tool ID/name/status, never input arguments, results, tokens, or credentials.
+Reduced Motion is respected, and hiding the sprite pauses rendering.
+
 ## Agent-driven first-run setup
 
 Compatible agents can install the public [Neo Setup Skill](../../skills/neo-setup/SKILL.md) and use it to check native readiness, diagnose permissions, and guide the official app installation. The Skill uses Neo.app's existing MCP `setup` tool; it does not invent a `neo setup` CLI or bypass macOS consent.

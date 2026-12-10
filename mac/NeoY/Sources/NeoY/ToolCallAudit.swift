@@ -153,6 +153,13 @@ public final class ToolCallAudit: @unchecked Sendable {
             exitCode: code,
             truncated: nil
         )
+        // Small, credential-free notification for the native desktop companion.
+        // This does not imply that a tool's completion completes its parent mission.
+        NotificationCenter.default.post(name: .neoSpriteToolActivity, object: nil, userInfo: [
+            "callID": callID,
+            "toolName": toolName,
+            "status": effectiveStatus.rawValue
+        ])
         writeQueue.async { [url, maxFileBytes, maxArchives, maxArchiveAge] in
             Self.append(entry, to: url, maxFileBytes: maxFileBytes,
                         maxArchives: maxArchives, maxArchiveAge: maxArchiveAge)

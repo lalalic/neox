@@ -27,6 +27,10 @@ struct NeoYMenuVisibility {
 @MainActor
 final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var legacyStatusItem: NSStatusItem?
+    private var spriteMenuItem: NSMenuItem?
+    private lazy var spriteController = NeoSpriteController(onOpenSetup: { [weak self] in
+        self?.showSetupWindow()
+    })
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
@@ -66,6 +70,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if availableVoice?.showsVoice != false, #available(macOS 14.0, *) {
             menu.addItem(NSMenuItem(title: "Listen & Talk…", action: #selector(showVoiceFromMenu), keyEquivalent: ""))
         }
+        menu.addItem(NSMenuItem.separator())
+        let spriteItem = NSMenuItem(title: "Show Neo Sprite", action: #selector(toggleSpriteFromMenu), keyEquivalent: "")
+        spriteItem.state = spriteController.isEnabled ? .on : .off
+        spriteMenuItem = spriteItem
+        menu.addItem(spriteItem)
+        menu.addItem(NSMenuItem(title: "Reset Sprite Position", action: #selector(resetSpriteFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Neo", action: #selector(quitFromMenu), keyEquivalent: ""))
         for item in menu.items { item.target = self }
@@ -107,12 +117,21 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showVoiceFromMenu() { showVoiceWindow() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
+    @objc private func toggleSpriteFromMenu() {
+        spriteController.setEnabled(!spriteController.isEnabled)
+        spriteMenuItem?.state = spriteController.isEnabled ? .on : .off
+    }
+    @objc private func resetSpriteFromMenu() { spriteController.resetPosition() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isFirstInstall = !FileManager.default.fileExists(atPath: NeoYDeploymentSettingsStore.file.path)
             && !UserDefaults.standard.bool(forKey: "NeoConnectAIWelcomeShown")
         NSApp.setActivationPolicy(.accessory)
         configureLegacyStatusMenu()
+        spriteController.onVisibilityChanged = { [weak self] visible in
+            self?.spriteMenuItem?.state = visible ? .on : .off
+        }
+        spriteController.start()
         // Seed Core synchronously, then validate it without blocking the UI.
         do { try NeoYManagedRustCoreRuntime.bootstrapIfMissing() }
         catch { NSLog("Neo Core bootstrap failed: %@", error.localizedDescription) }
@@ -228,6 +247,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        spriteController.stop()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         services.phone.stopDiscovery()
         services.handoff.stop()
