@@ -114,6 +114,10 @@ struct NeoYDeploymentSettings: Codable, Equatable {
         }
         if tunnelMode == .named {
             for hostname in [publicHostname, configuredTunnelDNSHostname] where !hostname.isEmpty {
+                guard !NeoYRetiredPublicHostname.matches(hostname) else {
+                    throw NSError(domain: "NeoY", code: 9, userInfo: [NSLocalizedDescriptionKey:
+                        "Legacy Neo public hostname is retired. Use neo.qili2.com with tunnel origin neo-origin.qili2.com."])
+                }
                 guard hostname.contains("."), !hostname.contains("://"), !hostname.contains("/") else {
                     throw NSError(domain: "NeoY", code: 3,
                                   userInfo: [NSLocalizedDescriptionKey: "Hostname must look like neo.example.com"])
@@ -121,6 +125,32 @@ struct NeoYDeploymentSettings: Codable, Equatable {
             }
         }
         return self
+    }
+}
+
+/// Hostname retired from the public Neo.app gateway. Keep the exact legacy
+/// value as a deny-list guard so an old settings file or edited tunnel YAML
+/// cannot silently publish the previous alias again.
+enum NeoYRetiredPublicHostname {
+    static let legacy = "neoy.qili2.com"
+
+    static func matches(_ hostname: String) -> Bool {
+        hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased() == legacy
+    }
+
+    static func matchesAudience(_ audience: String?) -> Bool {
+        guard let audience, let hostname = URLComponents(string: audience)?.host else { return false }
+        return matches(hostname)
+    }
+
+    static func appearsAsTunnelIngress(_ yaml: String) -> Bool {
+        yaml.split(separator: "\n").contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("- hostname:") else { return false }
+            return matches(String(trimmed.dropFirst("- hostname:".count)))
+        }
     }
 }
 

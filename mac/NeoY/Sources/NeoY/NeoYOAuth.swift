@@ -745,12 +745,19 @@ final class NeoYOAuthService: @unchecked Sendable {
                   stored.clientID == clientID, stored.tokenEpoch == tokenEpoch else {
                 access = [:]; refresh = [:]; saveStoreLocked(); return
             }
-            access = Dictionary(uniqueKeysWithValues: stored.access.map { ($0.digest, $0) })
-            refresh = Dictionary(uniqueKeysWithValues: stored.refresh.map { ($0.digest, $0) })
+            // Retired-host tokens are bound to an issuer that is no longer
+            // reachable. Remove only those records, never active canonical
+            // neo.qili2.com grants or unrelated registered OAuth clients.
+            let activeAccess = stored.access.filter { !NeoYRetiredPublicHostname.matchesAudience($0.audience) }
+            let activeRefresh = stored.refresh.filter { !NeoYRetiredPublicHostname.matchesAudience($0.audience) }
+            let prunedRetired = activeAccess.count != stored.access.count || activeRefresh.count != stored.refresh.count
+            access = Dictionary(uniqueKeysWithValues: activeAccess.map { ($0.digest, $0) })
+            refresh = Dictionary(uniqueKeysWithValues: activeRefresh.map { ($0.digest, $0) })
             clients = Dictionary(uniqueKeysWithValues: (stored.clients ?? []).map { ($0.id, $0) })
             migratedGatewayEpoch = stored.migratedGatewayEpoch
             gatewayMigrationVersion = stored.gatewayMigrationVersion ?? 0
             sweepLocked(now: Date().timeIntervalSince1970)
+            if prunedRetired { saveStoreLocked() }
         }
     }
 
@@ -776,11 +783,13 @@ final class NeoYOAuthService: @unchecked Sendable {
                 clients[client.id] = client
             }
             let knownClientIDs = Set(clients.keys).union([clientID])
-            for token in gateway.access where knownClientIDs.contains(token.cid) && token.exp / 1000 > now && Self.validDigest(token.d) {
+            for token in gateway.access where knownClientIDs.contains(token.cid) && token.exp / 1000 > now && Self.validDigest(token.d)
+                && !NeoYRetiredPublicHostname.matchesAudience(token.aud) {
                 access[token.d] = StoredToken(digest: token.d, clientID: token.cid,
                                               audience: token.aud, expiresAt: token.exp / 1000)
             }
-            for token in gateway.refresh where knownClientIDs.contains(token.cid) && token.exp / 1000 > now && Self.validDigest(token.d) {
+            for token in gateway.refresh where knownClientIDs.contains(token.cid) && token.exp / 1000 > now && Self.validDigest(token.d)
+                && !NeoYRetiredPublicHostname.matchesAudience(token.aud) {
                 refresh[token.d] = StoredToken(digest: token.d, clientID: token.cid,
                                                audience: token.aud, expiresAt: token.exp / 1000)
             }

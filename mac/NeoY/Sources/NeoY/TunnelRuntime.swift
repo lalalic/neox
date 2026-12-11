@@ -330,6 +330,10 @@ final class NeoYTunnelRuntime {
             throw NeoYRuntimeControlError.federation(
                 "Existing cloudflared.yml is for a different tunnel; refusing to overwrite")
         }
+        guard !NeoYRetiredPublicHostname.appearsAsTunnelIngress(config) else {
+            throw NeoYRuntimeControlError.federation(
+                "Retired Neo public hostname remains in cloudflared.yml. Remove the legacy ingress; keep the neo-origin.qili2.com route.")
+        }
     }
 
     private func listTunnels(executable: URL) async throws -> [ListedTunnel] {

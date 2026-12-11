@@ -105,6 +105,43 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: nativeState.path))
     }
 
+    func testRetiredPublicOAuthAudienceIsPrunedWithoutRevokingCanonicalTokens() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-retired-issuer-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateURL = directory.appendingPathComponent("native-oauth-state.json")
+        let clientID = "neo-canonical-test-client"
+        let consent = "synthetic-token-for-retired-host-regression"
+        _ = NeoYOAuthService(clientID: clientID, consentToken: consent, stateURL: stateURL)
+        let original = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+        var stored = original
+        let future = Date().timeIntervalSince1970 + 3600
+        func accessEntry(_ token: String, audience: String) -> [String: Any] {
+            let digest = SHA256.hash(data: Data(token.utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            return ["digest": digest, "clientID": clientID, "audience": audience, "expiresAt": future]
+        }
+        stored["access"] = [
+            accessEntry("legacy-token", audience: "https://neoy.qili2.com/mcp"),
+            accessEntry("canonical-token", audience: "https://neo.qili2.com/mcp")]
+        stored["refresh"] = [
+            accessEntry("legacy-refresh", audience: "https://neoy.qili2.com/mcp"),
+            accessEntry("canonical-refresh", audience: "https://neo.qili2.com/mcp")]
+        try JSONSerialization.data(withJSONObject: stored).write(to: stateURL, options: .atomic)
+        let restored = NeoYOAuthService(clientID: clientID, consentToken: consent, stateURL: stateURL)
+        XCTAssertFalse(restored.isAuthorizedBearer("legacy-token"))
+        XCTAssertTrue(restored.isAuthorizedBearer("canonical-token"))
+        let cleaned = try String(contentsOf: stateURL, encoding: .utf8)
+        XCTAssertFalse(cleaned.contains(NeoYRetiredPublicHostname.legacy))
+        let cleanedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+        let keptAccess = try XCTUnwrap(cleanedJSON["access"] as? [[String: Any]])
+        XCTAssertEqual(keptAccess.count, 1)
+        XCTAssertEqual(keptAccess.first?["audience"] as? String, "https://neo.qili2.com/mcp")
+        XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+            .keys.sorted(), original.keys.sorted())
+    }
+
     func testNativeOAuthImportsConfiguredGatewaySessionOnce() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-migration-\(UUID().uuidString)", isDirectory: true)

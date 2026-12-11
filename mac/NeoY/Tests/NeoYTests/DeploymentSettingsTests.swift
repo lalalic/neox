@@ -19,6 +19,30 @@ final class DeploymentSettingsTests: XCTestCase {
         XCTAssertThrowsError(try settings.validated())
     }
 
+    func testRetiredNeoHostnameCannotReturnThroughNamedSettingsOrTunnelIngress() throws {
+        var settings = NeoYDeploymentSettings()
+        settings.tunnelMode = .named
+        settings.publicHostname = "neoy.qili2.com"
+        XCTAssertThrowsError(try settings.validated())
+        settings.publicHostname = "neo.qili2.com"
+        settings.tunnelDNSHostname = "NEOY.QILI2.COM."
+        XCTAssertThrowsError(try settings.validated())
+        settings.tunnelDNSHostname = "neo-origin.qili2.com"
+        XCTAssertNoThrow(try settings.validated())
+        let safe = try NeoYTunnelRuntime.namedTunnelConfiguration(
+            tunnelID: "fixture", credentials: "/tmp/fixture.json", settings: settings)
+        XCTAssertFalse(NeoYRetiredPublicHostname.appearsAsTunnelIngress(safe))
+        let stale = safe.replacingOccurrences(
+            of: "  - service: http_status:404",
+            with: "  - hostname: neoy.qili2.com\n    service: http://127.0.0.1:6767\n"
+                + "  - service: http_status:404")
+        XCTAssertTrue(NeoYRetiredPublicHostname.appearsAsTunnelIngress(stale))
+        XCTAssertThrowsError(try NeoYTunnelRuntime.validateManagedConfiguration(stale, tunnelID: "fixture"))
+        XCTAssertNoThrow(try NeoYTunnelRuntime.validateManagedConfiguration(safe, tunnelID: "fixture"))
+        XCTAssertTrue(NeoYRetiredPublicHostname.matchesAudience("https://neoy.qili2.com/mcp"))
+        XCTAssertFalse(NeoYRetiredPublicHostname.matchesAudience("https://neo.qili2.com/mcp"))
+    }
+
     func testCleanUserNoAccountDefaultsToTemporaryTunnel() throws {
         let fresh = NeoYDeploymentSettings()
         XCTAssertEqual(fresh.tunnelMode, .off)
