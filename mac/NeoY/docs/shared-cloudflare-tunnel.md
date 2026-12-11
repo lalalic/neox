@@ -4,7 +4,7 @@
 
 **Neo.app owns the only `cloudflared` connector on Neo Master.** Do not create
 another `cloudflared` process in PM2, launchd, a Project, or a shell. The named
-Cloudflare tunnel is `neoy`. Services remain independently supervised; the
+Cloudflare tunnel is `neo`. Services remain independently supervised; the
 connector only routes requests. No separate Neo tunnel service is needed.
 
 **Live editable configuration:**
@@ -28,7 +28,7 @@ The canonical public endpoint is https://my.neo.qili2.com/mcp (and
 the authenticated dashboard at https://my.neo.qili2.com/dashboard/).
 neo.qili2.com is the ONLY homepage Worker custom domain.
 my.neo.qili2.com is a Cloudflare-proxied CNAME pointing directly to the
-EXISTING neoy tunnel (not another Worker or proxy hostname).
+EXISTING neo tunnel (not another Worker or proxy hostname).
 The Worker serves only the public homepage, /setup/ and public bootstrap
 documents on neo.qili2.com; the personal host goes straight through
 cloudflared to Neo.app. OAuth metadata and challenge issuer URLs
@@ -56,9 +56,9 @@ for each service. A tunnel route does *not* confer authentication.
    connector or Neo.app. Watch `cloudflared.pid` for the new connector PID.
    Invalid YAML is rejected without stopping the currently running connector.
 4. **DNS is separate from YAML.** Adding a new tunnel-origin hostname requires a
-   Cloudflare DNS CNAME to the existing `neoy` tunnel. Public neo.qili2.com remains Worker-owned; private my.neo.qili2.com MUST be a direct CNAME to the existing neoy tunnel. After checking that no
+   Cloudflare DNS CNAME to the existing `neo` tunnel. Public neo.qili2.com remains Worker-owned; private my.neo.qili2.com MUST be a direct CNAME to the existing neo tunnel. After checking that no
    conflicting DNS entry exists, use
-   `cloudflared tunnel route dns neoy NAME` (or the Cloudflare DNS API).
+   `cloudflared tunnel route dns neo NAME` (or the Cloudflare DNS API).
    If a name already points to this tunnel, no DNS change is necessary.
    Changing only an origin port does not require a DNS change. Removing an
    unused public name requires deleting **only its own** Cloudflare DNS record
@@ -85,3 +85,24 @@ depend on Cloudflare's management API. DNS edits remain deliberate operations,
 not automatic side effects of editing YAML.
 
 Canonical architecture principles: [design-principles.md](design-principles.md).
+
+## Cloudflare Tunnel registry cleanup (2026-12-11)
+
+The formerly named `neoy` Tunnel was **renamed in place** to `neo`; its
+original UUID `e56d767e-7300-4188-b444-06d21457c981`, certificate,
+connector process and three active ingress hostnames are unchanged. The
+native `deployment.json.tunnelName` and `named-tunnel.json.name` are both
+`neo` so a later Neo.app startup continues to reuse this Tunnel rather than
+creating another one. Never rename by deleting/recreating the healthy Tunnel.
+
+Four down/inactive Cloudflare Tunnels were removed without `--force`:
+`devmacbridge`, `family-tutor`, `neo-gpu-web`, `neo-models`.
+Only the healthy `neo` Tunnel remains. Their obsolete local credential
+files are no longer in the live `~/.cloudflared` configuration.
+
+**DNS cleanup still pending:** `bridge.qili2.com` and
+`family-tutor.qili2.com` have CNAMEs pointing to deleted Tunnel UUIDs and
+currently return HTTP 530. The DNS deletion action was blocked by tool safety checks before
+execution; remove only those two records after checking their exact targets.
+The active `my.neo.qili2.com`, `models.qili2.com`, and
+`compute.qili2.com` CNAMEs must be preserved.
