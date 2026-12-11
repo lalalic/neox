@@ -37,10 +37,16 @@ The coordinator checks the installed Official setup-neo and connector-only
 status-neo profiles before opening the provider. It passes endpoint, connector
 name and a one-use security input path when declared by the Action. WebHelm
 owns connector settings and functional MCP verification, but does not change persistent bootstrap instructions.
-The Official setup-neo receipt must carry connector_name, mcp_ready and message
-alongside status. Neo.app never reads a local tool audit or prompts a second
-verification conversation. Only a verified MCP receipt for the unchanged
-endpoint and connector name updates the connection record. Bootstrap readiness
+The Official setup-neo Action returns only `{success:true}` after its
+own real nonce-bound MCP tool-call proof. Failure returns
+`{success:false,message:"..."}` with optional `needs_user_action:true`
+only when OAuth or permissions approval genuinely needs the owner.
+The local WebHelm coordinator adds the selected platform and connector
+identity to its *private* durable handoff (not the public Action output).
+Neo.app validates that identity against the unchanged public MCP URL
+before recording `verified=true`. It does not start a second setup or
+a second verification conversation. Failed Actions retain their reasons
+in Setup; only explicit `needs_user_action:true` produces an alert. Bootstrap readiness
 is reported separately; unsupported persistent instructions do not invalidate
 a working MCP connection. Incompatible packs fail closed before provider setup.
 The temporary WebHelm Session is released at completion.
@@ -125,12 +131,13 @@ credentials are passed to public services.
 
 ## Official connector contract after bootstrap responsibility split (2.3.46)
 
-The installed signed Official setup-neo Action requires status, connector_name,
-mcp_ready and message. The optional setup_stage can signal required OAuth and
-permissions. No bootstrap property or account-wide custom instruction may be
-required to qualify a successful connector-only MCP challenge.
-Neo.app verifies actual Action evidence, exact connector name, endpoint identity,
-and mcp_ready true before committing a verified proof. A non-ready Action cannot
-produce a verified Neo state, even with mcp_ready true. Do not synthesize the
-retired bootstrap field, weaken the probe, or start a new provider without
-previously verified consent.
+The signed Official setup-neo output schema requires only boolean `success`.
+A failure must have a nonempty message and may add `needs_user_action:true`.
+The independent status-neo Action retains its detailed read-only status
+contract. No bootstrap or account-wide custom instruction is part of setup.
+Neo.app accepts `success:true` only from the trusted Official Action
+coordinator and only for the exact unchanged platform, connector and
+endpoint. A failed result never creates a verified Neo state. The
+Action verifier still requires trusted nonce-challenge Helper receipts
+and a current connector readback; user-facing success is not a substitute
+for actual MCP proof.

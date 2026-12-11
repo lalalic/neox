@@ -734,7 +734,9 @@ final class NeoYSetupModel: ObservableObject {
                 setupStage = nil
             } catch {
                 message = error.localizedDescription
-                needsAttention = true
+                // Runtime and proof errors are diagnostics, not demands for
+                // user action. Only an explicit Action needs_user_action prompts.
+                needsAttention = false
                 setupStage = nil
             }
             await MainActor.run {

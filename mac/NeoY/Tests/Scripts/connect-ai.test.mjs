@@ -44,53 +44,51 @@ test('only native validated Official Actions populate /setup, with bool connecti
  }
  assert.throws(()=>setupCatalogPayload(platforms,{selected:'not_installed'}),/not in/);
 });
-test('the current setup stage is displayed without creating a false Connected state',()=>{
+test('setup display follows only the Action success boolean',()=>{
  const catalog=[
   {id:'chatgpt',title:'ChatGPT',connected:false,state:'not_verified'},
   {id:'claude',title:'Claude',connected:true,state:'connected'}
  ];
- const pending=catalogAfterSetup(catalog,'chatgpt',{mcp_ready:null,setup_stage:'authorization_required'});
- assert.deepEqual(pending[0],{id:'chatgpt',title:'ChatGPT',connected:false,state:'authorization_required'});
+ const pending=catalogAfterSetup(catalog,'chatgpt',
+   {success:false,message:'Approve OAuth',needs_user_action:true});
+ assert.deepEqual(pending[0],{id:'chatgpt',title:'ChatGPT',connected:false,state:'verification_required'});
  assert.equal(pending[1].state,'connected');
- const verified=catalogAfterSetup(pending,'chatgpt',{mcp_ready:true,setup_stage:'connected'});
+ const verified=catalogAfterSetup(pending,'chatgpt',{success:true});
  assert.equal(verified[0].connected,true);
  assert.equal(verified[0].state,'connected');
  assert.equal(catalog[0].state,'not_verified');
- assert.throws(()=>catalogAfterSetup(catalog,'chatgpt',{mcp_ready:null,setup_stage:'connected'}));
- const downgraded=catalogAfterSetup(verified,'chatgpt',{mcp_ready:false,setup_stage:'authorization_required'});
- assert.equal(downgraded[0].connected,false);
- assert.equal(downgraded[0].state,'authorization_required');
+ assert.throws(()=>catalogAfterSetup(catalog,'chatgpt',{success:true,message:'no proof'}));
+ const blocked=catalogAfterSetup(verified,'chatgpt',{success:false,message:'Transient challenge failure'});
+ assert.equal(blocked[0].connected,false);
+ assert.equal(blocked[0].state,'not_verified');
 });
 
 test('only explicit selector result determines platform',()=>{
  for(const p of ['chatgpt','grok','claude','gemini','z'])assert.equal(selectedPlatform('https://neo.qili2.com/setup/?platform='+p),p);
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);
 });
-test('only the new typed setup receipt can establish readiness',()=>{
- const ready={status:'ready',connector_name:'neo',mcp_ready:true,message:'Verified through real MCP challenge'};
- assert.deepEqual(validateSetupReceipt(ready,'neo'),ready);
- assert.equal(validateSetupReceipt({...ready,setup_stage:'connected'},'neo').setup_stage,'connected');
- assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'unauthorized_access'},'neo'));
- assert.throws(()=>validateSetupReceipt({...ready,mcp_ready:null,setup_stage:'connected',status:'probe_required',message:'incomplete'},'neo'));
- assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'authorization_required'},'neo'));
- assert.equal(validateSetupReceipt({...ready,message:'MCP proof verified'},'neo').mcp_ready,true);
- assert.throws(()=>validateSetupReceipt({...ready,message:''},'neo'));
- assert.equal(validateSetupReceipt({...ready,status:'failed',message:'Connector failed'},'neo').mcp_ready,true);
- assert.equal(validateSetupReceipt({...ready,status:'waiting_user',message:'Consent required'},'neo').status,'waiting_user');
- assert.equal(validateSetupReceipt({...ready,status:'probe_required',message:'Remove obsolete connector'},'neo').status,'probe_required');
+test('setup Action returns one success boolean or a precise failure and optional user-action flag',()=>{
+ assert.deepEqual(validateSetupReceipt({success:true}),{success:true});
+ const failure={success:false,message:'Real MCP verification incomplete'};
+ assert.deepEqual(validateSetupReceipt(failure),failure);
+ const login={success:false,message:'Approve OAuth',needs_user_action:true};
+ assert.deepEqual(validateSetupReceipt(login),login);
  for(const bad of [
-  {status:'verified'}, {...ready,connector_name:'other'}, {...ready,mcp_ready:false},
-  {...ready,mcp_ready:'true'}
- ])assert.throws(()=>validateSetupReceipt(bad,'neo'));
+  {status:'ready',mcp_ready:true}, {success:true,message:'looks good'},
+  {success:true,needs_user_action:true}, {success:false}, {success:false,message:''},
+  {success:false,message:'bad',needs_user_action:false},
+  {success:false,message:'bad',setup_stage:'authorization_required'},
+  {success:'true'}, {success:null}
+ ])assert.throws(()=>validateSetupReceipt(bad),/incompatible/,JSON.stringify(bad));
 });
 test('profile checks reject the legacy ABI and untrusted Actions',()=>{
- const setup={platform:'claude',name:'setup-neo',source:'Official',fields:{endpoint:{},connector_name:{}},output:{required:['status','connector_name','mcp_ready','message']}};
+ const setup={platform:'claude',name:'setup-neo',source:'Official',fields:{endpoint:{},connector_name:{}},output:{required:['success'],properties:{success:{type:'boolean'},message:{type:'string'},needs_user_action:{type:'boolean'}}}};
  const status={platform:'claude',name:'status-neo',source:'Official',fields:{connector_name:{}}};
  assert.equal(supportsPilot(setup,status,'claude'),true);
  assert.equal(supportsPilot(setup,{...status,fields:{connector_name:{},endpoint:{}}},'claude'),false);
  assert.equal(supportsPilot({...setup,source:'Local'},status,'claude'),false);
  assert.equal(supportsPilot({...setup,name:'setup_neo'},status,'claude'),false);
- assert.equal(supportsPilot({...setup,output:{required:['status','message']}},status,'claude'),false);
+ assert.equal(supportsPilot({...setup,output:{required:['message'],properties:{message:{type:'string'}}}},status,'claude'),false);
 });
 
 
@@ -180,7 +178,7 @@ fs.appendFileSync(process.env.FIXTURE_LOG,JSON.stringify(a)+'\\n');
 let result;
 if(a[0]==='platform'&&a[1]==='profile'){
  const name=a[3];
- result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['status','connector_name','mcp_ready','message']}};
+ result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['success'],properties:{success:{type:'boolean'},message:{type:'string'},needs_user_action:{type:'boolean'}}}};
 }else if(a[0]==='session'&&a[1]==='start')result={session_id:'fixture-session'};
 else if(a[0]==='session'&&a[1]==='exec'){
  const body=fs.readFileSync(a[a.indexOf('--code-file')+1],'utf8');
@@ -193,7 +191,7 @@ else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
 else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
  const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
  if(JSON.stringify(config)!==JSON.stringify({endpoint:'https://neo.example/mcp',connector_name:'neo'}))process.exit(9);
- result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode.startsWith('needs-review')?{status:'waiting_user',connector_name:'neo',mcp_ready:null,setup_stage:'authorization_required',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,message:'MCP proof verified'}}};
+ result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode.startsWith('needs-review')?{success:false,message:'Existing connector URL differs; review before replacing.',needs_user_action:true}:{success:true}}};
 }else process.exit(8);
 console.log(JSON.stringify(result));
 `,{mode:0o700});
@@ -211,7 +209,7 @@ console.log(JSON.stringify(result));
   const good=await run('ready');
   const {run_id,...receipt}=JSON.parse(good.stdout);
   assert.match(run_id,/^[a-f0-9]{32}$/);
-  assert.deepEqual(receipt,{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,message:'MCP proof verified'});
+  assert.deepEqual(receipt,{platform:'chatgpt',connector_name:'neo',success:true});
   const invoked=(await calls()).map(a=>a.slice(0,2).join(' '));
   assert.equal(invoked[0],'platform profile');
   assert.equal(invoked[1],'platform profile');
@@ -223,8 +221,7 @@ console.log(JSON.stringify(result));
   await assert.rejects(run('auto-visible-preview','1234567890abcdef',true),
     /cannot reuse a visible setup preview/);
   const automatic=JSON.parse((await run('automatic','',true)).stdout);
-  assert.equal(automatic.status,'ready');
-  assert.equal(automatic.mcp_ready,true);
+  assert.equal(automatic.success,true);
   const autoCalls=await calls();
   assert.equal(autoCalls.filter(a=>a[0]==='session'&&a[1]==='start').length,1);
   assert.equal(autoCalls.find(a=>a[0]==='session'&&a[1]==='start').at(-1),
@@ -235,23 +232,21 @@ console.log(JSON.stringify(result));
   assert.equal(autoCalls.at(-1)[1],'stop');
   // A provider requiring OAuth remains explicitly unverified.
   const manualReview=JSON.parse((await run('needs-review-automatic','',true)).stdout);
-  assert.equal(manualReview.status,'probe_required');
-  assert.equal(manualReview.mcp_ready,null);
-  assert.equal(manualReview.setup_stage,'authorization_required');
+  assert.equal(manualReview.success,false);
+  assert.equal(manualReview.needs_user_action,true);
   assert.equal((await calls()).filter(a=>a[0]==='session'&&a[1]==='exec').length,0);
   await assert.rejects(run('legacy'),/do not yet support/);
   assert.equal((await calls()).length,2);
   const review=JSON.parse((await run('needs-review')).stdout);
-  assert.equal(review.status,'probe_required');
-  assert.equal(review.mcp_ready,null);
-  assert.equal(review.setup_stage,'authorization_required');
+  assert.equal(review.success,false);
+  assert.equal(review.needs_user_action,true);
   assert.match(review.message,/URL differs/);
   const reviewCalls=await calls();
   assert.equal(reviewCalls.filter(a=>a[0]==='platform'&&a[1]==='run').length,1);
   assert.equal(reviewCalls.some(a=>a[1]==='ask-user'),false);
   assert.equal(reviewCalls.at(-1)[1],'stop');
   const adopted=JSON.parse((await run('adopted','1234567890abcdef')).stdout);
-  assert.equal(adopted.status,'ready');
+  assert.equal(adopted.success,true);
   const adoptedCalls=await calls();
   assert.equal(adoptedCalls.some(a=>a[0]==='session'&&a[1]==='start'),false);
   assert.ok(adoptedCalls.some(a=>a[0]==='platform'&&a[1]==='run'&&a.includes('1234567890abcdef')));

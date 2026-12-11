@@ -257,10 +257,13 @@ enum NeoConnectAI {
               let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let runID = receipt["run_id"] as? String,
               runID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
-              let setupStatus = receipt["status"] as? String,
-              ["ready", "failed", "probe_required", "unsupported"].contains(setupStatus),
-              receipt["connector_name"] as? String == connectorName,
-              let message = receipt["message"] as? String, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let success = receipt["success"] as? Bool,
+              (success || (receipt["message"] as? String)?.trimmingCharacters(
+                  in: .whitespacesAndNewlines).isEmpty == false),
+              (!success || receipt["message"] == nil),
+              (receipt["needs_user_action"] == nil ||
+                  (receipt["needs_user_action"] as? Bool) == true),
+              (!success || receipt["needs_user_action"] == nil),
               let connectedPlatform = receipt["platform"] as? String,
               NeoAIPlatform.validID(connectedPlatform),
               platform == nil || connectedPlatform == platform?.id else {
@@ -274,36 +277,25 @@ enum NeoConnectAI {
               current.effectiveAIConnectorName(endpoint: endpoint) == connectorName else {
             throw failure("Neo MCP URL changed during verification. Reconnect this provider using the new URL.")
         }
-        let mcpReady = receipt["mcp_ready"] as? Bool == true
-        let setupStage = receipt["setup_stage"] as? String ?? "verification_required"
-        guard NeoAIConnectionStore.displayStates.contains(setupStage),
-              (setupStage == "connected") == mcpReady ||
-              (mcpReady && receipt["setup_stage"] == nil) else {
-            throw failure("Official setup-neo returned an invalid setup stage.")
-        }
-        guard setupStatus != "ready" || mcpReady else {
-            throw failure("Official setup-neo returned an inconsistent readiness receipt.")
-        }
-        if setupStatus == "ready" && mcpReady {
+        if success {
             try NeoAIConnectionStore.markVerified(connectedPlatform, endpoint: endpoint,
                 connectorName: connectorName)
         } else {
             try NeoAIConnectionStore.recordSetupState(connectedPlatform, endpoint: endpoint,
-                connectorName: connectorName, state: setupStage == "connected" ?
-                    "verification_required" : setupStage)
+                connectorName: connectorName, state: "not_verified")
         }
-        // The durable receipt remains recoverable until native validation
-        // and persistence have completed. A failed acknowledgement is safe:
-        // a later launch will replay the same receipt, not another Action.
+        // Acknowledgement follows persisted state; never prompt for attention
+        // because an optional status readback or the final UI failed.
         _ = try? await runCoordinator(arguments: ["node", resource.path, "--ack", runID],
                                       environment: env)
-        if setupStatus == "ready" {
-            return Outcome(message: "Neo connection verified: \(connectedPlatform). \(message)",
+        if success {
+            return Outcome(message: "Neo connector verified: \(connectedPlatform).",
                            needsAttention: false)
         }
-        return Outcome(message: "Neo MCP: not yet verified. Setup: \(setupStatus). \(message)",
-                       needsAttention: true, setupStage: setupStage)
-
+        let reason = receipt["message"] as? String ?? "Neo MCP verification did not complete."
+        let needsUser = receipt["needs_user_action"] as? Bool == true
+        return Outcome(message: reason, needsAttention: needsUser,
+                       setupStage: needsUser ? "verification_required" : nil)
     }
 
     /// File-backed child output survives a native UI restart without a
@@ -366,7 +358,9 @@ enum NeoConnectAI {
               Set(statusFields.keys) == ["connector_name"],
               let output = setup["output"] as? [String: Any],
               let required = output["required"] as? [String] else { return false }
-        return Set(["status", "connector_name", "mcp_ready", "message"]).isSubset(of: Set(required))
+        return required == ["success"] &&
+            ((setup["output"] as? [String: Any])?["properties"] as? [String: Any])
+                .flatMap { ($0["success"] as? [String: Any])?["type"] as? String } == "boolean"
     }
 
     /// Quick Tunnel DNS can be published to Cloudflare before macOS's own

@@ -113,7 +113,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case "permissions_required":
                 alert.messageText = "Review Neo connector permissions"
             default:
-                alert.messageText = "Neo connection needs attention"
+                alert.messageText = "Neo connector requires your approval"
             }
             alert.informativeText = message
             alert.addButton(withTitle: "OK")

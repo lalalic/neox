@@ -58,16 +58,12 @@ export function setupCatalogPayload(platforms,{selected=null,phase='select',mess
       ?{message:message.slice(0,350)}:{})};
 }
 export function catalogAfterSetup(platforms,platform,result){
+  validateSetupReceipt(result);
   return platforms.map(item=>{
     if(item.id!==platform)return item;
-    const revoked=['authorization_required','permissions_required'].includes(result.setup_stage);
-    const connected=!revoked&&(item.connected||result.mcp_ready===true);
-    const proposed=connected?"connected":result.setup_stage??item.state;
-    const stages=['not_verified','authorization_required','permissions_required',
-      'verification_required','connected'];
-    if(!stages.includes(proposed)||connected!==(proposed==='connected'))
-      throw Error('Official setup result cannot be displayed as a verified connector.');
-    return {...item,connected,state:proposed};
+    const connected=result.success===true;
+    return {...item,connected,state:connected?'connected':
+      (result.needs_user_action===true?'verification_required':'not_verified')};
   });
 }
 
@@ -110,22 +106,17 @@ function endpoint(raw){
  return u.href;
 }
 // A provider Action is the sole authority for connection verification.
-export function validateSetupReceipt(value,connectorName){
- const states=['ready','waiting_user','probe_required','failed','unsupported'];
- const stages=['not_verified','authorization_required','permissions_required','verification_required','connected'];
- if(!value||!states.includes(value.status)||value.connector_name!==connectorName||
-    ![true,false,null].includes(value.mcp_ready)||
-    typeof value.message!=='string'||!value.message.trim()||
-    (value.setup_stage!==undefined&&!stages.includes(value.setup_stage))||
-    (value.setup_stage==='connected'&&value.mcp_ready!==true)||
-    (value.setup_stage!==undefined&&value.setup_stage!=='connected'&&value.mcp_ready===true)||
-    (value.status==='ready'&&value.mcp_ready!==true))
-   throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
- // No persistent account instructions, bootstrap mutation or bootstrap
- // verification belongs to this connector-only Action. A legacy provider
- // may include a bootstrap field, but it is not readiness evidence.
- return value;
+export function validateSetupReceipt(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))
+    throw Error('Official setup-neo returned an incompatible receipt.');
+  const keys=Object.keys(value);
+  if(value.success===true&&keys.length===1)return value;
+  if(value.success===false&&typeof value.message==='string'&&value.message.trim()&&
+     (value.needs_user_action===undefined||value.needs_user_action===true)&&
+     keys.every(k=>['success','message','needs_user_action'].includes(k)))return value;
+  throw Error('Official setup-neo returned an incompatible receipt.');
 }
+
 export function supportsPilot(setup,status,platform){
  const official=(action,name)=>action?.platform===platform&&action?.name===name&&action?.source==='Official';
  const required=setup?.output?.required;
@@ -133,7 +124,8 @@ export function supportsPilot(setup,status,platform){
  const statusFields=status?.fields??{};
  return official(setup,'setup-neo')&&official(status,'status-neo')&&
   ['endpoint','connector_name'].every(k=>Object.hasOwn(setupFields,k))&&
-  Array.isArray(required)&&['status','connector_name','mcp_ready','message'].every(k=>required.includes(k))&&
+  Array.isArray(required)&&required.length===1&&required[0]==='success'&&
+  setup?.output?.properties?.success?.type==='boolean'&&
   Object.keys(statusFields).length===1&&Object.hasOwn(statusFields,'connector_name');
 }
 export function connectorNameFromConfig(raw){
@@ -249,14 +241,12 @@ async function main(){
    const response=await cli(['platform','run',platform,'setup-neo','--session-id',sid,'--config',config,'--timeout-ms','900000','--healagent',JSON.stringify(setupHealagentTemplate(process.execPath,path.join(here,'neo-setup-heal.mjs')))],1050000);
    result=response.result?.value??response.value;
    if(!result&&response.result?.stdout)result=JSON.parse(response.result.stdout.trim().split('\n').at(-1));
-   result=validateSetupReceipt(result,connectorName);
+   result=validateSetupReceipt(result);
   } finally {
    if(securityInput)await securityInput.close();
   }
-  // Legacy receipts are actionable terminal results, never a session handoff.
-  if(result.status==='waiting_user')result={...result,status:'probe_required'};
-  // Never synthesize success, run a second verification conversation or
-  // retry an ambiguous write. The Action owns status-neo and bootstrap.
+  // Never synthesize success or run a second verification conversation.
+  // setup-neo owns its own status-neo functional MCP proof.
   // Return to the website that Neo.app opened, without writing any local
   // verification record. Only the native receiver can persist MCP proof.
   if(!automatic){
@@ -264,19 +254,18 @@ async function main(){
     try{
       await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
       await showSetupCatalog(sid,finished,{selected:platform,
-        phase:result.status==='ready'?'ready':'attention',
-        message:result.mcp_ready===true
-          ?'MCP is connected. '+(result.message||'Review the remaining setup steps.')
+        phase:result.success===true?'ready':'attention',
+        message:result.success===true
+          ?'MCP connector verified.'
           :result.message});
     }catch(error){
       // Never turn a real successful Action into failure over optional UI.
       console.error('Neo Setup status page unavailable: '+String(error?.message||error));
     }
   }
-  return {status:result.status,platform,connector_name:connectorName,
-    mcp_ready:result.mcp_ready,
-    ...(result.setup_stage?{setup_stage:result.setup_stage}:{}),
-    message:result.message};
+  return {platform,connector_name:connectorName,success:result.success,
+    ...(result.success===false?{message:result.message,
+      ...(result.needs_user_action===true?{needs_user_action:true}:{})}:{})};
  }finally{
   if(sid)try{await cli(['session','stop',sid],65000,{cleanup:true})}catch{}
   await fs.rm(dir,{recursive:true,force:true});
