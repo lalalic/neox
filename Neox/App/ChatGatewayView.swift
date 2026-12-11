@@ -80,6 +80,37 @@ struct ChatGatewayItem: Identifiable, Equatable {
 
 }
 
+/// Explicit, conversational route hints for the native Sol Orchestrator.
+/// The server independently checks authorization and verifies real receipts.
+enum ChatMissionRoute: String, CaseIterable, Identifiable {
+    case chat, research, hotfix, development
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .chat: "Chat"
+        case .research: "Research"
+        case .hotfix: "Hotfix"
+        case .development: "Dev Job"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .chat: "bubble.left"
+        case .research: "magnifyingglass"
+        case .hotfix: "wrench.adjustable"
+        case .development: "hammer"
+        }
+    }
+    var wirePrefix: String {
+        switch self {
+        case .chat: ""
+        case .research: "/research "
+        case .hotfix: "/hotfix "
+        case .development: "/dev "
+        }
+    }
+}
+
 enum ChatGatewayError: Error {
     case invalidItem
 }
@@ -90,6 +121,7 @@ final class ChatGatewayStore: ObservableObject {
     @Published private(set) var queued: [QueuedChatMessage] = []
     @Published private(set) var lastFailedRequestID: String?
     @Published var draft = ""
+    @Published var missionRoute: ChatMissionRoute = .chat
     @Published var draftAttachments: [ChatLocalAttachment] = []
     @Published private(set) var clearedAt: Date?
 
@@ -114,7 +146,7 @@ final class ChatGatewayStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-neo-chat-rich-fixture") {
             let hash = String(repeating: "a", count: 64)
             let sample = """
-            **Summary**: Orchestrator replies using `reply.text` and `reply.completed`.
+            **Summary**: Orchestrator uses native Codex turns and delivers through SSE + ACK.
 
             ```mermaid
             flowchart LR
@@ -426,11 +458,13 @@ final class ChatGatewayStore: ObservableObject {
     func send(using master: RemoteMCPClient) -> Bool {
         let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!message.isEmpty || !draftAttachments.isEmpty), message.count <= 2000 else { return false }
+        let routed = missionRoute.wirePrefix + message
+        guard routed.count <= 2000 else { return false }
 
         // Commit locally BEFORE clearing the composer. A disconnected phone
         // or temporarily unavailable head never requires a Retry tap.
         do {
-            try outbox.enqueue(message, attachments: draftAttachments)
+            try outbox.enqueue(routed, attachments: draftAttachments)
             // Local transcript and delivery queue have independent durable owners.
             // If history persistence fails, the queued request is still recoverable.
             if let pending = outbox.messages.last { try? history.owner(pending) }
@@ -438,6 +472,7 @@ final class ChatGatewayStore: ObservableObject {
             queued = outbox.messages
             draft = ""
             draftAttachments = []
+            missionRoute = .chat
         } catch {
             // If local persistence fails, keep the draft intact, not a fake sent state.
             return false
@@ -741,6 +776,21 @@ struct ChatGatewayView: View {
             }
             HStack(spacing: 8) {
                 Menu {
+                    ForEach(ChatMissionRoute.allCases) { route in
+                        Button { store.missionRoute = route } label: {
+                            Label(route.label, systemImage: route.icon)
+                        }
+                    }
+                } label: {
+                    Label(store.missionRoute.label, systemImage: store.missionRoute.icon)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color(.tertiarySystemBackground), in: Capsule())
+                }
+                .accessibilityIdentifier("neoChatMissionRoute")
+                Menu {
                     PhotosPicker(selection: $pickedPhoto, matching: .images) {
                         Label("Photo", systemImage: "photo.on.rectangle")
                     }
@@ -848,6 +898,12 @@ struct ChatGatewayView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ChatMessageRichContent(text: item.text) { hash in
                     selectedMarkcut = ChatMarkcutReference(hash: hash)
+                }
+                if let job = item.jobID, !job.isEmpty {
+                    Label("Job #" + job, systemImage: "checkmark.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("neoChatVerifiedJobReceipt")
                 }
                 Text(item.dateLabel)
                     .font(.caption2)

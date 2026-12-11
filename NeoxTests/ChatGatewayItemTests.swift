@@ -22,6 +22,16 @@ final class ChatGatewayItemTests: XCTestCase {
         XCTAssertEqual(restored.queued.count, 1)
     }
 
+    @MainActor
+    func testTaskRouteChoicesAreExplicitAndNeverImplicit() {
+        XCTAssertEqual(ChatMissionRoute.allCases.map(\.wirePrefix),
+                       ["", "/research ", "/hotfix ", "/dev "])
+        XCTAssertEqual(ChatMissionRoute.chat.label, "Chat")
+        XCTAssertEqual(ChatMissionRoute.research.label, "Research")
+        XCTAssertEqual(ChatMissionRoute.hotfix.label, "Hotfix")
+        XCTAssertEqual(ChatMissionRoute.development.label, "Dev Job")
+    }
+
     func testJobEventVisibleWithoutRawPrompt() throws {
         let item = try ChatGatewayItem(wire: [
             "id": "job:123:COMPLETED:now", "kind": "job",
