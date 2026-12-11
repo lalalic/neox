@@ -187,7 +187,7 @@ private struct NeoMobileMasterReauthorization: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Neo Master now uses neo.qili2.com. Its previous address and OAuth authorization were retired.")
+                    Text("Neo Master now uses my.neo.qili2.com. Its previous address and OAuth authorization were retired.")
                     Text("Enter the Master Access Code shown in Neo.app on your Mac. The previous authorization cannot be reused.")
                         .foregroundStyle(.secondary)
                     SecureField("Master Access Code", text: $accessCode)
