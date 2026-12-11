@@ -1246,6 +1246,7 @@ struct NeoYSetupView: View {
     private func featureTitle(_ tool: String) -> String {
         switch tool {
         case "ask_questions": "Ask Questions"
+        case "sprite": "Sprite (speech & animation)"
         default: tool.capitalized
         }
     }

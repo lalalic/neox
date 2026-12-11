@@ -37,6 +37,42 @@ is not a claim that an entire Agents Relay job finished. UI notifications use
 only tool ID/name/status, never input arguments, results, tokens, or credentials.
 Reduced Motion is respected, and hiding the sprite pauses rendering.
 
+### Agent-controlled Sprite over MCP
+
+The built-in **`sprite`** MCP tool allows an authorized agent to directly
+narrate/dictate using the existing Neo Mac TTS voice, direct character gestures,
+and move to named screen regions, **without** opening the microphone,
+activating an app or creating a second Agent/Orchestrator.
+
+`command=help` lists the subcommands; `command=help,args={"command":"act"}`
+returns the exact `act` schema. Example:
+
+```json
+{"command":"act","args":{"say":"我带你看看右上角。","gesture":"wave","region":"upper-right","seconds":10}}
+```
+
+`act` allows 14 approved gestures (`rest`, `walk`, `run`, `glide`, `orbit`,
+`hover`, `wave`, `twirl`, `jump`, `sit`, `observe`, `peek`, `focus`, `pace`),
+9 screen regions, and a 1–20 second bounded command. It returns an
+**accepted/queued** receipt, not a claim that audio has been heard or the
+animation finished. The agent may call `status`, `stop`, `show`, and `hide`.
+Speech and gesture animation can run simultaneously; the mouth is animated
+independently from the limbs. The cursor, Reduce Motion, owner drag and
+screen boundaries remain authoritative. No arbitrary target coordinate,
+click, keyboard input, accessibility value or shell command is supported.
+
+`voice.reply` was removed from the native MCP registration and remote tool
+inventory. Agents must use `sprite act` with `say` for TTS; internal voice
+session and reply correlation remain native. Previously allowed
+`voice.reply` entries are dropped, never automatically granted as `sprite`.
+
+`NeoSpriteTools.register` attaches to the **existing protected Neo MCP server**.
+The `sprite` tool appears in Neo Setup's remote-tool inventory but is **not
+remotely granted on new installations by default**; explicitly enable
+`sprite` in the authorized Neo Remote Tools selection for remote agents.
+The owner can stop or hide the Sprite immediately, and manual dragging cancels
+an agent-controlled route. This does not cancel an accepted Neo/Relay task.
+
 ### Animated desktop behavior and duplex voice (macOS 14+)
 
 Neo Sprite speaks to the **resident Codex Sprite Orchestrator** also used by Neo

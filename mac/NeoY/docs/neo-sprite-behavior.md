@@ -11,9 +11,13 @@ Architecture Lens. It does not establish a new agent or mission runtime.
   submission, correlation and audio cancellation. Agent/mission events remain
   owned by their producing services; the sprite only observes existing local
   MCP tool execution and capture-tour notifications.
-- **Intent and surface:** No new MCP tools, external endpoint, credentials,
-  remote permissions, or agent-facing window-position controls. Desktop events
-  translate to bounded local behaviors rather than arbitrary coordinates.
+- **Intent and surface:** A single protected `sprite` MCP facade is the native
+  presentation/action interface (`act`, `status`, `stop`, `show`, `hide`). It
+  reuses the existing microphone-free TTS synthesizer and local motion
+  controller, not a new endpoint, credential, service, Orchestrator or job.
+  Only whitelisted gestures and named screen regions are accepted, never
+  arbitrary coordinates, typed UI actions, script execution or click targets.
+  Remote exposure is independently owner-selected in Neo Setup.
 - **Trust boundary:** Speech activation must originate from a user action and
   goes through existing microphone/Speech Recognition OS permission prompts.
   No passive listening at application launch. The user can stop listening.
@@ -55,6 +59,10 @@ Architecture Lens. It does not establish a new agent or mission runtime.
   fails, Sprite still roams with local screen-region/navigation fallback.
 - A right-click toggle disables foreground AX collection without disabling
   Sprite's ordinary non-interruptive movement or voice.
+- Agent-directed speech, gesture and region movement can overlap for 1–20
+  seconds. Sound is acknowledged only as queued; no pretend playback success.
+  Mouth movement is independent of arms and legs, while user drag, hide,
+  screen bounds and Reduced Motion still override agent direction.
 - Real local MCP tool lifecycle and capture-tour events drive working,
   recovery, attention, celebration, and idle states. Voice capture and playback
   override locomotion so the companion stays still for conversation.

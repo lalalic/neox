@@ -27,6 +27,8 @@ enum NeoYRemoteToolCatalog {
         if configuration.capabilities.isEnabled(.demoRecording) { names.insert("demo") }
         if configuration.capabilities.isEnabled(.captureTour) { names.insert("tour") }
         if configuration.capabilities.isEnabled(.phoneIntegration) { names.insert("phone") }
+        // Protected native Sprite is a selectable remote tool; no silent grant.
+        names.insert("sprite")
         return names.sorted()
     }
 

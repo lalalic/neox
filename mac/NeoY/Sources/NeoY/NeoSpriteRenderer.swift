@@ -18,6 +18,7 @@ final class NeoSpriteRenderer: SCNView {
     private var legs: [SCNNode] = []
     private var mouth: SCNNode?
     private var currentPose: NeoSpritePose = .idle
+    private var speakingOverlay = false
     private let leftEye = SCNNode()
     private let rightEye = SCNNode()
     private let eyeMaterial = SCNMaterial()
@@ -145,6 +146,7 @@ final class NeoSpriteRenderer: SCNView {
         // A small centered mouth; not a flat photo or a static image sprite.
         mouth = ellipsoid(0.055, scale: SCNVector3(1.5, 0.30, 0.22),
                           at: SCNVector3(0, -0.18, 0.64), material: eyeMaterial, parent: head)
+        mouth?.name = "NeoSpriteMouth"
         head.position.y = 0.34
         let antenna = SCNCylinder(radius: 0.045, height: 0.20)
         antenna.firstMaterial = seam
@@ -210,9 +212,26 @@ final class NeoSpriteRenderer: SCNView {
         }
     }
 
+    func setTalkingOverlay(_ enabled: Bool) {
+        guard speakingOverlay != enabled else { return }
+        speakingOverlay = enabled
+        updateMouthAnimation()
+    }
+
+    private func updateMouthAnimation() {
+        mouth?.removeAllActions()
+        mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
+        guard !reduceMotion, speakingOverlay || currentPose == .speaking else { return }
+        mouth?.runAction(.repeatForever(.sequence([
+            .scale(to: 1.5, duration: 0.13),
+            .scale(to: 0.8, duration: 0.15)
+        ])), forKey: "talk")
+    }
+
     func setPose(_ pose: NeoSpritePose) {
         guard currentPose != pose else { return }
         currentPose = pose
+        defer { updateMouthAnimation() }
         for limb in arms + legs {
             limb.removeAllActions()
             limb.eulerAngles = SCNVector3Zero
@@ -317,12 +336,6 @@ final class NeoSpriteRenderer: SCNView {
                     .rotateTo(x: 0, y: 0, z: -direction * 0.15, duration: 0.45)
                 ])), forKey: "work")
             }
-        }
-        if pose == .speaking {
-            mouth?.runAction(.repeatForever(.sequence([
-                .scale(to: 1.5, duration: 0.13),
-                .scale(to: 0.8, duration: 0.15)
-            ])), forKey: "talk")
         }
         if pose == .listening {
             head.runAction(.rotateTo(x: 0, y: 0, z: -0.17, duration: 0.22), forKey: "pose")

@@ -37,6 +37,12 @@ final class NeoSpriteController {
     private var jevChromeTabPID: Int32?
     private var jevChromeTabCheckedAt = Date.distantPast
     private var jevChromeTabCheckTask: Task<Void, Never>?
+    // Explicit MCP direction wins over automated Jev decisions for a bounded
+    // interval. User drag, hide, reduced-motion and cursor protection still win.
+    private var directedPose: NeoSpritePose?
+    private var directedRegion: String?
+    private var directedDestination: NSPoint?
+    private var directedUntil = Date.distantPast
     private(set) var isRoamingEnabled: Bool
     private(set) var isScreenTargetsEnabled: Bool
     private var panel: NSPanel?
@@ -107,7 +113,75 @@ final class NeoSpriteController {
         if isEnabled { show() }
     }
 
+    /// Called only by Neo's authenticated native MCP tool on the main actor.
+    func direct(_ command: NeoSpriteTools.Directive) throws -> [String: String] {
+        guard isEnabled, let panel else {
+            throw NeoSpriteTools.Failure.invalid("Sprite is hidden; call sprite show first")
+        }
+        if command.gesture != nil || command.region != nil {
+            guard #available(macOS 14.0, *) else {
+                throw NeoSpriteTools.Failure.invalid("Direct Sprite motion requires macOS 14 or newer")
+            }
+        }
+        let now = Date()
+        if command.region != nil && now < pauseMovementUntil {
+            throw NeoSpriteTools.Failure.invalid("Owner is interacting with Sprite; route movement is paused")
+        }
+        var destination: NSPoint?
+        if let region = command.region {
+            guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) else {
+                throw NeoSpriteTools.Failure.invalid("Sprite is not on a visible display")
+            }
+            if #available(macOS 14.0, *) {
+                let context = NeoSpriteScreenContext.regions(visible: screen.visibleFrame)
+                guard let target = context.targets.first(where: { $0.region == region }),
+                      let resolved = context.destination(for: target.id, from: panel.frame.origin,
+                                                        sprite: panel.frame.size, currentPID: nil) else {
+                    throw NeoSpriteTools.Failure.invalid("Cannot resolve screen region safely")
+                }
+                destination = resolved
+            }
+        }
+        if command.gesture != nil || destination != nil {
+            jevTask?.cancel()
+            clearJevDestination()
+            motion.resetRoute()
+            directedPose = command.gesture ?? .glide
+            directedDestination = destination
+            directedRegion = command.region
+            directedUntil = now.addingTimeInterval(command.seconds)
+        }
+        renderActivity()
+        return ["state":"accepted", "gesture":command.gesture.map { String(describing:$0) } ?? (destination == nil ? "unchanged" : "glide"),
+                "region":command.region ?? "unchanged", "duration_seconds":String(command.seconds),
+                "result":"animation_started_or_queued"]
+    }
+
+    func directStatus() -> [String: String] {
+        let active = Date() < directedUntil && directedPose != nil
+        return ["visible":isEnabled ? "true" : "false",
+                "roaming":isRoamingEnabled ? "true" : "false",
+                "agent_control":active ? "active" : "idle",
+                "gesture":active ? String(describing: directedPose!) : "none",
+                "region":active ? directedRegion ?? "none" : "none",
+                "speaking":voice.isSpeaking ? "true" : "false"]
+    }
+
+    func stopDirect() {
+        directedPose = nil
+        directedRegion = nil
+        directedDestination = nil
+        directedUntil = .distantPast
+        motion.resetRoute()
+        pauseMovementUntil = Date().addingTimeInterval(4)
+        renderActivity()
+    }
+
     func stop() {
+        directedPose = nil
+        directedDestination = nil
+        directedRegion = nil
+        directedUntil = .distantPast
         jevTask?.cancel()
         jevTask = nil
         jevChromeTabCheckTask?.cancel()
@@ -130,7 +204,13 @@ final class NeoSpriteController {
         isEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
         onVisibilityChanged?(enabled)
-        if enabled { show() } else { hide() }
+        if enabled { show() } else {
+            directedPose = nil
+            directedDestination = nil
+            directedRegion = nil
+            directedUntil = .distantPast
+            hide()
+        }
     }
 
     func setRoamingEnabled(_ enabled: Bool) {
@@ -229,6 +309,10 @@ final class NeoSpriteController {
             self?.motion.resetRoute()
             self?.jevTask?.cancel()
             self?.clearJevDestination()
+            self?.directedPose = nil
+            self?.directedRegion = nil
+            self?.directedDestination = nil
+            self?.directedUntil = .distantPast
         }
         robot.onDragFinished = { [weak self] in
             self?.persistPosition()
@@ -261,6 +345,7 @@ final class NeoSpriteController {
         }
         renderer?.preferredFramesPerSecond = snapshot.mood == .idle ? 15 : 24
         renderer?.setPose(currentPose())
+        renderer?.setTalkingOverlay(voice.isSpeaking)
         // Only character color, gesture, and motion indicate activity.
         // No floating status bubbles or textual tooltips (including voice state).
         pendingReset?.cancel()
@@ -376,6 +461,10 @@ final class NeoSpriteController {
     }
 
     private func currentPose() -> NeoSpritePose {
+        // While speaking on an explicit agent command, keep its gesture/route
+        // and let the renderer animate the mouth independently of the limbs.
+        if Date() < directedUntil, let directedPose,
+           (voice.state != .listening || voice.isSpeaking) { return directedPose }
         if voice.isSpeaking { return .speaking }
         if voice.state == .listening || voice.state == .starting { return .listening }
         let status = activity.snapshot.mood
@@ -399,9 +488,17 @@ final class NeoSpriteController {
         // Long idle periods may vary the gesture without repeatedly charging
         // the model on every animation frame. Event changes still react promptly.
         if activity.snapshot.mood == .idle, isRoamingEnabled,
+           directedPose == nil || now >= directedUntil,
            !voice.isSpeaking, voice.state != .listening,
            now.timeIntervalSince(jevUpdated) >= 60 {
             chooseGesture(for: .idle)
+        }
+        if now >= directedUntil, directedPose != nil {
+            directedPose = nil
+            directedRegion = nil
+            directedDestination = nil
+            directedUntil = .distantPast
+            motion.resetRoute()
         }
         let pose = currentPose()
         if jevDestination != nil,
@@ -430,7 +527,8 @@ final class NeoSpriteController {
                 }
             }
         }
-        let destination = isRoamingEnabled ? jevDestination : nil
+        let directed = directedPose != nil && now < directedUntil
+        let destination = directed ? directedDestination : (isRoamingEnabled ? jevDestination : nil)
         let movingToDestination = destination.map { hypot($0.x - panel.frame.origin.x,
                                                            $0.y - panel.frame.origin.y) > 3 } ?? false
         // First move, then settle into a real pose beside the object. The
@@ -439,13 +537,14 @@ final class NeoSpriteController {
             renderer.setPose(pose)
         } else if movingToDestination {
             renderer.setPose(.glide)
-        } else if destination != nil {
+        } else if destination != nil && !directed {
             renderer.setPose(jevArrivalPose ?? .observe)
         } else {
             renderer.setPose(pose)
         }
+        renderer.setTalkingOverlay(voice.isSpeaking)
         if destination != nil && !movingToDestination { return }
-        guard isRoamingEnabled, now >= pauseMovementUntil,
+        guard (isRoamingEnabled || directed), now >= pauseMovementUntil,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) else { return }
         let next = motion.advance(position: panel.frame.origin, size: panel.frame.size,

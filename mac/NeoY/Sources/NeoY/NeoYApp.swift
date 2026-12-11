@@ -440,6 +440,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return .submitted
         }
 
+        // The agent-facing Sprite facade includes speech via sprite.act(say:).
+        // It reuses native TTS; the retired voice.reply is never registered.
+        NeoSpriteTools.register(on: value, controller: spriteController, voice: voiceController,
+                                speechAllowed: !featureConfiguration.capabilities.disabledTools.contains("voice.session"))
+
         let configuration = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration) ?? NeoYControlPlaneConfiguration()
         let phone = services.phone as! NeoXPhoneClient

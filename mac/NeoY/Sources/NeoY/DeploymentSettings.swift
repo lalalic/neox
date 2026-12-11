@@ -101,7 +101,7 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     /// Remote exposure is independent of the connection's applied address.
     func settingRemoteExposure(tools: Set<String>, providers: Set<String>) -> Self {
         var candidate = self
-        candidate.remoteTools = tools
+        candidate.remoteTools = NeoYRemoteToolCatalog.normalizeToolNames(tools)
         candidate.remoteFeatures = nil
         candidate.remoteProviders = providers
         return candidate
