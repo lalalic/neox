@@ -372,12 +372,12 @@ enum NeoConnectAI {
     /// resolver expires a negative cache entry. Do not claim one automated
     /// provider attempt until the *exact* OAuth issuer and protected MCP
     /// resource are genuinely reachable. Retry is bounded and cancellable.
-    static func waitForPublicMCP(_ endpoint: String, attempts: Int = 24,
+    static func waitForPublicMCP(_ endpoint: String, attempts: Int = 40,
         probe: @escaping @Sendable (String) async throws -> Void = {
             try await NeoConnectAI.verifyPublicMCP($0)
         },
         pause: @escaping @Sendable () async throws -> Void = {
-            try await NeoYSleep.sleep(for: .seconds(3))
+            try await NeoYSleep.sleep(for: .seconds(8))
         }) async throws {
         guard attempts > 0 && attempts <= 40 else {
             throw failure("Invalid tunnel readiness retry count")
