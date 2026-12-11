@@ -851,8 +851,19 @@ struct ChatGatewayView: View {
 
     @ViewBuilder
     private func bubble(_ item: ChatGatewayItem) -> some View {
-        HStack {
+        HStack(alignment: .top, spacing: 6) {
             if item.kind == "owner" { Spacer(minLength: 55) }
+            if item.isPushNotification {
+                // Outside the bubble accessibility container so the APNs
+                // source icon remains an independently discoverable element.
+                Image(systemName: "bell.badge.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .padding(.top, 10)
+                    .accessibilityLabel("APNs notification")
+                    .accessibilityIdentifier("neoChatPushNotificationIcon")
+            }
             VStack(alignment: .leading, spacing: 6) {
                 ChatMessageRichContent(text: item.text) { hash in
                     selectedMarkcut = ChatMarkcutReference(hash: hash)
@@ -863,16 +874,9 @@ struct ChatGatewayView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("neoChatVerifiedJobReceipt")
                 }
-                HStack(spacing: 5) {
-                    if item.isPushNotification {
-                        Image(systemName: "bell.badge.fill")
-                            .accessibilityLabel("APNs notification")
-                            .accessibilityIdentifier("neoChatPushNotificationIcon")
-                    }
-                    Text(item.dateLabel)
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                Text(item.dateLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             .padding(12)
             .background(item.kind == "owner" ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground))
