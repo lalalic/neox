@@ -11,25 +11,43 @@ final class ChatGatewayItemTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outbox = ChatGatewayOutbox(file: directory.appendingPathComponent("outbox.json"))
         try outbox.enqueue("Unsent message", at: Date(timeIntervalSince1970: 1762900000))
-        let store = ChatGatewayStore(outbox: outbox, preferences: preferences)
+        // Unit tests must never read/write the owner's real on-phone chat history.
+        let fixtureHistory = directory.appendingPathComponent("history.json")
+        let store = ChatGatewayStore(outbox: outbox, preferences: preferences,
+                                     history: ChatGatewayHistory(file: fixtureHistory))
         XCTAssertEqual(store.visibleItems.count, 1)
         store.clearVisibleHistory(at: Date(timeIntervalSince1970: 1762900050))
         XCTAssertTrue(store.visibleItems.isEmpty)
         XCTAssertEqual(store.queued.count, 1, "Clear must not discard unsent work")
         let restored = ChatGatewayStore(outbox: ChatGatewayOutbox(file: directory.appendingPathComponent("outbox.json")),
-                                        preferences: preferences)
+                                        preferences: preferences,
+                                        history: ChatGatewayHistory(file: fixtureHistory))
         XCTAssertTrue(restored.visibleItems.isEmpty)
         XCTAssertEqual(restored.queued.count, 1)
     }
 
     @MainActor
-    func testTaskRouteChoicesAreExplicitAndNeverImplicit() {
-        XCTAssertEqual(ChatMissionRoute.allCases.map(\.wirePrefix),
-                       ["", "/research ", "/hotfix ", "/dev "])
-        XCTAssertEqual(ChatMissionRoute.chat.label, "Chat")
-        XCTAssertEqual(ChatMissionRoute.research.label, "Research")
-        XCTAssertEqual(ChatMissionRoute.hotfix.label, "Hotfix")
-        XCTAssertEqual(ChatMissionRoute.development.label, "Dev Job")
+    func testChatAndTaskRequestsQueueTheirOriginalTextForAutoRouting() throws {
+        let suite = "NeoAutoMission.\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { preferences.removePersistentDomain(forName:suite) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-auto-mission-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let outbox = ChatGatewayOutbox(file:directory.appendingPathComponent("outbox.json"))
+        let history = ChatGatewayHistory(file:directory.appendingPathComponent("history.json"))
+        let store = ChatGatewayStore(outbox:outbox,preferences:preferences,history:history)
+        let master = RemoteMCPClient()
+        // Not connected: durable outbox stays intact and needs no preselected
+        // mode or special slash prefix. The same path is used for voice input.
+        for text in ["你好，今天怎么样？", "帮我研究 WebMCP 的架构", "把登录 bug 修好", "请开发新的连接器"] {
+            store.draft = text
+            XCTAssertTrue(store.send(using:master))
+        }
+        XCTAssertEqual(outbox.messages.map(\.text),
+            ["你好，今天怎么样？", "帮我研究 WebMCP 的架构", "把登录 bug 修好", "请开发新的连接器"])
+        let persisted = ChatGatewayOutbox(file:directory.appendingPathComponent("outbox.json"))
+        XCTAssertEqual(persisted.messages.map(\.text),outbox.messages.map(\.text))
     }
 
     func testJobEventVisibleWithoutRawPrompt() throws {
