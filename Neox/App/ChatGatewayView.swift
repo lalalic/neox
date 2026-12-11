@@ -40,6 +40,12 @@ struct ChatGatewayItem: Identifiable, Equatable {
         }
     }
 
+    /// Mirrored Master escalation notices represent the APNs notification
+    /// stream. Ordinary Sol replies, task receipts and user turns do not.
+    /// Notification arrival is not guaranteed: this remains true when the
+    /// phone recovers the notice from the durable Master inbox after wake.
+    var isPushNotification: Bool { kind == "report" && id.hasPrefix("escalation:") }
+
     var dateLabel: String { smartDateLabel() }
 
     func smartDateLabel(relativeTo now: Date = Date(), calendar: Calendar = .current,
@@ -857,9 +863,16 @@ struct ChatGatewayView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("neoChatVerifiedJobReceipt")
                 }
-                Text(item.dateLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    if item.isPushNotification {
+                        Image(systemName: "bell.badge.fill")
+                            .accessibilityLabel("APNs notification")
+                            .accessibilityIdentifier("neoChatPushNotificationIcon")
+                    }
+                    Text(item.dateLabel)
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
             .padding(12)
             .background(item.kind == "owner" ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground))

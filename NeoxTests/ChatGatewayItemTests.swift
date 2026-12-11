@@ -60,6 +60,39 @@ final class ChatGatewayItemTests: XCTestCase {
         XCTAssertEqual(item.text, "Test job")
     }
 
+    func testAPNsEscalationsMarkedButOrdinaryChatAndJobsAreNot() throws {
+        let timestamp = "2026-12-10T23:11:00.000Z"
+        func item(_ id: String, kind: String) throws -> ChatGatewayItem {
+            try ChatGatewayItem(wire: ["id":id, "kind":kind,
+                "text":"Message", "at":timestamp])
+        }
+        let apn = try item("escalation:00000000-0000-4000-8000-000000000001",kind:"report")
+        XCTAssertTrue(apn.isPushNotification)
+        XCTAssertFalse(try item("report:ordinary",kind:"report").isPushNotification)
+        XCTAssertFalse(try item("job:1:RUNNING:now",kind:"job").isPushNotification)
+        XCTAssertFalse(try item("owner:hello",kind:"owner").isPushNotification)
+        XCTAssertFalse(try item("escalation:something",kind:"owner").isPushNotification)
+    }
+
+    @MainActor
+    func testAPNsMarkSurvivesNotificationInboxPersistenceAndRelaunch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let file = directory.appendingPathComponent("history.json")
+        let notificationID = "67C86EEA-6C77-4EAB-8E50-123456789ABC"
+        let notification: [String:Any] = ["id":notificationID,
+            "title":"Test notification", "body":"APNs-origin task alert",
+            "at":"2026-12-10T23:11:00Z"]
+        let history = ChatGatewayHistory(file:file)
+        let parsedID = try history.escalation(notification)
+        XCTAssertEqual(parsedID,notificationID.lowercased())
+        XCTAssertEqual(history.items.count,1)
+        XCTAssertTrue(try XCTUnwrap(history.items.first).isPushNotification)
+        let restored = ChatGatewayHistory(file:file)
+        XCTAssertTrue(try XCTUnwrap(restored.items.first).isPushNotification)
+        XCTAssertEqual(restored.items.count,1)
+    }
+
     func testReportAndOwnerAreDistinguished() throws {
         let report = try ChatGatewayItem(wire: [
             "id": "report:aaa", "kind": "report",
