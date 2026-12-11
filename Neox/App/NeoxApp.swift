@@ -75,17 +75,10 @@ struct NeoxApp: App {
                     if notification.object as? Bool == true { selectedTab = .chat }
                     Task { await chatStore.syncEscalations(from: savedMaster) }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .neoOrchestratorAPNsNotification)) { note in
-                    if let token = note.object as? String {
-                        chatStore.recordOrchestratorAPNs(token)
-                        if note.userInfo?["tapped"] as? Bool == true { selectedTab = .chat }
-                    }
-                }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     while !Task.isCancelled {
                         await chatStore.syncEscalations(from: savedMaster)
-                        await MarkcutReviewNotificationDelegate.recoverDeliveredOrchestratorNotifications()
                         do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     }
                 }

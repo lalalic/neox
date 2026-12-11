@@ -50,6 +50,9 @@ struct ChatGatewayItem: Identifiable, Equatable {
         kind == "report" && (id.hasPrefix("escalation:") || source == "apns")
     }
 
+    /// Presentation-only marker; never mutate the original message payload.
+    var displayText: String { isPushNotification ? "🔔 " + text : text }
+
     var dateLabel: String { smartDateLabel() }
 
     func smartDateLabel(relativeTo now: Date = Date(), calendar: Calendar = .current,
@@ -121,13 +124,6 @@ final class ChatGatewayStore: ObservableObject {
         clearedAt = preferences.object(forKey: Self.historyClearKey) as? Date
         queued = outbox.messages
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-neo-apns-icon-ui-fixture") {
-            items = [try! ChatGatewayItem(wire: [
-                "id":"report:apns-test-fixture", "kind":"report", "source":"apns",
-                "text":"APNs notification icon visual test", "level":"info",
-                "at":ISO8601DateFormatter().string(from:Date()),
-            ])]
-        }
         if ProcessInfo.processInfo.arguments.contains("-neo-chat-rich-fixture") {
             let hash = String(repeating: "a", count: 64)
             let sample = """
@@ -194,17 +190,6 @@ final class ChatGatewayStore: ObservableObject {
             guard let requestIDs = response["requestIds"] as? [String], requestIDs.count <= 10_000 else { return }
             if try history.markServerAcceptedAPNs(requestIDs) > 0 { items = history.items }
         } catch { /* Keep the transcript intact on an unavailable endpoint. */ }
-    }
-
-    /// Mark a report after an actual native Sol APNs delivery. If the push
-    /// arrives before its SSE reply, the history retains only the short opaque
-    /// notification ID and matches it later; never duplicates a chat bubble.
-    func recordOrchestratorAPNs(_ token: String) {
-        do {
-            if try history.markOrchestratorAPNs(token) { items = history.items }
-        } catch {
-            // Keep the original chat transcript; foreground recovery retries.
-        }
     }
 
     func syncEscalations(from master: RemoteMCPClient) async {
@@ -888,19 +873,8 @@ struct ChatGatewayView: View {
     private func bubble(_ item: ChatGatewayItem) -> some View {
         HStack(alignment: .top, spacing: 6) {
             if item.kind == "owner" { Spacer(minLength: 55) }
-            if item.isPushNotification {
-                // Outside the bubble accessibility container so the APNs
-                // source icon remains an independently discoverable element.
-                Image(systemName: "bell.badge.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .padding(.top, 10)
-                    .accessibilityLabel("APNs notification")
-                    .accessibilityIdentifier("neoChatPushNotificationIcon")
-            }
             VStack(alignment: .leading, spacing: 6) {
-                ChatMessageRichContent(text: item.text) { hash in
+                ChatMessageRichContent(text: item.displayText) { hash in
                     selectedMarkcut = ChatMarkcutReference(hash: hash)
                 }
                 if let job = item.jobID, !job.isEmpty {

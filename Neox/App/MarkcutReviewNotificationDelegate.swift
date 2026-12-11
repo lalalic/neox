@@ -3,7 +3,6 @@
 
 extension Notification.Name {
     static let neoEscalationNotification = Notification.Name("neoEscalationNotification")
-    static let neoOrchestratorAPNsNotification = Notification.Name("neoOrchestratorAPNsNotification")
     static let markcutReviewNotificationTapped = Notification.Name("markcutReviewNotificationTapped")
 }
 
@@ -18,7 +17,6 @@ final class MarkcutReviewNotificationDelegate: NSObject, UIApplicationDelegate, 
                 .requestAuthorization(options: [.alert, .badge, .sound])
             application.registerForRemoteNotifications()
             await ReviewPushCoordinator.shared.recoverDeliveredNotifications()
-            await Self.recoverDeliveredOrchestratorNotifications()
         }
         return true
     }
@@ -45,52 +43,13 @@ final class MarkcutReviewNotificationDelegate: NSObject, UIApplicationDelegate, 
                 NotificationCenter.default.post(name: .neoEscalationNotification, object: false)
             }
         }
-        if let id = Self.orchestratorNotificationID(notification.request.content.userInfo) {
-            await Self.postOrchestratorAPNs(id, tapped: false)
-        }
         return [.banner, .sound]
     }
 
-    nonisolated static func isEscalation(_ info: [AnyHashable: Any]) -> Bool {
+    static func isEscalation(_ info: [AnyHashable: Any]) -> Bool {
         guard let raw = info["escalationId"] as? String, let id = UUID(uuidString: raw),
               let notification = info["neoNotificationId"] as? String else { return false }
         return UUID(uuidString: notification) == id
-    }
-
-    /// Regular Models push payload carries a short SHA256 request digest.
-    /// An escalation uses a UUID and is handled by the durable escalation
-    /// inbox; Review push UUIDs remain exclusive to the Review tab.
-    nonisolated static func orchestratorNotificationID(_ info: [AnyHashable: Any]) -> String? {
-        guard !isEscalation(info), info["neoReviewRequestId"] == nil,
-              let token = info["neoNotificationId"] as? String else { return nil }
-        let normalized = token.lowercased()
-        guard normalized.utf8.count == 16,
-              normalized.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 || $0 >= 97 && $0 <= 102 }) else { return nil }
-        return normalized
-    }
-
-    @MainActor
-    private static func postOrchestratorAPNs(_ token: String, tapped: Bool) {
-        NotificationCenter.default.post(name: .neoOrchestratorAPNsNotification,
-            object: token, userInfo: ["tapped": tapped])
-    }
-
-    /// Apple may launch us from the icon rather than by tapping an APNs alert.
-    /// Reconcile retained notifications without assuming they are all chat.
-    static func recoverDeliveredOrchestratorNotifications() async {
-        // Transfer only Sendable opaque IDs across the notification callback.
-        // UNNotification objects and payload dictionaries are not Sendable.
-        let tokens: [String] = await withCheckedContinuation { continuation in
-            UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
-                let ids = notifications.compactMap {
-                    orchestratorNotificationID($0.request.content.userInfo)
-                }
-                continuation.resume(returning: ids)
-            }
-        }
-        for id in tokens {
-            await postOrchestratorAPNs(id, tapped: false)
-        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -100,10 +59,6 @@ final class MarkcutReviewNotificationDelegate: NSObject, UIApplicationDelegate, 
             await MainActor.run {
                 NotificationCenter.default.post(name: .neoEscalationNotification, object: true)
             }
-            return
-        }
-        if let id = Self.orchestratorNotificationID(info) {
-            await Self.postOrchestratorAPNs(id, tapped: true)
             return
         }
         let remote = ReviewPushCoordinator.reviewRequestID(info)
