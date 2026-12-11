@@ -5,6 +5,7 @@ import AppKit
 final class NeoSpriteController {
     static let enabledKey = "NeoSpriteEnabled"
     static let roamingKey = "NeoSpriteRoamingEnabled"
+    static let screenTargetsKey = "NeoSpriteScreenTargetsEnabled"
     private static let positionXKey = "NeoSpritePositionX"
     private static let positionYKey = "NeoSpritePositionY"
     private static let panelSize = NSSize(width: 176, height: 196)
@@ -26,7 +27,18 @@ final class NeoSpriteController {
     private var jevPose: NeoSpritePose?
     private var jevMood: NeoSpriteMood?
     private var jevUpdated = Date.distantPast
+    private var jevDestination: NSPoint?
+    private var jevArrivalPose: NeoSpritePose?
+    private var jevDestinationIsControl = false
+    private var jevDestinationPID: Int32?
+    private var jevDestinationExpires = Date.distantPast
+    private var jevDestinationVisible: NSRect?
+    private var jevChromeTabToken: CFHashCode?
+    private var jevChromeTabPID: Int32?
+    private var jevChromeTabCheckedAt = Date.distantPast
+    private var jevChromeTabCheckTask: Task<Void, Never>?
     private(set) var isRoamingEnabled: Bool
+    private(set) var isScreenTargetsEnabled: Bool
     private var panel: NSPanel?
     private var renderer: NeoSpriteRenderer?
     private var observers: [NSObjectProtocol] = []
@@ -40,12 +52,16 @@ final class NeoSpriteController {
         self.onOpenSetup = onOpenSetup
         self.onListen = onListen
         self.onOpenVoice = onOpenVoice
-        UserDefaults.standard.register(defaults: [Self.enabledKey: true, Self.roamingKey: true])
+        UserDefaults.standard.register(defaults: [Self.enabledKey: true,
+                                                   Self.roamingKey: true,
+                                                   Self.screenTargetsKey: true])
         isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
         if #available(macOS 14.0, *) {
             isRoamingEnabled = UserDefaults.standard.bool(forKey: Self.roamingKey)
+            isScreenTargetsEnabled = UserDefaults.standard.bool(forKey: Self.screenTargetsKey)
         } else {
             isRoamingEnabled = false
+            isScreenTargetsEnabled = false
         }
     }
 
@@ -94,6 +110,8 @@ final class NeoSpriteController {
     func stop() {
         jevTask?.cancel()
         jevTask = nil
+        jevChromeTabCheckTask?.cancel()
+        jevChromeTabCheckTask = nil
         orchestratorEventsTask?.cancel()
         orchestratorEventsTask = nil
         motionTimer?.invalidate()
@@ -123,7 +141,17 @@ final class NeoSpriteController {
         pauseMovementUntil = .distantPast
         lastMotionTick = Date()
         motion.resetRoute()
+        clearJevDestination()
         renderActivity()
+    }
+
+    func setScreenTargetsEnabled(_ enabled: Bool) {
+        guard #available(macOS 14.0, *) else { return }
+        isScreenTargetsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.screenTargetsKey)
+        jevTask?.cancel()
+        clearJevDestination()
+        jevUpdated = .distantPast
     }
 
     func resetPosition() {
@@ -131,6 +159,7 @@ final class NeoSpriteController {
         UserDefaults.standard.removeObject(forKey: Self.positionYKey)
         guard let panel else { return }
         motion.resetRoute()
+        clearJevDestination()
         panel.setFrameOrigin(Self.defaultPosition())
     }
 
@@ -198,10 +227,13 @@ final class NeoSpriteController {
             // The owner, not the route engine, controls position while dragging.
             self?.pauseMovementUntil = .distantFuture
             self?.motion.resetRoute()
+            self?.jevTask?.cancel()
+            self?.clearJevDestination()
         }
         robot.onDragFinished = { [weak self] in
             self?.persistPosition()
             self?.motion.resetRoute()
+            self?.clearJevDestination()
             self?.pauseMovementUntil = Date().addingTimeInterval(20)
         }
         robot.onRightClick = { [weak self, weak robot] event in
@@ -223,6 +255,7 @@ final class NeoSpriteController {
             jevTask?.cancel()
             jevPose = nil
             jevMood = nil
+            clearJevDestination()
             renderer?.apply(snapshot.mood)
             chooseGesture(for: snapshot.mood)
         }
@@ -252,9 +285,12 @@ final class NeoSpriteController {
         let roaming = NSMenuItem(title: "Autonomous Roaming", action: #selector(toggleRoamingFromSprite), keyEquivalent: "")
         roaming.state = isRoamingEnabled ? .on : .off
         if #unavailable(macOS 14.0) { roaming.isEnabled = false; listenItem.isEnabled = false }
+        let targets = NSMenuItem(title: "Screen-Aware Targets", action: #selector(toggleScreenTargetsFromSprite), keyEquivalent: "")
+        targets.state = isScreenTargetsEnabled ? .on : .off
+        if #unavailable(macOS 14.0) { targets.isEnabled = false }
         let reset = NSMenuItem(title: "Reset Sprite Position", action: #selector(resetFromSprite), keyEquivalent: "")
         let hide = NSMenuItem(title: "Hide Neo Sprite", action: #selector(hideFromSprite), keyEquivalent: "")
-        for item in [voiceItem, listenItem, roaming, open, reset, hide] { item.target = self; menu.addItem(item) }
+        for item in [voiceItem, listenItem, roaming, targets, open, reset, hide] { item.target = self; menu.addItem(item) }
         return menu
     }
 
@@ -266,22 +302,76 @@ final class NeoSpriteController {
         } else { onListen() }
     }
     @objc private func toggleRoamingFromSprite() { setRoamingEnabled(!isRoamingEnabled) }
+    @objc private func toggleScreenTargetsFromSprite() { setScreenTargetsEnabled(!isScreenTargetsEnabled) }
     @objc private func resetFromSprite() { resetPosition() }
     @objc private func hideFromSprite() { setEnabled(false) }
 
+    private func clearJevDestination() {
+        jevDestination = nil
+        jevArrivalPose = nil
+        jevDestinationIsControl = false
+        jevDestinationPID = nil
+        jevDestinationExpires = .distantPast
+        jevDestinationVisible = nil
+        jevChromeTabToken = nil
+        jevChromeTabPID = nil
+        jevChromeTabCheckedAt = .distantPast
+        jevChromeTabCheckTask?.cancel()
+        jevChromeTabCheckTask = nil
+    }
+
     private func chooseGesture(for mood: NeoSpriteMood) {
         guard #available(macOS 14.0, *), isEnabled,
-              Date().timeIntervalSince(jevUpdated) >= 8 else { return }
+              Date().timeIntervalSince(jevUpdated) >= 8,
+              let panel,
+              let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) else { return }
+        jevTask?.cancel()
         jevUpdated = Date()
         let fallback = currentPose()
+        // Owner can disable reading foreground accessibility elements without
+        // disabling harmless screen-region positions or Jev gestures.
+        let candidatePID = isRoamingEnabled && isScreenTargetsEnabled
+            ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        let visible = screen.visibleFrame
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
         jevTask = Task { @MainActor [weak self] in
-            let choice = await NeoSpriteJev().choose(mood: mood, prior: fallback)
+            let context = await NeoSpriteScreenContext.gather(frontmostPID: candidatePID,
+                                                                visible: visible, primaryTop: primaryTop)
+            guard !Task.isCancelled else { return }
+            let decision = await NeoSpriteJev().choose(mood: mood, prior: fallback, context: context)
             guard let self, !Task.isCancelled, self.isEnabled,
-                  self.activity.snapshot.mood == mood else { return }
-            // Missing network/key/low-confidence decisions revert to native
-            // behavior; stale gestures do not remain stuck indefinitely.
-            self.jevPose = choice
-            self.jevMood = choice == nil ? nil : mood
+                  self.activity.snapshot.mood == mood,
+                  let currentPanel = self.panel,
+                  NSScreen.screens.contains(where: { $0.visibleFrame == visible && $0.frame.intersects(currentPanel.frame) }) else { return }
+            self.jevPose = decision?.pose
+            self.jevMood = decision == nil ? nil : mood
+            self.clearJevDestination()
+            if self.isRoamingEnabled, let id = decision?.targetID,
+               let target = context.targets.first(where: { $0.id == id }) {
+                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if target.category.hasPrefix("web-") {
+                    guard let pid = context.appPID, frontPID == pid,
+                          let token = context.chromeTabToken else { return }
+                    let currentToken = await Task.detached(priority: .utility) {
+                        NeoSpriteScreenContext.activeChromeTabToken(pid: pid, visible: visible,
+                                                                    primaryTop: primaryTop)
+                    }.value
+                    guard !Task.isCancelled, currentToken == token else { return }
+                    self.jevChromeTabToken = token
+                    self.jevChromeTabPID = pid
+                    self.jevChromeTabCheckedAt = Date()
+                }
+                if let point = context.destination(for: id, from: currentPanel.frame.origin,
+                                                   sprite: currentPanel.frame.size,
+                                                   currentPID: frontPID) {
+                    self.jevDestination = point
+                    self.jevArrivalPose = decision?.arrival ?? .observe
+                    self.jevDestinationIsControl = target.kind == .control
+                    self.jevDestinationPID = context.appPID
+                    self.jevDestinationVisible = visible
+                    self.jevDestinationExpires = Date().addingTimeInterval(20)
+                }
+            }
         }
     }
 
@@ -314,13 +404,53 @@ final class NeoSpriteController {
             chooseGesture(for: .idle)
         }
         let pose = currentPose()
-        renderer.setPose(pose)
+        if jevDestination != nil,
+           (now >= jevDestinationExpires ||
+            (jevDestinationIsControl && NSWorkspace.shared.frontmostApplication?.processIdentifier != jevDestinationPID) ||
+            !NSScreen.screens.contains(where: { $0.visibleFrame == jevDestinationVisible && $0.frame.intersects(panel.frame) })) {
+            clearJevDestination()
+        }
+        if #available(macOS 14.0, *), let token = jevChromeTabToken,
+           let pid = jevChromeTabPID,
+           jevChromeTabCheckTask == nil,
+           now.timeIntervalSince(jevChromeTabCheckedAt) >= 1.5 {
+            jevChromeTabCheckedAt = now
+            let currentVisible = jevDestinationVisible ?? NSRect.zero
+            let top = NSScreen.screens.first?.frame.maxY ?? currentVisible.maxY
+            jevChromeTabCheckTask = Task { @MainActor [weak self] in
+                let current = await Task.detached(priority: .utility) {
+                    NeoSpriteScreenContext.activeChromeTabToken(pid: pid,
+                                                                visible: currentVisible,
+                                                                primaryTop: top)
+                }.value
+                guard let self else { return }
+                self.jevChromeTabCheckTask = nil
+                if !Task.isCancelled, self.jevChromeTabToken == token, current != token {
+                    self.clearJevDestination()
+                }
+            }
+        }
+        let destination = isRoamingEnabled ? jevDestination : nil
+        let movingToDestination = destination.map { hypot($0.x - panel.frame.origin.x,
+                                                           $0.y - panel.frame.origin.y) > 3 } ?? false
+        // First move, then settle into a real pose beside the object. The
+        // arrival pose does not modify other apps or click their controls.
+        if pose == .speaking || pose == .listening {
+            renderer.setPose(pose)
+        } else if movingToDestination {
+            renderer.setPose(.glide)
+        } else if destination != nil {
+            renderer.setPose(jevArrivalPose ?? .observe)
+        } else {
+            renderer.setPose(pose)
+        }
+        if destination != nil && !movingToDestination { return }
         guard isRoamingEnabled, now >= pauseMovementUntil,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) else { return }
         let next = motion.advance(position: panel.frame.origin, size: panel.frame.size,
                                   visible: screen.visibleFrame, cursor: NSEvent.mouseLocation,
-                                  seconds: elapsed, pose: pose)
+                                  seconds: elapsed, pose: pose, destination: destination)
         if next != panel.frame.origin { panel.setFrameOrigin(next) }
     }
 
@@ -357,6 +487,8 @@ final class NeoSpriteController {
     private func restoreVisiblePosition() {
         guard let panel else { return }
         panel.setFrameOrigin(Self.clampedPosition(panel.frame.origin))
+        clearJevDestination()
+        motion.resetRoute()
         persistPosition()
     }
 }

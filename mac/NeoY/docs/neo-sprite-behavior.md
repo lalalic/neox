@@ -37,6 +37,24 @@ Architecture Lens. It does not establish a new agent or mission runtime.
   executor: it chooses from 12 approved gesture names based on non-sensitive
   mood labels; no transcript, window coordinates or cursor data leaves the Mac.
   It is rate-limited and has deterministic offline/low-confidence fallback.
+- With owner-enabled Screen-Aware Targets and existing OS AX permission,
+  Neo reads a bounded, read-only Accessibility subtree of the foreground
+  window. For the active Chrome Tab, it searches for the currently visible
+  `AXWebArea`, then scans a bounded subset of its controls (no other tabs).
+  Only generic control type, approximate nine-grid position, and an ephemeral
+  `e0`/`c0` style ID can be sent to Jev; no labels, titles, URLs, text values,
+  screenshots, contents or exact coordinates leave the Mac.
+- Jev returns three independent choices: `gesture`, `destination`, and
+  `arrival`. Arrival includes **sit beside object**, observe, peek, wave,
+  hover or stand. Native motion moves to a nearby clear position and settles
+  into that physical pose without clicking, typing or manipulating UI.
+- The browser tab's local AXWebArea identity is periodically rechecked while
+  approaching a web control. A changed tab, app, screen or expired target
+  cancels the route; no stale targets are replayed. No background-tab crawl.
+- If Accessibility permission or a renderer AXWebArea is unavailable, or Jev
+  fails, Sprite still roams with local screen-region/navigation fallback.
+- A right-click toggle disables foreground AX collection without disabling
+  Sprite's ordinary non-interruptive movement or voice.
 - Real local MCP tool lifecycle and capture-tour events drive working,
   recovery, attention, celebration, and idle states. Voice capture and playback
   override locomotion so the companion stays still for conversation.
@@ -48,7 +66,12 @@ Architecture Lens. It does not establish a new agent or mission runtime.
 
 ## Acceptance
 
-- Exercise 500 rapid pose/mood changes without cumulative model drift.
+- Exercise 500 rapid pose/mood changes (including sit, peek, observe) without
+  cumulative model position or scale drift.
+- Verify that a generic control role in the active Chrome page maps to a
+  temporary ID, that Jev can choose it and an arrival pose, and that the
+  local planner never covers the element. Confirm invalid IDs, expired targets,
+  application changes, and page identity changes invalidate the route.
 - Simulate thousands of roaming steps: all desktop quadrants, vertical and
   diagonal displacement, smooth bounded orbits, cursor avoidance and holds,
   speed caps, and no motion during speaking/listening.

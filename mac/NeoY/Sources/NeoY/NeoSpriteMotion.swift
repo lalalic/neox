@@ -2,9 +2,9 @@ import AppKit
 
 /// Jev supplies a bounded *gesture*, not coordinates, permissions or tool calls.
 /// The local Mac owns route planning, cursor avoidance and display geometry.
-enum NeoSpritePose: Equatable {
+enum NeoSpritePose: Equatable, Sendable {
     case idle, walk, run, jump, working, listening, speaking, recovering
-    case glide, orbit, hover, wave, twirl
+    case glide, orbit, hover, wave, twirl, sit, observe, peek
 }
 
 struct NeoSpriteMotion {
@@ -32,7 +32,7 @@ struct NeoSpriteMotion {
 
     mutating func advance(position: NSPoint, size: NSSize, visible: NSRect,
                           cursor: NSPoint, seconds: TimeInterval,
-                          pose: NeoSpritePose) -> NSPoint {
+                          pose: NeoSpritePose, destination: NSPoint? = nil) -> NSPoint {
         let minX = visible.minX + 12
         let maxX = max(minX, visible.maxX - size.width - 12)
         let minY = visible.minY + 12
@@ -41,6 +41,24 @@ struct NeoSpriteMotion {
             NSPoint(x: min(max(p.x, minX), maxX), y: min(max(p.y, minY), maxY))
         }
         let current = bounded(position)
+        // A chosen screen element/region is a temporary local destination.
+        // The model cannot place the window outside the screen, chase the
+        // pointer, or move it during spoken conversation.
+        if let destination, pose != .speaking && pose != .listening {
+            let target = bounded(destination)
+            let distance = hypot(target.x - current.x, target.y - current.y)
+            guard distance > 2 else { return current }
+            let speed: CGFloat = pose == .run ? 175 :
+                (pose == .glide || pose == .orbit ? 115 : 85)
+            let limit = speed * CGFloat(min(max(seconds, 0), 0.15))
+            guard limit > 0 else { return current }
+            if NSRect(origin: current, size: size).contains(cursor) { return current }
+            let next = bounded(approach(current, target: target, limit: limit))
+            if NSRect(origin: next, size: size).insetBy(dx: -34, dy: -30).contains(cursor) {
+                return current
+            }
+            return next
+        }
         if pose != previousPose || visible != previousVisible {
             waypoint = nil
             orbitAnchor = nil

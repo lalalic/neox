@@ -42,7 +42,16 @@ struct NeoSpriteJev: Sendable {
         }
     }
 
-    static func parseChoice(_ data: Data, mood: NeoSpriteMood) -> NeoSpritePose? {
+    struct Decision: Sendable {
+        let pose: NeoSpritePose
+        /// A snapshot-local candidate ID, never a provider-supplied coordinate.
+        let targetID: String?
+        /// Post-arrival action near the chosen UI object; never interacts with it.
+        let arrival: NeoSpritePose?
+    }
+
+    static func parseDecision(_ data: Data, mood: NeoSpriteMood,
+                              context: NeoSpriteScreenContext) -> Decision? {
         guard data.count <= 8192,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let answers = root["answers"] as? [String: Any],
@@ -50,41 +59,94 @@ struct NeoSpriteJev: Sendable {
               gesture["type"] as? String == "choice",
               let choice = gesture["choice"] as? String,
               let confidence = gesture["confidence"] as? Double,
-              confidence >= 0.3, confidence <= 1 else { return nil }
-        return allowed(mood)[choice]
+              confidence >= 0.3, confidence <= 1,
+              let pose = allowed(mood)[choice] else { return nil }
+        var targetID: String?
+        if let answer = answers["destination"] as? [String: Any],
+           answer["type"] as? String == "choice",
+           let id = answer["choice"] as? String,
+           let likelihood = answer["confidence"] as? Double,
+           likelihood >= 0.3, likelihood <= 1,
+           context.choices[id] != nil && id != "wander" {
+            targetID = id
+        }
+        var arrival: NeoSpritePose?
+        if targetID != nil, let answer = answers["arrival"] as? [String: Any],
+           answer["type"] as? String == "choice",
+           let choice = answer["choice"] as? String,
+           let likelihood = answer["confidence"] as? Double,
+           (0.3...1.0).contains(likelihood) {
+            arrival = Self.arrivals[choice]
+        }
+        if targetID != nil, arrival == nil { arrival = .observe }
+        return Decision(pose: pose, targetID: targetID, arrival: arrival)
     }
 
-    func choose(mood: NeoSpriteMood, prior: NeoSpritePose) async -> NeoSpritePose? {
+    /// Compatibility helper for existing gesture-only tests.
+    static func parseChoice(_ data: Data, mood: NeoSpriteMood) -> NeoSpritePose? {
+        parseDecision(data, mood: mood,
+                      context: .regions(visible: CGRect(x: 0, y: 0, width: 1280, height: 800)))?.pose
+    }
+
+    static let arrivals: [String: NeoSpritePose] = [
+        "sit": .sit, "observe": .observe, "peek": .peek,
+        "wave": .wave, "hover": .hover, "stand": .idle
+    ]
+
+    static func requestBody(mood: NeoSpriteMood, prior: NeoSpritePose,
+                            context: NeoSpriteScreenContext) -> [String: Any] {
+        let descriptions: [String: String] = [
+            "stroll": "Wander gently in two dimensions around the desktop",
+            "rest": "Rest quietly and blink to avoid distraction",
+            "focus": "Move hands slowly to show focused attention",
+            "pace": "Pace gently while recovering",
+            "jump": "Jump briefly in celebration",
+            "celebrate": "Do a short excited run",
+            "approach": "Move quickly and safely to a chosen nearby area",
+            "signal": "Wave hands to signal attention needed",
+            "glide": "Glide diagonally or vertically through the desktop",
+            "orbit": "Trace a local elliptical route",
+            "hover": "Hover quietly at a chosen location",
+            "twirl": "Twirl once in celebration"
+        ]
+        let gestures = Self.allowed(mood).keys.reduce(into: [String: String]()) {
+            $0[$1] = descriptions[$1] ?? ""
+        }
+        return [
+            "model": Self.model,
+            "state": ["operation_state": Self.moodLabel(mood),
+                      "previous_gesture": String(describing: prior),
+                      "character": "small non-interruptive desktop robot",
+                      "surface": "foreground UI: categorical roles and approximate regions only"],
+            "questions": [
+                "gesture": ["type": "choice",
+                    "instructions": "Choose a safe expressive gesture; do not operate apps or obstruct the owner.",
+                    "criteria": gestures],
+                "destination": ["type": "choice",
+                    "instructions": "Choose one safe screen region or visible foreground control to approach without clicking, typing, or covering it. Wander if distracting.",
+                    "criteria": context.choices],
+                "arrival": ["type": "choice",
+                    "instructions": "Once next to the chosen object, decide how the character quietly reacts. Sitting or peeking beside a visible object is encouraged when appropriate. No clicking or typing.",
+                    "criteria": [
+                        "sit": "Sit down comfortably beside the chosen object",
+                        "observe": "Stand and look toward the object with curiosity",
+                        "peek": "Lean and peek around the object",
+                        "wave": "Wave hello near the object",
+                        "hover": "Hover quietly beside the object",
+                        "stand": "Stand calmly next to the object"
+                    ]]
+            ]
+        ]
+    }
+
+    func choose(mood: NeoSpriteMood, prior: NeoSpritePose,
+                context: NeoSpriteScreenContext) async -> Decision? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: keyFile.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0,
               let key = try? String(contentsOf: keyFile, encoding: .utf8)
                   .trimmingCharacters(in: .whitespacesAndNewlines), key.count >= 16 else { return nil }
-        let descriptions: [String: String] = [
-            "stroll": "Wander smoothly in every direction across the visible desktop",
-            "rest": "Rest quietly and blink to avoid distraction",
-            "focus": "Move hands slowly to show focused attention",
-            "pace": "Move carefully in two dimensions while recovering",
-            "jump": "Jump briefly in celebration",
-            "celebrate": "Run excitedly along a two-dimensional route",
-            "approach": "Move briskly across the desktop without chasing the pointer",
-            "signal": "Wave hands to signal attention needed",
-            "glide": "Float freely diagonally or vertically around the visible screen",
-            "orbit": "Trace a small smooth elliptical path in two dimensions",
-            "hover": "Stay in place while gently floating and observing",
-            "twirl": "Rotate once in celebration without leaving the screen"
-        ]
-        let criteria = Self.allowed(mood).mapValues { _ in "" }.keys.reduce(into: [String: String]()) {
-            $0[$1] = descriptions[$1] ?? ""
-        }
-        let body: [String: Any] = [
-            "model": Self.model,
-            "state": ["operation_state": Self.moodLabel(mood), "previous_gesture": String(describing: prior),
-                      "character": "small non-interruptive Mac desktop robot"],
-            "questions": ["gesture": ["type": "choice",
-                "instructions": "Choose a safe, expressive reaction to this state. Avoid distracting the owner.",
-                "criteria": criteria]]
-        ]
+        let body = Self.requestBody(mood: mood, prior: prior, context: context)
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -96,7 +158,7 @@ struct NeoSpriteJev: Sendable {
         do {
             let (payload, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-            return Self.parseChoice(payload, mood: mood)
+            return Self.parseDecision(payload, mood: mood, context: context)
         } catch { return nil }
     }
 }

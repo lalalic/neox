@@ -93,6 +93,28 @@ final class NeoSpriteMotionTests: XCTestCase {
         XCTAssertNotEqual(moved, start)
     }
 
+    func testMoveTowardSemanticTargetAndFreezeForSpeaking() {
+        var motion = NeoSpriteMotion()
+        let visible = NSRect(x: 0, y: 0, width: 1400, height: 900)
+        let size = NSSize(width: 176, height: 196)
+        let target = NSPoint(x: 520, y: 580)
+        let start = NSPoint(x: 80, y: 70)
+        let first = motion.advance(position: start, size: size, visible: visible,
+                                   cursor: .zero, seconds: 0.10, pose: .glide, destination: target)
+        XCTAssertGreaterThan(first.x, start.x)
+        XCTAssertGreaterThan(first.y, start.y)
+        let duringSpeech = motion.advance(position: first, size: size, visible: visible,
+                                          cursor: .zero, seconds: 0.10, pose: .speaking, destination: target)
+        XCTAssertEqual(duringSpeech, first)
+        var pos = first
+        for _ in 0..<1200 {
+            pos = motion.advance(position: pos, size: size, visible: visible,
+                                 cursor: .zero, seconds: 0.10, pose: .glide, destination: target)
+        }
+        XCTAssertEqual(pos.x, target.x, accuracy: 2)
+        XCTAssertEqual(pos.y, target.y, accuracy: 2)
+    }
+
     func testRunSpeedFasterThanWalkAndDeltaIsBounded() {
 
         var walking = NeoSpriteMotion(), running = NeoSpriteMotion()

@@ -182,6 +182,7 @@ final class NeoSpriteRenderer: SCNView {
         // Cancelling a relative action mid-flight can leave a permanent offset.
         // Reset the anchor on EVERY state change, not only with Reduce Motion.
         character.position = restPosition
+        character.scale = SCNVector3(1, 1, 1)
         character.eulerAngles = SCNVector3Zero
         head.eulerAngles = SCNVector3Zero
         let glow: NSColor
@@ -219,11 +220,26 @@ final class NeoSpriteRenderer: SCNView {
         mouth?.removeAllActions()
         mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
         head.removeAction(forKey: "pose")
+        head.removeAction(forKey: "observe")
+        head.removeAction(forKey: "peek")
+        head.eulerAngles = SCNVector3Zero
         character.removeAction(forKey: "twirl")
         character.removeAction(forKey: "celebrate")
+        character.removeAction(forKey: "sit")
         character.eulerAngles = SCNVector3Zero
+        character.scale = SCNVector3(1, 1, 1)
         if pose != .jump { character.position = restPosition }
-        guard !reduceMotion else { return }
+        if reduceMotion {
+            // Static, nonanimated accessibility fallback still shows sitting.
+            if pose == .sit {
+                character.position.y = restPosition.y - 0.15
+                character.scale = SCNVector3(0.82, 0.82, 0.82)
+                for (index, leg) in legs.enumerated() {
+                    leg.eulerAngles.z = index == 0 ? 0.65 : -0.65
+                }
+            }
+            return
+        }
 
         if pose == .walk || pose == .run || pose == .recovering {
             let running = pose == .run
@@ -258,6 +274,35 @@ final class NeoSpriteRenderer: SCNView {
                     .rotateTo(x: 0, y: 0, z: -0.70, duration: 0.24)
                 ])), forKey: "wave")
             }
+        }
+        if pose == .sit {
+            character.removeAction(forKey: "float")
+            // Bend the hips, extend little feet and lower the body beside the
+            // object. Keep absolute rest anchors so transitions never drift.
+            character.runAction(.group([
+                .scale(to: 0.82, duration: 0.38),
+                .move(to: SCNVector3(0, restPosition.y - 0.15, 0), duration: 0.38)
+            ]), forKey: "sit")
+            for (index, leg) in legs.enumerated() {
+                leg.runAction(.rotateTo(x: -0.38, y: 0,
+                                        z: index == 0 ? 0.65 : -0.65, duration: 0.36))
+            }
+            for (index, arm) in arms.enumerated() {
+                arm.runAction(.rotateTo(x: 0, y: 0,
+                                        z: index == 0 ? 0.18 : -0.18, duration: 0.36))
+            }
+        }
+        if pose == .observe {
+            head.runAction(.repeatForever(.sequence([
+                .rotateTo(x: 0, y: 0.18, z: -0.11, duration: 0.65),
+                .rotateTo(x: 0, y: -0.11, z: 0.08, duration: 0.75)
+            ])), forKey: "observe")
+        }
+        if pose == .peek {
+            head.runAction(.repeatForever(.sequence([
+                .rotateTo(x: 0, y: -0.22, z: -0.28, duration: 0.43),
+                .rotateTo(x: 0, y: 0.10, z: 0.03, duration: 0.56)
+            ])), forKey: "peek")
         }
         if pose == .twirl {
             // Named action + absolute reset prevents the original sprite drift.

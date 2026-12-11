@@ -52,6 +52,23 @@ poses and movement, without floating text**. Optional OpenRouter Jev 1.14
 chooses one of a small whitelist of gestures from sanitized local state;
 missing/offline credentials fall back to deterministic local animations.
 
+**Screen-aware destinations (macOS 14+):** Right-click the Sprite and toggle
+**Screen-Aware Targets**. Neo reads only the geometry and generic AX roles of
+visible controls in the **frontmost application**, including the **active
+Chrome tab's AXWebArea accessibility subtree** when Chrome exposes it and Neo
+has Accessibility permission. It does not scrape inactive tabs, screenshots,
+page copy, titles, URLs, field contents, passwords or text values. Jev sees a
+short-lived target ID and coarse category/region—not pixels or exact positions.
+It chooses a movement gesture, a nearby element or one of nine screen regions,
+and an **arrival behavior** such as sit, observe, peek, wave or hover. Local
+geometry safely places Neo *beside*, never on top of, a target UI control.
+Target positions expire after 20 seconds, and a Chrome page target is also
+invalidated when the foreground app or active Tab changes. Reading the tab AX
+tree is optional and never enables Chrome accessibility or changes the user's
+foreground focus. Turn the toggle off to retain region-only behavior. Some
+Chrome installations/pages expose no WebArea until Chrome accessibility is
+enabled; Neo falls back to native window controls and screen regions.
+
 Native capability and behavior contract: [Neo Sprite behavior](docs/neo-sprite-behavior.md).
 
 On modern Macs, Neo Sprite can roam freely in **two dimensions across the
