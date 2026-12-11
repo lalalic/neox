@@ -84,6 +84,16 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         let health = UnifiedGatewayRoute.match(method: "GET", path: "/orchestrator-chat/health",
                                                browserAuthorized: false, bearerAuthorized: true)
         XCTAssertEqual(health?.port, 8769)
+        let accepted = UnifiedGatewayRoute.match(method: "GET", path: "/orchestrator-chat/apns",
+            browserAuthorized: false, bearerAuthorized: true)
+        XCTAssertEqual(accepted?.port, 8769)
+        XCTAssertEqual(accepted?.path, "/orchestrator-chat/apns")
+        XCTAssertTrue(accepted?.requiresModelToken == true)
+        XCTAssertFalse(accepted?.streaming == true)
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/orchestrator-chat/apns",
+            browserAuthorized: true, bearerAuthorized: false))
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: "/orchestrator-chat/apns",
+            browserAuthorized: false, bearerAuthorized: true))
         XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/orchestrator-chat/health",
                                                 browserAuthorized: true, bearerAuthorized: false))
         let dashboard = UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/", browserAuthorized: true, bearerAuthorized: false)

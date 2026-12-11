@@ -13,6 +13,7 @@ struct ChatGatewayItem: Identifiable, Equatable {
     let level: String?
     let jobID: String?
     let repository: String?
+    let source: String?
 
     init(wire: [String: Any]) throws {
         guard let id = wire["id"] as? String, !id.isEmpty,
@@ -30,6 +31,7 @@ struct ChatGatewayItem: Identifiable, Equatable {
         self.level = wire["level"] as? String
         self.jobID = wire["jobId"] as? String
         self.repository = wire["repository"] as? String
+        self.source = wire["source"] as? String
     }
 
     var title: String {
@@ -40,11 +42,13 @@ struct ChatGatewayItem: Identifiable, Equatable {
         }
     }
 
-    /// Mirrored Master escalation notices represent the APNs notification
-    /// stream. Ordinary Sol replies, task receipts and user turns do not.
-    /// Notification arrival is not guaranteed: this remains true when the
-    /// phone recovers the notice from the durable Master inbox after wake.
-    var isPushNotification: Bool { kind == "report" && id.hasPrefix("escalation:") }
+    /// This is a *source* indicator, not a severity or delivery-status marker.
+    /// Escalation inbox notices have a durable escalation ID; native Sol replies
+    /// are tagged only when their matching 16-hex APNs notification ID was
+    /// actually received/recovered on this phone. Regular replies are unmarked.
+    var isPushNotification: Bool {
+        kind == "report" && (id.hasPrefix("escalation:") || source == "apns")
+    }
 
     var dateLabel: String { smartDateLabel() }
 
@@ -117,6 +121,13 @@ final class ChatGatewayStore: ObservableObject {
         clearedAt = preferences.object(forKey: Self.historyClearKey) as? Date
         queued = outbox.messages
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-neo-apns-icon-ui-fixture") {
+            items = [try! ChatGatewayItem(wire: [
+                "id":"report:apns-test-fixture", "kind":"report", "source":"apns",
+                "text":"APNs notification icon visual test", "level":"info",
+                "at":ISO8601DateFormatter().string(from:Date()),
+            ])]
+        }
         if ProcessInfo.processInfo.arguments.contains("-neo-chat-rich-fixture") {
             let hash = String(repeating: "a", count: 64)
             let sample = """
@@ -171,6 +182,28 @@ final class ChatGatewayStore: ObservableObject {
         return (items + local).filter(isVisibleSinceClear).sorted { left, right in
             if left.at == right.at { return left.id < right.id }
             return left.at < right.at
+        }
+    }
+
+    /// Backfill verified APNs-origin reports independently from SSE/ACK. The
+    /// sender confirms its Apple APNs submission asynchronously; the initial
+    /// SSE completion event often arrives before that receipt exists.
+    private func syncVerifiedAPNs(using rest: UnifiedGatewayREST) async {
+        do {
+            let response = try await rest.json("GET", path: "/orchestrator-chat/apns")
+            guard let requestIDs = response["requestIds"] as? [String], requestIDs.count <= 10_000 else { return }
+            if try history.markServerAcceptedAPNs(requestIDs) > 0 { items = history.items }
+        } catch { /* Keep the transcript intact on an unavailable endpoint. */ }
+    }
+
+    /// Mark a report after an actual native Sol APNs delivery. If the push
+    /// arrives before its SSE reply, the history retains only the short opaque
+    /// notification ID and matches it later; never duplicates a chat bubble.
+    func recordOrchestratorAPNs(_ token: String) {
+        do {
+            if try history.markOrchestratorAPNs(token) { items = history.items }
+        } catch {
+            // Keep the original chat transcript; foreground recovery retries.
         }
     }
 
@@ -255,6 +288,7 @@ final class ChatGatewayStore: ObservableObject {
                 throw GatewayRESTError.invalidResponse
             }
             unifiedAvailable = true
+            await syncVerifiedAPNs(using: rest)
             try await reconcileUnifiedPending(pending, rest: rest)
             try await flushUnified(using: rest)
             let key = unifiedCursorKey(for: master.endpoint)
@@ -272,6 +306,7 @@ final class ChatGatewayStore: ObservableObject {
                         let fresh = try await rest.json("GET", path: "/orchestrator-chat/pending")
                         guard let waiting = fresh["pending"] as? [[String: Any]] else { continue }
                         try await self.reconcileUnifiedPending(waiting, rest: rest)
+                        await self.syncVerifiedAPNs(using: rest)
                     } catch {
                         // Keep the SSE listener alive. Temporary network errors
                         // are retried by the next four-second reconciliation.

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// The iPhone owns the display transcript. The Neo Models outbox stores only
 /// pending operational request state, never a server-side chat_feed history.
@@ -7,6 +8,9 @@ final class ChatGatewayHistory {
     private struct Snapshot: Codable {
         var importedLegacy: Bool
         var items: [Record]
+        // Only 16-hex transport IDs, no push payloads, personal text, or tokens.
+        // Optional to decode the existing v1 chat histories without migration.
+        var pendingOrchestratorAPNs: [String]? = nil
     }
     private struct Record: Codable {
         var id: String
@@ -17,6 +21,7 @@ final class ChatGatewayHistory {
         var level: String?
         var jobID: String?
         var repository: String?
+        var source: String?
         var jobId: String? { jobID }
         var wire: [String: Any] {
             var result: [String: Any] = ["id":id,"kind":kind,"text":text,"at":at]
@@ -24,11 +29,12 @@ final class ChatGatewayHistory {
             if let level {result["level"]=level}
             if let jobID {result["jobId"]=jobID}
             if let repository {result["repository"]=repository}
+            if let source {result["source"]=source}
             return result
         }
         init(_ item: ChatGatewayItem) {
             id=item.id;kind=item.kind;text=item.text;at=item.at;status=item.status
-            level=item.level;jobID=item.jobID;repository=item.repository
+            level=item.level;jobID=item.jobID;repository=item.repository;source=item.source
         }
     }
     private let file: URL
@@ -49,9 +55,91 @@ final class ChatGatewayHistory {
         try data.write(to:file,options:[.atomic,.completeFileProtectionUnlessOpen])
         try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:file.path)
     }
+    private static func notificationID(forRequestID requestID: String) -> String {
+        let bytes = SHA256.hash(data: Data("orchestrator:\(requestID)".utf8))
+        return bytes.map { String(format: "%02x", $0) }.joined().prefix(16).description
+    }
+
+    /// Records only a notification that is cryptographically correlated to a
+    /// known Sol request. Unmatched IDs are bounded and may resolve after SSE.
+    @discardableResult
+    func markOrchestratorAPNs(_ raw: String) throws -> Bool {
+        let id = raw.lowercased()
+        guard id.count == 16, id.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 || $0 >= 97 && $0 <= 102 }) else {
+            return false
+        }
+        let original=state
+        var changed=false
+        var matched=false
+        for index in state.items.indices where state.items[index].kind == "report" {
+            let recordID=state.items[index].id
+            guard recordID.hasPrefix("report:") &&
+                  Self.notificationID(forRequestID:String(recordID.dropFirst("report:".count))) == id else { continue }
+            matched=true
+            if state.items[index].source != "apns" {
+                state.items[index].source="apns"
+                changed=true
+            }
+        }
+        if matched {
+            let before=state.pendingOrchestratorAPNs ?? []
+            let after=before.filter { $0 != id }
+            if after != before { state.pendingOrchestratorAPNs=after;changed=true }
+        } else {
+            var queued=state.pendingOrchestratorAPNs ?? []
+            if !queued.contains(id) {
+                queued.append(id)
+                if queued.count > 128 { queued.removeFirst(queued.count-128) }
+                state.pendingOrchestratorAPNs=queued
+                changed=true
+            }
+        }
+        if changed {
+            do { try persist() }
+            catch { state=original;throw error }
+        }
+        return changed
+    }
+
+    /// A server-verified APNs submission may become visible only after the
+    /// reply was already acknowledged (and cleared from pending/SSE). Mark
+    /// the exact matching phone-owned report without touching its content.
+    /// This must not create chat bubbles or alter the user's clear cutoff.
+    @discardableResult
+    func markServerAcceptedAPNs(_ requestIDs: [String]) throws -> Int {
+        let known = Set(requestIDs.prefix(10_000))
+        guard !known.isEmpty else { return 0 }
+        let original = state
+        var marked = 0
+        for index in state.items.indices {
+            let entry = state.items[index]
+            guard entry.kind == "report", entry.id.hasPrefix("report:") &&
+                  known.contains(String(entry.id.dropFirst("report:".count))) &&
+                  entry.source != "apns" else { continue }
+            state.items[index].source = "apns"
+            marked += 1
+        }
+        guard marked > 0 else { return 0 }
+        do { try persist() } catch { state = original; throw error }
+        return marked
+    }
+
     private func upsert(_ item:ChatGatewayItem) throws {
         let previous = state
-        let record=Record(item)
+        var record=Record(item)
+        // SSE may race with APNs: preserve a previously verified source, and
+        // apply a push that arrived while the reply was still queued.
+        if let old=state.items.first(where:{$0.id==item.id}),old.source == "apns" {
+            record.source="apns"
+        }
+        if record.kind == "report" && record.id.hasPrefix("report:") {
+            let requestID=String(record.id.dropFirst("report:".count))
+            let expected=Self.notificationID(forRequestID:requestID)
+            if state.pendingOrchestratorAPNs?.contains(expected) == true {
+                record.source="apns"
+                state.pendingOrchestratorAPNs?.removeAll(where:{$0==expected})
+            }
+        }
         if let index=state.items.firstIndex(where:{$0.id==item.id}) {state.items[index]=record}
         else {state.items.append(record)}
         do { try persist() }

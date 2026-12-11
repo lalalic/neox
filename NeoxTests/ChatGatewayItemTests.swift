@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import NeoxApp
 
 final class ChatGatewayItemTests: XCTestCase {
@@ -91,6 +92,64 @@ final class ChatGatewayItemTests: XCTestCase {
         let restored = ChatGatewayHistory(file:file)
         XCTAssertTrue(try XCTUnwrap(restored.items.first).isPushNotification)
         XCTAssertEqual(restored.items.count,1)
+    }
+
+    @MainActor
+    func testFirstAPNsReportBackfilledAfterAckWhileSecondOrdinaryReportIsNot() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("history.json")
+        let h = ChatGatewayHistory(file: file)
+        try h.update(requestID: "phone-request-first", status: "completed",
+                     message: ["text":"First received push", "level":"attention"])
+        try h.update(requestID: "phone-request-second", status: "completed",
+                     message: ["text":"Second ordinary reply", "level":"info"])
+        XCTAssertEqual(h.items.count, 2)
+        XCTAssertFalse(h.items[0].isPushNotification)
+        XCTAssertEqual(try h.markServerAcceptedAPNs(["phone-request-first"]), 1)
+        XCTAssertTrue(h.items[0].isPushNotification, "actual first report needs APNs bell")
+        XCTAssertFalse(h.items[1].isPushNotification, "ordinary report must stay unmarked")
+        XCTAssertEqual(try h.markServerAcceptedAPNs(["phone-request-first"]), 0,
+                       "repeated source synchronization must not alter history")
+        let persisted = ChatGatewayHistory(file:file)
+        XCTAssertTrue(persisted.items[0].isPushNotification)
+        XCTAssertEqual(persisted.items[0].text, "First received push")
+        // SSE repeat/ACK reconciliation cannot erase source after it was verified.
+        try persisted.update(requestID:"phone-request-first",status:"completed",
+                             message:["text":"First received push", "level":"attention"])
+        XCTAssertTrue(persisted.items[0].isPushNotification)
+    }
+
+    @MainActor
+    func testAPNsCallbackBeforeSSEIsBoundToMatchingRequestAndRetained() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = ChatGatewayHistory(file: directory.appendingPathComponent("history.json"))
+        let request="apns-test-before-sse"
+        let id = String(SHA256.hash(data: Data("orchestrator:\(request)".utf8))
+            .map { String(format: "%02x", $0) }.joined().prefix(16))
+        XCTAssertFalse(try history.markOrchestratorAPNs("not-a-hash"))
+        XCTAssertTrue(try history.markOrchestratorAPNs(id))
+        XCTAssertFalse(try history.markOrchestratorAPNs(id), "idempotent callback")
+        try history.update(requestID:request,status:"completed",message:["text":"Native APNs received"])
+        XCTAssertTrue(try XCTUnwrap(history.items.first).isPushNotification)
+        XCTAssertTrue(try XCTUnwrap(ChatGatewayHistory(file:directory.appendingPathComponent("history.json")).items.first).isPushNotification)
+        let other=try ChatGatewayItem(wire:["id":"report:other", "kind":"report", "source":"unknown",
+                                             "text":"Ordinary", "at":"2026-12-10T20:00:00Z"])
+        XCTAssertFalse(other.isPushNotification)
+    }
+
+    @MainActor
+    func testAPNsPushPayloadNeverConfusesReviewsOrEscalationWithSol() {
+        XCTAssertEqual(MarkcutReviewNotificationDelegate.orchestratorNotificationID(
+            ["neoNotificationId":"A1B2C3D4E5F60708"]), "a1b2c3d4e5f60708")
+        XCTAssertNil(MarkcutReviewNotificationDelegate.orchestratorNotificationID(
+            ["neoNotificationId":"A1B2C3D4E5F60708", "neoReviewRequestId":"a-review-id"]))
+        XCTAssertNil(MarkcutReviewNotificationDelegate.orchestratorNotificationID(
+            ["neoNotificationId":"not-hex"] ))
+        let uuid="67C86EEA-6C77-4EAB-8E50-123456789ABC"
+        XCTAssertNil(MarkcutReviewNotificationDelegate.orchestratorNotificationID(
+            ["neoNotificationId":uuid,"escalationId":uuid]))
     }
 
     func testReportAndOwnerAreDistinguished() throws {
