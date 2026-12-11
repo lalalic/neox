@@ -87,9 +87,10 @@ struct StatusView: View {
 
     static func masterStatus(nearby: Bool, authenticated: Bool,
                              checked: Bool, hasCredential: Bool) -> String {
-        if nearby { return "Nearby" }
         if authenticated { return "Online" }
         if checked && hasCredential { return "Connection issue" }
+        if nearby && !hasCredential { return "Pair needed" }
+        if nearby { return "Nearby" }
         return "Remote"
     }
 
@@ -119,6 +120,17 @@ struct StatusView: View {
         if savedMaster.connected {
             await ReviewPushCoordinator.shared.retryRegistration()
             await ReviewPushCoordinator.shared.syncPending()
+            if savedMaster.masterNeedsNewAuthorization {
+                // Existing valid canonical Keychain authorization can recover
+                // automatically without re-entry of the Master Access Code.
+                do {
+                    try await savedMaster.verifyCanonicalBackendRoutes()
+                    guard ReviewPushCoordinator.shared.syncError == nil else { return }
+                    savedMaster.confirmCanonicalMasterRestored()
+                } catch {
+                    // Keep Reconnect visible. Do not claim Chat/Jobs recovered.
+                }
+            }
         }
         remoteChecked = true
     }

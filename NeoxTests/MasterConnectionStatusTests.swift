@@ -14,7 +14,9 @@ final class MasterConnectionStatusTests: XCTestCase {
         XCTAssertEqual(StatusView.masterStatus(nearby: false, authenticated: true,
                                                checked: true, hasCredential: true), "Online")
         XCTAssertEqual(StatusView.masterStatus(nearby: true, authenticated: false,
-                                               checked: false, hasCredential: false), "Nearby")
+                                               checked: false, hasCredential: false), "Pair needed")
+        XCTAssertEqual(StatusView.masterStatus(nearby: true, authenticated: true,
+                                               checked: true, hasCredential: true), "Online")
     }
 
     func testFailedCredentialProbeShowsProblemNotOfflineMac() {
@@ -45,5 +47,52 @@ final class MasterConnectionStatusTests: XCTestCase {
     func testPinnedNodeCanDiscoverChangedOrigin() {
         XCTAssertEqual(RemoteMCPClient.preferredEndpoint(paired: "https://old.example/mcp",
             advertised: "https://new.example/mcp", fallback: "", hasNodePin: true), "https://new.example/mcp")
+    }
+}
+
+@MainActor
+final class RetiredNeoMasterHostMigrationTests: XCTestCase {
+    func testLegacyFirstPartyAddressMigratesNonsecretSelectionsOnly() throws {
+        let suite = "NeoRetiredOrigin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(RemoteMCPClient.retiredNeoEndpoint, forKey: "remoteMCPURL")
+        defaults.set(["chengli":RemoteMCPClient.retiredNeoEndpoint,
+                      "OtherMac":"https://other.example/mcp"],forKey:"neox.knownMastersV1")
+        defaults.set([RemoteMCPClient.retiredNeoEndpoint,RemoteMCPClient.canonicalNeoEndpoint],forKey:"remoteMCPHistoryV1")
+        XCTAssertTrue(RemoteMCPClient.migrateRetiredNeoPreferences(defaults))
+        XCTAssertEqual(defaults.string(forKey:"remoteMCPURL"),RemoteMCPClient.canonicalNeoEndpoint)
+        let known=try XCTUnwrap(defaults.dictionary(forKey:"neox.knownMastersV1") as? [String:String])
+        XCTAssertEqual(known["chengli"],RemoteMCPClient.canonicalNeoEndpoint)
+        XCTAssertEqual(known["OtherMac"],"https://other.example/mcp")
+        XCTAssertEqual(defaults.stringArray(forKey:"remoteMCPHistoryV1"),[RemoteMCPClient.canonicalNeoEndpoint])
+        XCTAssertTrue(defaults.bool(forKey:"neox.retiredNeoMasterMigratedV1"))
+        XCTAssertFalse(RemoteMCPClient.migrateRetiredNeoPreferences(defaults),
+                       "Migration must be idempotent and never touch Keychain credentials")
+    }
+
+    func testOtherPairedHostsAndUnrecognizedAliasesCannotBeRebound() throws {
+        let suite = "NeoOtherMaster.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("https://other.example/mcp",forKey:"remoteMCPURL")
+        XCTAssertFalse(RemoteMCPClient.migrateRetiredNeoPreferences(defaults))
+        XCTAssertEqual(defaults.string(forKey:"remoteMCPURL"),"https://other.example/mcp")
+        XCTAssertFalse(defaults.bool(forKey:"neox.retiredNeoMasterMigratedV1"))
+    }
+
+    func testRetiredHostCanonicalizationCannotBeEvadedByCaseOrTrailingDot() {
+        XCTAssertTrue(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com/mcp"))
+        XCTAssertTrue(RemoteMCPClient.isRetiredNeoEndpoint("https://NEOY.QILI2.COM/mcp"))
+        XCTAssertTrue(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com./mcp"))
+        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com.evil.example/mcp"))
+        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("http://neoy.qili2.com/mcp"))
+        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com:8443/mcp"))
+        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neo.qili2.com/mcp"))
+    }
+
+    func testRetiredHostNeverPreferredAsGenericBonjourURL() {
+        XCTAssertEqual(RemoteMCPClient.preferredEndpoint(paired: nil,advertised:RemoteMCPClient.canonicalNeoEndpoint,
+            fallback:RemoteMCPClient.canonicalNeoEndpoint),RemoteMCPClient.canonicalNeoEndpoint)
     }
 }

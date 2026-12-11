@@ -10,6 +10,7 @@ struct NeoxApp: App {
     @StateObject private var reviewPush = ReviewPushCoordinator.shared
     @StateObject private var chatStore = ChatGatewayStore()
     @State private var selectedTab: MobileTab = .chat
+    @State private var showingMasterReauthorization = false
 
     private enum MobileTab: Hashable {
         case chat, jobs, reviews, connector
@@ -21,6 +22,20 @@ struct NeoxApp: App {
         WindowGroup {
             VStack(spacing: 0) {
                 topNavigation
+                if savedMaster.masterNeedsNewAuthorization {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.shield")
+                        Text("Neo Master moved to a new secure address.")
+                            .font(.footnote)
+                        Spacer(minLength: 0)
+                        Button("Reconnect") { showingMasterReauthorization = true }
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityIdentifier("neoRetiredMasterReconnect")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                }
                 TabView(selection: $selectedTab) {
                 ChatGatewayView(master: savedMaster, isActive: selectedTab == .chat, store: chatStore)
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
@@ -50,6 +65,9 @@ struct NeoxApp: App {
                 // parent doesn't reach .overlay content on all iOS versions
                 // and crashes DemoOverlayView's @EnvironmentObject lookup.
                 .overlay { DemoOverlayView().environmentObject(bridge.agentKit.demoRuntime) }
+                .sheet(isPresented: $showingMasterReauthorization) {
+                    NeoMobileMasterReauthorization(master: savedMaster)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .markcutReviewNotificationTapped)) { _ in
                     selectedTab = .reviews
                 }
@@ -153,4 +171,72 @@ struct NeoxApp: App {
         }
     }
 
+}
+
+/// One-time first-party hostname retirement: the old OAuth issuer was revoked.
+/// Do not silently move credentials between origins. Explicitly re-enroll
+/// through the canonical HTTPS host and verify read-only Chat + Jobs access.
+private struct NeoMobileMasterReauthorization: View {
+    @ObservedObject var master: RemoteMCPClient
+    @Environment(\.dismiss) private var dismiss
+    @State private var accessCode = ""
+    @State private var isConnecting = false
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Neo Master now uses neo.qili2.com. Its previous address and OAuth authorization were retired.")
+                    Text("Enter the Master Access Code shown in Neo.app on your Mac. The previous authorization cannot be reused.")
+                        .foregroundStyle(.secondary)
+                    SecureField("Master Access Code", text: $accessCode)
+                        .textContentType(.password)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("neoMasterReauthorizeCode")
+                }
+                Section {
+                    Button(isConnecting ? "Verifying…" : "Connect to Neo Master") {
+                        Task { await reconnect() }
+                    }
+                    .disabled(isConnecting || accessCode.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("neoMasterReauthorizeSubmit")
+                    if let errorText {
+                        Text(errorText).foregroundStyle(.red).font(.footnote)
+                            .accessibilityIdentifier("neoMasterReauthorizeError")
+                    }
+                }
+            }
+            .navigationTitle("Reconnect Neo Master")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(isConnecting)
+                }
+            }
+        }
+    }
+
+    private func reconnect() async {
+        guard !isConnecting else { return }
+        isConnecting = true
+        errorText = nil
+        defer { isConnecting = false }
+        let input = accessCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard input.count >= 32 else {
+            errorText = "Enter your Neo Master Access Code."; return
+        }
+        do {
+            try master.saveConfiguration(url: RemoteMCPClient.canonicalNeoEndpoint, token: input)
+            let connected = await master.connect()
+            guard connected else { throw RemoteError.missingCredential }
+            try await master.verifyCanonicalBackendRoutes()
+            await ReviewPushCoordinator.shared.syncPending()
+            guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
+            master.confirmCanonicalMasterRestored()
+            accessCode = ""
+            dismiss()
+        } catch {
+            errorText = "Could not verify Neo Master. Check the access code and try again."
+        }
+    }
 }

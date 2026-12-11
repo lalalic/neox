@@ -30,6 +30,71 @@ final class RemoteMCPClient: ObservableObject {
     private var terminalPollInFlight = false
     private var requestID = 0
     private var connectionAttempt = UUID()
+    // One explicit first-party hostname retirement, NEVER generic redirect or
+    // Bonjour-driven cross-origin credential transfer.
+    static let retiredNeoEndpoint = "https://neoy.qili2.com/mcp"
+    static let canonicalNeoEndpoint = "https://neo.qili2.com/mcp"
+    private static let migrationKey = "neox.retiredNeoMasterMigratedV1"
+
+    static func isRetiredNeoEndpoint(_ raw: String) -> Bool {
+        guard let origin = try? NeoMobileOAuth.origin(for: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let components = URLComponents(string: origin),
+              components.port == nil || components.port == 443,
+              let host = components.host else { return false }
+        return host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "neoy.qili2.com"
+    }
+
+    /// Update only local nonsecret preferences. Old OAuth issuers are revoked
+    /// by Neo.app, so DO NOT copy bearer/refresh tokens between origins.
+    @discardableResult
+    static func migrateRetiredNeoPreferences(_ defaults: UserDefaults) -> Bool {
+        let current = canonicalNeoEndpoint
+        var changed = false
+        if let saved = defaults.string(forKey: "remoteMCPURL"), isRetiredNeoEndpoint(saved) {
+            defaults.set(current, forKey: "remoteMCPURL")
+            changed = true
+        }
+        if var known = defaults.dictionary(forKey: "neox.knownMastersV1") as? [String: String] {
+            for (name, value) in known where isRetiredNeoEndpoint(value) {
+                known[name] = current
+                changed = true
+            }
+            if changed { defaults.set(known, forKey: "neox.knownMastersV1") }
+        }
+        if let history = defaults.stringArray(forKey: "remoteMCPHistoryV1") {
+            var seen = Set<String>()
+            let filtered = history.map { isRetiredNeoEndpoint($0) ? current : $0 }
+                .filter { seen.insert($0).inserted }
+            if filtered != history { defaults.set(filtered, forKey: "remoteMCPHistoryV1"); changed = true }
+        }
+        if changed { defaults.set(true, forKey: migrationKey) }
+        return changed
+    }
+
+    var masterNeedsNewAuthorization: Bool {
+        endpoint == Self.canonicalNeoEndpoint &&
+            UserDefaults.standard.bool(forKey: Self.migrationKey)
+    }
+
+    /// Read-back is required in addition to MCP auth, because Chat and Jobs
+    /// have independent REST backends. Clear the migration banner only when
+    /// both are reachable with the canonical issuer's own credential.
+    func verifyCanonicalBackendRoutes() async throws {
+        guard endpoint == Self.canonicalNeoEndpoint, connected else { throw RemoteError.missingCredential }
+        let rest = try unifiedGatewayREST()
+        let chat = try await rest.json("GET", path: "/orchestrator-chat/health")
+        guard chat["ready"] as? Bool == true else { throw GatewayRESTError.invalidResponse }
+        let jobs = try await rest.json("GET", path: "/relay/api/mobile/jobs",
+            query: [URLQueryItem(name: "offset", value: "0"), URLQueryItem(name: "limit", value: "1")])
+        guard jobs["jobs"] is [[String:Any]] else { throw GatewayRESTError.invalidResponse }
+    }
+
+    func confirmCanonicalMasterRestored() {
+        guard endpoint == Self.canonicalNeoEndpoint, connected else { return }
+        UserDefaults.standard.removeObject(forKey: Self.migrationKey)
+        objectWillChange.send()
+    }
+
     private let legacyCredentialKey = "com.neox.app.remote-mcp-token"
     private let savedMacsKey = "remoteMCPHistoryV1"
     private let namedMastersKey = "neox.knownMastersV1"
@@ -73,6 +138,10 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     init() {
+        // Correct the actual historic first-party origin before Keychain
+        // lookup. Never read the retired issuer's OAuth grant for new host.
+        Self.migrateRetiredNeoPreferences(.standard)
+        endpoint = UserDefaults.standard.string(forKey: "remoteMCPURL") ?? ""
         let urls = UserDefaults.standard.stringArray(forKey: savedMacsKey) ?? []
         savedMacs = urls.map { SavedMac(url: $0) }
         if !endpoint.isEmpty {
@@ -132,6 +201,12 @@ final class RemoteMCPClient: ObservableObject {
         if firstBinding, !endpoint.isEmpty { known[name] = endpoint }
         selectedMasterName = name
         UserDefaults.standard.set(name, forKey: "neox.selectedMasterName")
+        // Bonjour may still advertise the retired URL. Never reconnect to
+        // it or send the previously issued bearer to a different origin.
+        if known[name].map(Self.isRetiredNeoEndpoint) == true {
+            known[name] = Self.canonicalNeoEndpoint
+            UserDefaults.standard.set(known, forKey: namedMastersKey)
+        }
         let advertised = (pinnedNodeID == nil || advertisedNodeID == pinnedNodeID)
             ? advertisedURL.flatMap(Self.validEndpoint) : nil
         let paired = known[name].flatMap(Self.validEndpoint).flatMap { hasSavedCredential(for: $0) ? $0 : nil }
@@ -282,6 +357,9 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     private static func validEndpoint(_ raw: String) -> String? {
+        // Retired first-party address is no longer a valid target even for
+        // manually selected history or stale Bonjour advertisements.
+        guard !isRetiredNeoEndpoint(raw) else { return nil }
         guard let origin = try? NeoMobileOAuth.origin(for: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
         return origin + "/mcp"
     }
@@ -349,9 +427,10 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     func useSavedMac(_ mac: SavedMac) {
-        endpoint = mac.url
+        guard let verified = Self.validEndpoint(mac.url) else { return }
+        endpoint = verified
         activeEndpoint = nil
-        loadSavedCredential(for:mac.url)
+        loadSavedCredential(for:verified)
         connected = false
         error = nil
     }
