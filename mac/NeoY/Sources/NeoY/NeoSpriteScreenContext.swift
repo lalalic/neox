@@ -11,6 +11,8 @@ struct NeoSpriteScreenContext: Sendable {
         let kind: Kind
         let category: String
         let region: String
+        /// Safe, fixed-vocabulary hint derived from local Computer Use AX.
+        var semantic: String? = nil
         /// Cocoa desktop points. Never included in the remote payload.
         let bounds: CGRect
         enum Kind: Sendable { case region, control }
@@ -22,6 +24,8 @@ struct NeoSpriteScreenContext: Sendable {
     let createdAt: Date
     /// Identity of the selected Chrome page's AXWebArea, never its URL/text.
     let chromeTabToken: CFHashCode?
+    /// Browser page identity used only for local WebHelm correlation.
+    var chromeTabURL: String? = nil
 
     private static let zones: [(String, CGFloat, CGFloat)] = [
         ("upper-left", 0.16, 0.84), ("upper-center", 0.50, 0.84), ("upper-right", 0.84, 0.84),
@@ -33,8 +37,11 @@ struct NeoSpriteScreenContext: Sendable {
     var choices: [String: String] {
         var values = ["wander": "Continue free movement without a target"]
         for target in targets {
+            let subject = target.category.hasPrefix("web-") ? "Active Chrome tab" : "Foreground window"
+            let detail = NeoSpriteTargetResolver.vettedMeaning(target.semantic)
+                .map { " function \($0)" } ?? ""
             let summary = target.kind == .control ?
-                "\(target.category.hasPrefix("web-") ? "Active Chrome tab" : "Foreground window") \(target.category) near \(target.region)" :
+                "\(subject) \(target.category)\(detail) near \(target.region)" :
                 "Screen position \(target.region)"
             values[target.id] = summary
         }
@@ -63,7 +70,19 @@ struct NeoSpriteScreenContext: Sendable {
             Self.collect(pid: pid, visible: visible, primaryTop: primaryTop)
         }.value
         context = Self(targets: context.targets + snapshot.targets, visible: visible,
-                       appPID: pid, createdAt: Date(), chromeTabToken: snapshot.chromeTabToken)
+                       appPID: pid, createdAt: Date(), chromeTabToken: snapshot.chromeTabToken,
+                       chromeTabURL: snapshot.chromeTabURL)
+        if let url = context.chromeTabURL, snapshot.chromeTabToken != nil {
+            let labels = await Task.detached(priority: .utility) {
+                NeoSpriteWebHelmSnapshot.readVerifiedLabels(
+                    frontmostPID: pid, activeURL: url, primaryTop: primaryTop)
+            }.value
+            context = Self(targets: NeoSpriteTargetResolver.mergeWebHelm(labels, into: context.targets,
+                                        activeTabVerified: !labels.isEmpty),
+                           visible: context.visible, appPID: context.appPID,
+                           createdAt: Date(), chromeTabToken: context.chromeTabToken,
+                           chromeTabURL: url)
+        }
         return context
     }
 
@@ -127,6 +146,7 @@ struct NeoSpriteScreenContext: Sendable {
     struct Snapshot {
         let targets: [Target]
         let chromeTabToken: CFHashCode?
+        let chromeTabURL: String?
     }
 
     static func isChrome(_ bundleID: String?) -> Bool {
@@ -140,7 +160,7 @@ struct NeoSpriteScreenContext: Sendable {
         AXUIElementSetMessagingTimeout(app, 0.10)
         guard let root = axElement(app, kAXFocusedWindowAttribute) ??
                          axElement(app, kAXMainWindowAttribute) else {
-            return Snapshot(targets: [], chromeTabToken: nil)
+            return Snapshot(targets: [], chromeTabToken: nil, chromeTabURL: nil)
         }
         AXUIElementSetMessagingTimeout(root, 0.10)
         let chrome = isChrome(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
@@ -159,7 +179,8 @@ struct NeoSpriteScreenContext: Sendable {
                                              maxNodes: 220, maxDepth: 18,
                                              maxTargets: 12, deadline: start + 1.8) } ?? []
         return Snapshot(targets: native + web,
-                        chromeTabToken: page.map { CFHash($0) })
+                        chromeTabToken: page.map { CFHash($0) },
+                        chromeTabURL: page.flatMap { axURL($0) })
     }
 
     /// Selected AX tab children are preferred to exclude inactive tab content.
@@ -231,9 +252,18 @@ struct NeoSpriteScreenContext: Sendable {
                 let y = (rect.midY - visible.minY) / max(visible.height, 1)
                 let h = x < 0.34 ? "left" : (x > 0.66 ? "right" : "center")
                 let v = y < 0.34 ? "lower" : (y > 0.66 ? "upper" : "middle")
+                // Reuse Computer Use's read-only AX title/help semantics.
+                // AXValue is never read; unknown content never leaves the Mac.
+                let title = axString(node, kAXTitleAttribute)
+                let help = axString(node, kAXHelpAttribute)
+                let axDescription = axString(node, "AXDescription")
+                let semantic = NeoSpriteTargetResolver.description(
+                    role: role, title: title, help: help,
+                    accessibilityDescription: axDescription)
                 result.append(Target(id: "\(prefix)\(result.count)", kind: .control,
                                      category: categoryPrefix + category,
-                                     region: "\(v)-\(h)", bounds: rect))
+                                     region: "\(v)-\(h)", semantic: semantic,
+                                     bounds: rect))
             }
             if depth < maxDepth && role != "AXMenu" && role != "AXMenuBar" &&
                role != "AXMenuItem" {
@@ -259,6 +289,14 @@ struct NeoSpriteScreenContext: Sendable {
         return activeChromeWebArea(root, visible: visible, primaryTop: primaryTop,
                                    deadline: ProcessInfo.processInfo.systemUptime + 0.9)
             .map { CFHash($0) }
+    }
+
+    private static func axURL(_ element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXURL" as CFString, &value) == .success,
+              let value else { return nil }
+        if let url = value as? URL { return url.absoluteString }
+        return value as? String
     }
 
     private static func axHidden(_ element: AXUIElement) -> Bool {

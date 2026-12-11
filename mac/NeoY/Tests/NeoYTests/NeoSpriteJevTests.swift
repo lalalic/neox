@@ -108,11 +108,12 @@ extension NeoSpriteJevTests {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let target = NeoSpriteScreenContext.Target(id: "c0", kind: .control,
-            category: "web-button", region: "middle-right",
+            category: "web-button", region: "middle-right", semantic: "play video",
             bounds: CGRect(x: 720, y: 420, width: 110, height: 40))
         let context = NeoSpriteScreenContext(targets: [target],
             visible: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            appPID: 9876, createdAt: Date(), chromeTabToken: 123)
+            appPID: 9876, createdAt: Date(), chromeTabToken: 123,
+            chromeTabURL: "https://private.example/secret?token=PRIVATE123")
         NeoSpriteJevHTTPFixture.verify = { request in
             XCTAssertEqual(request.url?.path, "/api/alpha/decisions")
             XCTAssertEqual(request.httpMethod, "POST")
@@ -136,6 +137,9 @@ extension NeoSpriteJevTests {
             XCTAssertEqual(Set(questions.keys), ["gesture", "destination", "arrival"])
             let payload = String(data: data, encoding: .utf8) ?? ""
             XCTAssertTrue(payload.contains("Active Chrome tab"))
+            XCTAssertTrue(payload.contains("function play video"))
+            XCTAssertFalse(payload.contains("private.example"))
+            XCTAssertFalse(payload.contains("PRIVATE123"))
             XCTAssertFalse(payload.contains("9876"))
             XCTAssertFalse(payload.contains("720"))
             XCTAssertFalse(payload.contains("secret"))

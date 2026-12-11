@@ -45,9 +45,24 @@ Architecture Lens. It does not establish a new agent or mission runtime.
   Neo reads a bounded, read-only Accessibility subtree of the foreground
   window. For the active Chrome Tab, it searches for the currently visible
   `AXWebArea`, then scans a bounded subset of its controls (no other tabs).
-  Only generic control type, approximate nine-grid position, and an ephemeral
-  `e0`/`c0` style ID can be sent to Jev; no labels, titles, URLs, text values,
-  screenshots, contents or exact coordinates leave the Mac.
+  Only generic control type, approximate nine-grid position, an ephemeral
+  `e0`/`c0` ID, and an allowlisted **functional description** can be sent to
+  Jev. Descriptions are fixed verbs such as `play video`, `search`, and
+  `settings`, derived locally from the same AXTitle/AXHelp attributes used
+  by Computer Use. Personal names, unknown strings, URLs, user input,
+  passwords, screenshots, DOM contents and exact coordinates never leave Mac.
+- When exactly one already CLI-owned WebHelm Session exists, the *frontmost*
+  Chrome PID matches WebHelm's managed browser, and the active AXWebArea URL
+  exactly matches the Session's page URL, Sprite can enrich **unique** controls
+  from read-only WebHelm `page_info()`/`js()` semantics. The page must
+  retain DOM focus and the identical URL **both before and after** reading;
+  an AX control and DOM control must also match by role and absolute screen
+  geometry, with no ambiguous overlapping target. It does not create or
+  activate Tabs, read form values, take screenshots, invoke Actions, or call
+  `snapshot()` (which would invalidate other WebHelm workers' element refs).
+  Multiple Sessions, missing AXURL, mismatched pages, ambiguous targets,
+  unavailable CLIs, failed commands and untrusted AX permissions fall back
+  to the Computer Use AX role/description or nine-zone motion.
 - Jev returns three independent choices: `gesture`, `destination`, and
   `arrival`. Arrival includes **sit beside object**, observe, peek, wave,
   hover or stand. Native motion moves to a nearby clear position and settles

@@ -92,9 +92,16 @@ missing/offline credentials fall back to deterministic local animations.
 **Screen-Aware Targets**. Neo reads only the geometry and generic AX roles of
 visible controls in the **frontmost application**, including the **active
 Chrome tab's AXWebArea accessibility subtree** when Chrome exposes it and Neo
-has Accessibility permission. It does not scrape inactive tabs, screenshots,
-page copy, titles, URLs, field contents, passwords or text values. Jev sees a
-short-lived target ID and coarse category/region—not pixels or exact positions.
+has Accessibility permission. It does not scrape inactive tabs, screenshots, page copy, URLs, field
+contents, passwords or text values. Neo locally maps simple AXTitle/AXHelp
+controls into a tiny fixed vocabulary (`play video`, `search`, `settings`),
+which Jev receives with an ephemeral ID and coarse category/region—not raw
+titles, typed text, pixels or exact coordinates. When one already owned
+WebHelm Chrome Session matches the foreground AXWebArea URL and browser PID,
+read-only WebHelm labels can refine controls only when the document is
+focused, its URL matches before and after the read, and AX/DOM geometries
+match uniquely. No navigation, new Session, screenshot, typing, or invalidation
+of another Action's snapshot element refs occurs.
 It chooses a movement gesture, a nearby element or one of nine screen regions,
 and an **arrival behavior** such as sit, observe, peek, wave or hover. Local
 geometry safely places Neo *beside*, never on top of, a target UI control.
