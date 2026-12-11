@@ -157,6 +157,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         spriteController.onRoamingChanged = { [weak self] active in
             self?.roamingMenuItem?.state = active ? .on : .off
         }
+        // Configure an installed Neo-managed Relay without exposing provider keys.
+        do { try NeoYPaths.prepare() }
+        catch { NSLog("Neo managed decision setup unavailable: %@", error.localizedDescription) }
         spriteController.start()
         // Seed Core synchronously, then validate it without blocking the UI.
         do { try NeoYManagedRustCoreRuntime.bootstrapIfMissing() }

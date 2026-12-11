@@ -544,3 +544,16 @@ The matching WebHelm Runtime securely fills only the issuer's authorized
 token password field, consumes the file and returns a non-secret receipt.
 The file and WebHelm Session must be on the same node; secure cross-node
 provisioning is a separate requirement.
+
+### Managed decision inference
+
+Neo Sprite uses `https://api.qili2.com/decision/v1/decisions` with scope `sprite`
+and a private installation token stored at `~/.neo/data/decision/service.token`.
+The old `sprite/openrouter.key` and direct OpenRouter API are not used.
+When a valid token exists, NeoY provisions only a provider URL and token-file
+path into `~/.config/agents-relay/neo-managed-decision.json`; standalone Relay
+continues to use deterministic code routing. Missing credentials fail closed
+and Sprite continues to use its safe local animation fallback.
+
+New-user token issuance is a separate authenticated enrollment responsibility;
+no shared provider key is bundled with Neo.app.

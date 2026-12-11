@@ -51,7 +51,38 @@ enum NeoYPaths {
     static let handoffDirectory = layout.handoff
     static let exports = supportDirectory.appendingPathComponent("exports", isDirectory: true)
 
+    private static func configureManagedDecisionForRelay() {
+        let token = layout.home.appendingPathComponent("data/decision/service.token")
+        let fm = FileManager.default
+        guard let attributes = try? fm.attributesOfItem(atPath: token.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              ((attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0,
+              let contents = try? String(contentsOf: token, encoding: .utf8)
+                  .trimmingCharacters(in: .whitespacesAndNewlines),
+              contents.count == 64,
+              contents.allSatisfy({ $0.isHexDigit }) else { return }
+        let dir = layout.userHome.appendingPathComponent(".config/agents-relay", isDirectory: true)
+        let target = dir.appendingPathComponent("neo-managed-decision.json")
+        let data: [String: String] = [
+            "endpoint": "https://api.qili2.com/decision/v1/decisions",
+            "tokenFile": token.path
+        ]
+        guard let json = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]) else { return }
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            if (try? Data(contentsOf: target)) != json {
+                try json.write(to: target, options: .atomic)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+            }
+        } catch {
+            // Optional provider failure must not block native NeoY startup.
+        }
+    }
+
     static func prepare() throws {
         try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+        // Neo owns optional managed inference configuration for its Relay
+        // installation. Only a credential path is shared, never a model key.
+        configureManagedDecisionForRelay()
     }
 }

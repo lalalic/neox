@@ -101,7 +101,7 @@ extension NeoSpriteJevTests {
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory); NeoSpriteJevHTTPFixture.verify = nil }
         let key = directory.appendingPathComponent("key")
-        try "test_only_fake_key_never_sent_to_real_network".write(to: key, atomically: true, encoding: .utf8)
+        try "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".write(to: key, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [NeoSpriteJevHTTPFixture.self]
@@ -115,7 +115,10 @@ extension NeoSpriteJevTests {
             appPID: 9876, createdAt: Date(), chromeTabToken: 123,
             chromeTabURL: "https://private.example/secret?token=PRIVATE123")
         NeoSpriteJevHTTPFixture.verify = { request in
-            XCTAssertEqual(request.url?.path, "/api/alpha/decisions")
+            XCTAssertEqual(request.url?.host, "api.qili2.com")
+            XCTAssertEqual(request.url?.path, "/decision/v1/decisions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Neo-Decision-Scope"), "sprite")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + String(repeating: "a", count: 64))
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
             var data = request.httpBody ?? Data()

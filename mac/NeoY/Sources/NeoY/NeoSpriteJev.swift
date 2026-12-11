@@ -5,15 +5,15 @@ import Foundation
 /// Only short, non-sensitive state labels leave the Mac; window control stays local.
 @available(macOS 14.0, *)
 struct NeoSpriteJev: Sendable {
-    static let keyRelativePath = "sprite/openrouter.key"
+    static let keyRelativePath = "data/decision/service.token"
     static let model = "typesafe/jev-1.14"
     private let session: URLSession
     private let keyFile: URL
     private let endpoint: URL
 
     init(session: URLSession = .shared,
-         keyFile: URL = NeoYPaths.serviceConfigDirectory.appendingPathComponent(keyRelativePath),
-         endpoint: URL = URL(string: "https://openrouter.ai/api/alpha/decisions")!) {
+         keyFile: URL = NeoYPaths.layout.home.appendingPathComponent(keyRelativePath),
+         endpoint: URL = URL(string: "https://api.qili2.com/decision/v1/decisions")!) {
         self.session = session
         self.keyFile = keyFile
         self.endpoint = endpoint
@@ -153,7 +153,7 @@ struct NeoSpriteJev: Sendable {
         request.timeoutInterval = 2.5
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NeoSprite/1.0", forHTTPHeaderField: "X-OpenRouter-Title")
+        request.setValue("sprite", forHTTPHeaderField: "X-Neo-Decision-Scope")
         request.httpBody = data
         do {
             let (payload, response) = try await session.data(for: request)
