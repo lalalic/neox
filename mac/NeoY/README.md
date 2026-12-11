@@ -558,3 +558,14 @@ Standalone Relay remains deterministic and requires no Neo account or key.
 
 New-device registration must be issued by the Neo cloud identity/enrollment
 flow; the app will not create an unregistered identity or bundle a shared key.
+
+### Enrolling a fresh Neo.app installation
+
+An existing owner supplies a single-use invitation via a trusted private
+channel to `~/.neo/data/identity/enrollment.invite` (regular file, 0600).
+On launch Neo.app detects the invitation, generates a new private installation
+identity on that device, claims it with the Decision Worker, and updates its
+local Relay managed-provider configuration. Failed network requests retain a
+private pending identity and the invitation for idempotent retry. Existing
+installation keys are never replaced. Without an owner invitation, no account
+is fabricated and standalone Relay uses deterministic routing.
