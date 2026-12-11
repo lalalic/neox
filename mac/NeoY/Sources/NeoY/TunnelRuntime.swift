@@ -413,7 +413,7 @@ final class NeoYTunnelRuntime {
         }
         guard !NeoYRetiredPublicHostname.appearsAsTunnelIngress(config) else {
             throw NeoYRuntimeControlError.federation(
-                "Retired Neo public hostname remains in cloudflared.yml. Remove the legacy ingress; keep the neo-origin.qili2.com route.")
+                "Retired Neo public hostname remains in cloudflared.yml. Remove that ingress; route my.neo.qili2.com directly to Neo.app.")
         }
     }
 

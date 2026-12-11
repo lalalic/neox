@@ -59,7 +59,7 @@ Public Neo MCP endpoint: `https://my.neo.qili2.com/mcp`. The public `https://neo
 
 The public Neo homepage hostname is fronted by the Cloudflare Worker and must not
 be claimed by the tunnel DNS manager. Neo Master deployment.json sets
-publicHostname=my.neo.qili2.com and tunnelDNSHostname=neo-origin.qili2.com;
+publicHostname=my.neo.qili2.com with tunnelDNSHostname omitted (direct Tunnel CNAME);
 Neo.app uses the former for public HTTPS and OAuth issuer metadata, but routes
 the named Cloudflare tunnel only to the latter. For non-Worker deployments,
 tunnelDNSHostname may be omitted and defaults to publicHostname.

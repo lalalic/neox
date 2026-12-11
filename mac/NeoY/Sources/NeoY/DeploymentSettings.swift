@@ -12,9 +12,9 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     var tunnelMode: NeoYTunnelMode = .off
     var tunnelName: String = ""
     var publicHostname: String = ""
-    /// Optional DNS routing alias for Worker-fronted public hostnames.
-    /// For the personal Neo Gateway, publicHostname=my.neo.qili2.com and
-    /// tunnelDNSHostname=neo-origin.qili2.com. Never claim the Worker domain.
+    /// Optional backwards-compatible DNS alias for user-owned named tunnels.
+    /// The personal Neo Gateway uses a direct CNAME: its tunnel hostname is
+    /// identical to publicHostname (my.neo.qili2.com). No Worker relay.
     var tunnelDNSHostname: String? = nil
     var configuredTunnelDNSHostname: String { tunnelDNSHostname ?? publicHostname }
     /// The user-configured display name for the AI connector (not the MCP hostname).
@@ -116,7 +116,7 @@ struct NeoYDeploymentSettings: Codable, Equatable {
             for hostname in [publicHostname, configuredTunnelDNSHostname] where !hostname.isEmpty {
                 guard !NeoYRetiredPublicHostname.matches(hostname) else {
                     throw NSError(domain: "NeoY", code: 9, userInfo: [NSLocalizedDescriptionKey:
-                        "Legacy Neo public hostname is retired. Use my.neo.qili2.com with tunnel origin neo-origin.qili2.com."])
+                        "Retired Neo hostname is not a personal gateway. Use my.neo.qili2.com directly through your named tunnel."])
                 }
                 guard hostname.contains("."), !hostname.contains("://"), !hostname.contains("/") else {
                     throw NSError(domain: "NeoY", code: 3,
@@ -133,11 +133,15 @@ struct NeoYDeploymentSettings: Codable, Equatable {
 /// cannot silently publish the previous alias again.
 enum NeoYRetiredPublicHostname {
     static let legacy = "neoy.qili2.com"
+    static let retiredTunnelOrigin = "neo-origin.qili2.com"
 
     static func matches(_ hostname: String) -> Bool {
         hostname.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            .lowercased() == legacy
+            .lowercased() == legacy ||
+            hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                .lowercased() == retiredTunnelOrigin
     }
 
     static func matchesAudience(_ audience: String?) -> Bool {
@@ -164,9 +168,17 @@ enum NeoYDeploymentSettingsStore {
               var value = try? JSONDecoder().decode(NeoYDeploymentSettings.self, from: data)
         else { return NeoYDeploymentSettings() }
 
+        var migrated = false
+        // Before direct Tunnel ingress, the personal domain was Worker-fronted
+        // through an extra neo-origin hostname. Drop that stale alias so a
+        // future setup Apply cannot recreate or route to the retired domain.
+        if value.publicHostname.lowercased() == "my.neo.qili2.com",
+           value.tunnelDNSHostname?.lowercased() == NeoYRetiredPublicHostname.retiredTunnelOrigin {
+            value.tunnelDNSHostname = nil
+            migrated = true
+        }
         // 9224 was NeoY's pre-v2.2 default. There was no explicit-port marker
         // in that schema, so preserve every non-legacy value and migrate 9224.
-        var migrated = false
         if value.mcpPort == 9224 {
             value.mcpPort = NeoYDeploymentSettings.defaultPort
             migrated = true
