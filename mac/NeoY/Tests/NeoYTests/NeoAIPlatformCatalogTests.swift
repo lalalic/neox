@@ -6,7 +6,7 @@ final class NeoAIPlatformCatalogTests: XCTestCase {
     func testCatalogIncludesOnlyWebHelmOfficialSetupNeoAction() throws {
         let ids = Data(#"["local","grok","claude","gemini","z","bad name","grok"]"#.utf8)
         let profiles: [String: String] = [
-            "grok": #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}},{"name":"status-neo","source":"Official","platform":"grok","fields":{"connector_name":{}}}]}"#,
+            "grok": #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","message"]}},{"name":"status-neo","source":"Official","platform":"grok","fields":{"connector_name":{}}}]}"#,
             "claude": #"{"platform":"claude","display_name":"Claude","actions":[{"name":"setup-neo","source":"Local","platform":"claude"}]}"#,
             "gemini": #"{"platform":"gemini","display_name":"Gemini","actions":[{"name":"new-turn","source":"Official","platform":"gemini"}]}"#,
             "z": #"{"platform":"z","display_name":"Z.ai","actions":[{"name":"setup-neo","source":"Official","platform":"not-z"}]}"#,
@@ -18,13 +18,13 @@ final class NeoAIPlatformCatalogTests: XCTestCase {
 
     func testNewPlatformAppearsWithoutNeoAppSourceChange() throws {
         let result = try NeoAIPlatformCatalog.decode(Data(#"["next_ai"]"#.utf8)) { _ in
-            Data(#"{"platform":"next_ai","display_name":"Next AI","actions":[{"name":"setup-neo","source":"Official","platform":"next_ai","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}},{"name":"status-neo","source":"Official","platform":"next_ai","fields":{"connector_name":{}}}]}"#.utf8)
+            Data(#"{"platform":"next_ai","display_name":"Next AI","actions":[{"name":"setup-neo","source":"Official","platform":"next_ai","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","message"]}},{"name":"status-neo","source":"Official","platform":"next_ai","fields":{"connector_name":{}}}]}"#.utf8)
         }
         XCTAssertEqual(result, [NeoAIPlatform(id: "next_ai", title: "Next AI")])
     }
 
     func testPilotContractRequiresOfficialConnectorOnlyStatusAndTypedSetup() {
-        let setup = Data(#"{"platform":"claude","name":"setup-neo","source":"Official","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}}"#.utf8)
+        let setup = Data(#"{"platform":"claude","name":"setup-neo","source":"Official","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","message"]}}"#.utf8)
         let status = Data(#"{"platform":"claude","name":"status-neo","source":"Official","fields":{"connector_name":{}}}"#.utf8)
         let legacy = Data(#"{"platform":"claude","name":"status-neo","source":"Official","fields":{"connector_name":{},"endpoint":{}}}"#.utf8)
         XCTAssertTrue(NeoConnectAI.supportsPilot(setup, status, platform: "claude"))
@@ -43,7 +43,7 @@ final class NeoAIPlatformCatalogTests: XCTestCase {
     }
 
     func testBulkCatalogPreservesOfficialFilteringAndRejectsDuplicateProfiles() throws {
-        let grok = #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","bootstrap"]}},{"name":"status-neo","source":"Official","platform":"grok","fields":{"connector_name":{}}}]}"#
+        let grok = #"{"platform":"grok","display_name":"Grok","actions":[{"name":"setup-neo","source":"Official","platform":"grok","fields":{"endpoint":{},"connector_name":{}},"output":{"required":["status","connector_name","mcp_ready","message"]}},{"name":"status-neo","source":"Official","platform":"grok","fields":{"connector_name":{}}}]}"#
         let local = #"{"platform":"local","actions":[{"name":"setup-neo","source":"Local"}]}"#
         let blocked = #"{"platform":"broken","blocked":true}"#
         let raw = Data(("["+grok+","+local+","+blocked+"]").utf8)

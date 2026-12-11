@@ -67,23 +67,24 @@ test('only explicit selector result determines platform',()=>{
  for(const u of ['https://accounts.google.com/','https://chatgpt.com/','https://evil.example/setup/?platform=chatgpt','https://neo.qili2.com/setup/?platform=chatgpt&platform=grok','https://neo.qili2.com/setup/?platform=__proto__'])assert.equal(selectedPlatform(u),null);
 });
 test('only the new typed setup receipt can establish readiness',()=>{
- const ready={status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'configured'};
+ const ready={status:'ready',connector_name:'neo',mcp_ready:true,message:'Verified through real MCP challenge'};
  assert.deepEqual(validateSetupReceipt(ready,'neo'),ready);
  assert.equal(validateSetupReceipt({...ready,setup_stage:'connected'},'neo').setup_stage,'connected');
  assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'unauthorized_access'},'neo'));
  assert.throws(()=>validateSetupReceipt({...ready,mcp_ready:null,setup_stage:'connected',status:'probe_required',message:'incomplete'},'neo'));
  assert.throws(()=>validateSetupReceipt({...ready,setup_stage:'authorization_required'},'neo'));
- assert.equal(validateSetupReceipt({...ready,bootstrap:'unsupported'},'neo').mcp_ready,true);
- assert.equal(validateSetupReceipt({...ready,bootstrap:'preserved'},'neo').mcp_ready,true);
- assert.equal(validateSetupReceipt({...ready,status:'failed',bootstrap:'failed',message:'Bootstrap failed'},'neo').mcp_ready,true);
+ assert.equal(validateSetupReceipt({...ready,message:'MCP proof verified'},'neo').mcp_ready,true);
+ assert.throws(()=>validateSetupReceipt({...ready,message:''},'neo'));
+ assert.equal(validateSetupReceipt({...ready,status:'failed',message:'Connector failed'},'neo').mcp_ready,true);
+ assert.equal(validateSetupReceipt({...ready,status:'waiting_user',message:'Consent required'},'neo').status,'waiting_user');
+ assert.equal(validateSetupReceipt({...ready,status:'probe_required',message:'Remove obsolete connector'},'neo').status,'probe_required');
  for(const bad of [
   {status:'verified'}, {...ready,connector_name:'other'}, {...ready,mcp_ready:false},
-  {...ready,bootstrap:'pending'}, {...ready,mcp_ready:'true'},
-  {...ready,status:'waiting_user'}, {...ready,status:'probe_required'}
+  {...ready,mcp_ready:'true'}
  ])assert.throws(()=>validateSetupReceipt(bad,'neo'));
 });
 test('profile checks reject the legacy ABI and untrusted Actions',()=>{
- const setup={platform:'claude',name:'setup-neo',source:'Official',fields:{endpoint:{},connector_name:{}},output:{required:['status','connector_name','mcp_ready','bootstrap']}};
+ const setup={platform:'claude',name:'setup-neo',source:'Official',fields:{endpoint:{},connector_name:{}},output:{required:['status','connector_name','mcp_ready','message']}};
  const status={platform:'claude',name:'status-neo',source:'Official',fields:{connector_name:{}}};
  assert.equal(supportsPilot(setup,status,'claude'),true);
  assert.equal(supportsPilot(setup,{...status,fields:{connector_name:{},endpoint:{}}},'claude'),false);
@@ -179,7 +180,7 @@ fs.appendFileSync(process.env.FIXTURE_LOG,JSON.stringify(a)+'\\n');
 let result;
 if(a[0]==='platform'&&a[1]==='profile'){
  const name=a[3];
- result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['status','connector_name','mcp_ready','bootstrap']}};
+ result={platform:a[2],name,source:'Official',fields:name==='setup-neo'?{endpoint:{},connector_name:{}}:mode==='legacy'?{endpoint:{},connector_name:{}}:{connector_name:{}},output:{required:['status','connector_name','mcp_ready','message']}};
 }else if(a[0]==='session'&&a[1]==='start')result={session_id:'fixture-session'};
 else if(a[0]==='session'&&a[1]==='exec'){
  const body=fs.readFileSync(a[a.indexOf('--code-file')+1],'utf8');
@@ -192,7 +193,7 @@ else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
 else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
  const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
  if(JSON.stringify(config)!==JSON.stringify({endpoint:'https://neo.example/mcp',connector_name:'neo'}))process.exit(9);
- result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode.startsWith('needs-review')?{status:'waiting_user',connector_name:'neo',mcp_ready:null,bootstrap:'pending',setup_stage:'authorization_required',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
+ result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode.startsWith('needs-review')?{status:'waiting_user',connector_name:'neo',mcp_ready:null,setup_stage:'authorization_required',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,message:'MCP proof verified'}}};
 }else process.exit(8);
 console.log(JSON.stringify(result));
 `,{mode:0o700});
@@ -210,7 +211,7 @@ console.log(JSON.stringify(result));
   const good=await run('ready');
   const {run_id,...receipt}=JSON.parse(good.stdout);
   assert.match(run_id,/^[a-f0-9]{32}$/);
-  assert.deepEqual(receipt,{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'});
+  assert.deepEqual(receipt,{status:'ready',platform:'chatgpt',connector_name:'neo',mcp_ready:true,message:'MCP proof verified'});
   const invoked=(await calls()).map(a=>a.slice(0,2).join(' '));
   assert.equal(invoked[0],'platform profile');
   assert.equal(invoked[1],'platform profile');

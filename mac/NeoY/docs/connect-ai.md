@@ -36,8 +36,8 @@ On a recoverable Action error, only this invocation uses the bundled Pi healer. 
 The coordinator checks the installed Official setup-neo and connector-only
 status-neo profiles before opening the provider. It passes endpoint, connector
 name and a one-use security input path when declared by the Action. WebHelm
-owns all settings, persistent bootstrap instructions and functional verification.
-The Official setup-neo receipt must carry connector_name, mcp_ready and bootstrap
+owns connector settings and functional MCP verification, but does not change persistent bootstrap instructions.
+The Official setup-neo receipt must carry connector_name, mcp_ready and message
 alongside status. Neo.app never reads a local tool audit or prompts a second
 verification conversation. Only a verified MCP receipt for the unchanged
 endpoint and connector name updates the connection record. Bootstrap readiness
@@ -94,7 +94,7 @@ For accounts shared by multiple Neo installations, configure a distinct connecto
 Temporary tunnels use an endpoint-derived suffix on the configured connector name. Reuse the same name while the endpoint remains unchanged; a rotated address gets a distinct identity, and old connectors are not deleted automatically. A named tunnel is preferable for a durable connection.
 
 
-## Automatic connector repair when a Quick Tunnel URL rotates (2.3.45)
+## Automatic connector repair when a Quick Tunnel URL rotates (2.3.46)
 
 The native Tunnel owner detects an actual new Quick Tunnel URL, persists it,
 and invalidates old MCP proofs. If a provider had previously passed the real
@@ -122,3 +122,15 @@ provider per distinct URL, including app restarts. A subsequent URL
 rotation may try again, but unchanged failing URLs do not spin or steal focus.
 Changing connector name suppresses automatic repair. No new MCP tools or
 credentials are passed to public services.
+
+## Official connector contract after bootstrap responsibility split (2.3.46)
+
+The installed signed Official setup-neo Action requires status, connector_name,
+mcp_ready and message. The optional setup_stage can signal required OAuth and
+permissions. No bootstrap property or account-wide custom instruction may be
+required to qualify a successful connector-only MCP challenge.
+Neo.app verifies actual Action evidence, exact connector name, endpoint identity,
+and mcp_ready true before committing a verified proof. A non-ready Action cannot
+produce a verified Neo state, even with mcp_ready true. Do not synthesize the
+retired bootstrap field, weaken the probe, or start a new provider without
+previously verified consent.

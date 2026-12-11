@@ -112,18 +112,18 @@ function endpoint(raw){
 // A provider Action is the sole authority for connection verification.
 export function validateSetupReceipt(value,connectorName){
  const states=['ready','waiting_user','probe_required','failed','unsupported'];
- const bootstrap=['configured','preserved','unsupported','waiting_user','failed','pending'];
  const stages=['not_verified','authorization_required','permissions_required','verification_required','connected'];
  if(!value||!states.includes(value.status)||value.connector_name!==connectorName||
-    ![true,false,null].includes(value.mcp_ready)||!bootstrap.includes(value.bootstrap)||
+    ![true,false,null].includes(value.mcp_ready)||
+    typeof value.message!=='string'||!value.message.trim()||
     (value.setup_stage!==undefined&&!stages.includes(value.setup_stage))||
     (value.setup_stage==='connected'&&value.mcp_ready!==true)||
-    (value.setup_stage!==undefined&&value.setup_stage!=='connected'&&value.mcp_ready===true))
-  throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
- if(value.status==='ready'&&(value.mcp_ready!==true||!['configured','preserved','unsupported'].includes(value.bootstrap)))
-  throw Error('Official setup-neo returned an inconsistent readiness receipt.');
- if(value.status!=='ready'&&(typeof value.message!=='string'||!value.message.trim()))
-  throw Error('Official setup-neo returned no actionable result.');
+    (value.setup_stage!==undefined&&value.setup_stage!=='connected'&&value.mcp_ready===true)||
+    (value.status==='ready'&&value.mcp_ready!==true))
+   throw Error('Official setup-neo returned an incompatible receipt. Update the WebHelm Action pack.');
+ // No persistent account instructions, bootstrap mutation or bootstrap
+ // verification belongs to this connector-only Action. A legacy provider
+ // may include a bootstrap field, but it is not readiness evidence.
  return value;
 }
 export function supportsPilot(setup,status,platform){
@@ -133,7 +133,7 @@ export function supportsPilot(setup,status,platform){
  const statusFields=status?.fields??{};
  return official(setup,'setup-neo')&&official(status,'status-neo')&&
   ['endpoint','connector_name'].every(k=>Object.hasOwn(setupFields,k))&&
-  Array.isArray(required)&&['status','connector_name','mcp_ready','bootstrap'].every(k=>required.includes(k))&&
+  Array.isArray(required)&&['status','connector_name','mcp_ready','message'].every(k=>required.includes(k))&&
   Object.keys(statusFields).length===1&&Object.hasOwn(statusFields,'connector_name');
 }
 export function connectorNameFromConfig(raw){
@@ -274,7 +274,7 @@ async function main(){
     }
   }
   return {status:result.status,platform,connector_name:connectorName,
-    mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,
+    mcp_ready:result.mcp_ready,
     ...(result.setup_stage?{setup_stage:result.setup_stage}:{}),
     message:result.message};
  }finally{
