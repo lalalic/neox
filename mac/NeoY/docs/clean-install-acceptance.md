@@ -43,4 +43,8 @@ new authenticated remote tool call succeeds for each provider. Upgrades
 accept the previous v1 proof file without fabricating new verification. A
 long-running OAuth flow that finishes after an endpoint change cannot
 revalidate or rebind the stale address. The provider's existing connector
-must be updated through its Official `setup-neo` Action and explicit consent.
+is automatically offered to its Official setup-neo Action only if previously
+MCP-verified for the unchanged connector name. One attempt per new URL runs
+without foreground activation; if OAuth/permissions/consent are needed,
+Neo.app leaves it unverified for user review. A never-verified provider
+requires manual setup and explicit consent.

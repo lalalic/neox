@@ -90,6 +90,12 @@ export function selectedPlatform(url){
  const selected=u.searchParams.getAll('platform');
  return selected.length===1 && /^[a-z][a-z0-9_-]{0,62}$/.test(selected[0]) ? selected[0] : null;
 }
+export function autoRebindMode(argumentsList){
+  const automatic=argumentsList[7]==='--auto-rebind';
+  if(automatic&&!requestedPlatform(argumentsList[4]))
+    throw Error('Automatic recovery requires a selected Official provider.');
+  return automatic;
+}
 export function setupHealagentTemplate(executable,adapter){
  const quote=value=>'"'+value.replace(/["\\]/g,'\\$&')+'"';
  return {
@@ -179,6 +185,7 @@ async function main(){
  let sid;
  try{
   const requested=requestedPlatform(process.argv[4]);
+  const automatic=autoRebindMode(process.argv);
   const catalogPath=process.argv[5];
   if(typeof catalogPath!=='string'||!path.isAbsolute(catalogPath))
     throw Error('Missing Neo.app-owned local platform catalog.');
@@ -187,19 +194,22 @@ async function main(){
     throw Error('This platform has no installed Official Neo setup Action.');
   let setup=requested?await requireOfficialSetupAction(requested):null;
   const initial=process.argv[6];
+  if(automatic&&initial)throw Error('Automatic recovery cannot reuse a visible setup preview.');
   if(initial){
     if(!/^[a-f0-9]{16}$/.test(initial))throw Error('Invalid native setup preview session.');
     sid=initial;
     const info=await browser(sid,'console.log(await page_info());');
     if(info.url!==setupStartURL(requested))throw Error('Setup preview navigated away; no provider changes made.');
   }else{
-    const started=await cli(['session','start','--url',setupStartURL(requested)],90000,{cleanup:true});
+    const initialURL=automatic?providerStartURL(requested):setupStartURL(requested);
+    if(!initialURL)throw Error('Automatic recovery requires an installed supported provider.');
+    const started=await cli(['session','start','--url',initialURL],90000,{cleanup:true});
     sid=started.session_id;if(!sid)throw Error('No WebHelm session.');
     setupSignal?.throwIfAborted();
-    await browser(sid,'await activate_tab(); console.log(await page_info());');
+    if(!automatic)await browser(sid,'await activate_tab(); console.log(await page_info());');
   }
   setupSignal?.throwIfAborted();
-  await showSetupCatalog(sid,platforms,{selected:requested,
+  if(!automatic)await showSetupCatalog(sid,platforms,{selected:requested,
     phase:requested?'connecting':'select'});
   let platform=requested;
   if(!platform){
@@ -219,7 +229,7 @@ async function main(){
     await showSetupCatalog(sid,platforms,{selected:platform,phase:'connecting'});
   }
   const providerURL=providerStartURL(platform);
-  if(providerURL){
+  if(providerURL&&!automatic){
     await browser(sid,'await goto_url('+JSON.stringify(providerURL)+'); console.log(await page_info());');
   }
   const connectorName=connectorNameFromConfig(process.argv[3]);
@@ -249,17 +259,19 @@ async function main(){
   // retry an ambiguous write. The Action owns status-neo and bootstrap.
   // Return to the website that Neo.app opened, without writing any local
   // verification record. Only the native receiver can persist MCP proof.
-  const finished=catalogAfterSetup(platforms,platform,result);
-  try{
-    await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
-    await showSetupCatalog(sid,finished,{selected:platform,
-      phase:result.status==='ready'?'ready':'attention',
-      message:result.mcp_ready===true
-        ?'MCP is connected. '+(result.message||'Review the remaining setup steps.')
-        :result.message});
-  }catch(error){
-    // Never turn a real successful Action into failure over optional UI.
-    console.error('Neo Setup status page unavailable: '+String(error?.message||error));
+  if(!automatic){
+    const finished=catalogAfterSetup(platforms,platform,result);
+    try{
+      await browser(sid,'await goto_url('+JSON.stringify(setupURL)+'); console.log(await page_info());');
+      await showSetupCatalog(sid,finished,{selected:platform,
+        phase:result.status==='ready'?'ready':'attention',
+        message:result.mcp_ready===true
+          ?'MCP is connected. '+(result.message||'Review the remaining setup steps.')
+          :result.message});
+    }catch(error){
+      // Never turn a real successful Action into failure over optional UI.
+      console.error('Neo Setup status page unavailable: '+String(error?.message||error));
+    }
   }
   return {status:result.status,platform,connector_name:connectorName,
     mcp_ready:result.mcp_ready,bootstrap:result.bootstrap,

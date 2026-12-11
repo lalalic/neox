@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {setupHealagentTemplate,requestedPlatform,setupStartURL,providerStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig,validateSetupCatalog,setupCatalogPayload,setupCatalogBridgeCode,catalogAfterSetup} from '../../Resources/Scripts/neo-connect-ai.mjs';
+import {setupHealagentTemplate,requestedPlatform,setupStartURL,providerStartURL,selectedPlatform,validateSetupReceipt,supportsPilot,connectorNameFromConfig,validateSetupCatalog,setupCatalogPayload,setupCatalogBridgeCode,catalogAfterSetup,autoRebindMode} from '../../Resources/Scripts/neo-connect-ai.mjs';
 test('every platform enters via the one Neo.app-driven /setup page',()=>{
  for(const p of ['chatgpt','grok','claude','gemini']){
   assert.equal(requestedPlatform(p),p);
@@ -192,19 +192,19 @@ else if(a[0]==='session'&&a[1]==='stop')result={ok:true};
 else if(a[0]==='platform'&&a[1]==='run'&&a[3]==='setup-neo'){
  const config=JSON.parse(fs.readFileSync(a[a.indexOf('--config')+1],'utf8'));
  if(JSON.stringify(config)!==JSON.stringify({endpoint:'https://neo.example/mcp',connector_name:'neo'}))process.exit(9);
- result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode==='needs-review'?{status:'waiting_user',connector_name:'neo',mcp_ready:null,bootstrap:'pending',setup_stage:'authorization_required',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
+ result={result:{value:mode==='bad-receipt'?{status:'verified'}:mode.startsWith('needs-review')?{status:'waiting_user',connector_name:'neo',mcp_ready:null,bootstrap:'pending',setup_stage:'authorization_required',message:'Existing connector URL differs; review before replacing.'}:{status:'ready',connector_name:'neo',mcp_ready:true,bootstrap:'unsupported'}}};
 }else process.exit(8);
 console.log(JSON.stringify(result));
 `,{mode:0o700});
   const script=fileURLToPath(new URL('../../Resources/Scripts/neo-connect-ai.mjs',import.meta.url));
-  const run=async (mode,preview='')=>{
+  const run=async (mode,preview='',automatic=false)=>{
    await fs.writeFile(log,'');
    const env={...process.env,NEO_SETUP_WEBHELM_BIN:fake,FIXTURE_MODE:mode,FIXTURE_LOG:log,NEO_SETUP_STATE_DIR:path.join(d,'state-'+mode)};
    const catalogFile=path.join(d,'native-catalog.json');
    await fs.writeFile(catalogFile,JSON.stringify({version:1,platforms:[
      {id:'chatgpt',title:'ChatGPT',connected:false}
    ]}));
-   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt',catalogFile,preview],{env});
+   return promisify(execFile)(process.execPath,[script,'https://neo.example/mcp','neo','chatgpt',catalogFile,preview,automatic?'--auto-rebind':''],{env});
   };
   const calls=async()=> (await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   const good=await run('ready');
@@ -219,6 +219,25 @@ console.log(JSON.stringify(result));
   assert.ok(invoked.includes('platform run'));
   assert.equal(invoked.at(-1),'session stop');
   assert.equal((await calls())[2].at(-1),'https://neo.qili2.com/setup/?platform=chatgpt');
+  await assert.rejects(run('auto-visible-preview','1234567890abcdef',true),
+    /cannot reuse a visible setup preview/);
+  const automatic=JSON.parse((await run('automatic','',true)).stdout);
+  assert.equal(automatic.status,'ready');
+  assert.equal(automatic.mcp_ready,true);
+  const autoCalls=await calls();
+  assert.equal(autoCalls.filter(a=>a[0]==='session'&&a[1]==='start').length,1);
+  assert.equal(autoCalls.find(a=>a[0]==='session'&&a[1]==='start').at(-1),
+      'https://chatgpt.com/');
+  assert.equal(autoCalls.filter(a=>a[0]==='session'&&a[1]==='exec').length,0,
+      'auto-rotation must not activate a tab, show setup UI, or navigate');
+  assert.equal(autoCalls.filter(a=>a[0]==='platform'&&a[1]==='run').length,1);
+  assert.equal(autoCalls.at(-1)[1],'stop');
+  // A provider requiring OAuth remains explicitly unverified.
+  const manualReview=JSON.parse((await run('needs-review-automatic','',true)).stdout);
+  assert.equal(manualReview.status,'probe_required');
+  assert.equal(manualReview.mcp_ready,null);
+  assert.equal(manualReview.setup_stage,'authorization_required');
+  assert.equal((await calls()).filter(a=>a[0]==='session'&&a[1]==='exec').length,0);
   await assert.rejects(run('legacy'),/do not yet support/);
   assert.equal((await calls()).length,2);
   const review=JSON.parse((await run('needs-review')).stdout);
@@ -279,4 +298,12 @@ test('cancel signals the original run without a second Action',async()=>{
   await assert.rejects(p,/cancelled/);
   assert.equal(await fs.stat(path.join(root,'active.json')).catch(()=>null),null);
  }finally{await fs.rm(root,{recursive:true,force:true})}
+});
+
+test('automatic URL rebind mode is opt-in and requires a selected provider',()=>{
+ const args=['node','neo-connect-ai.mjs','https://my.example.com/mcp','neo','chatgpt','/tmp/catalog','','--auto-rebind'];
+ assert.equal(autoRebindMode(args),true);
+ assert.equal(autoRebindMode([...args.slice(0,7),'']),false);
+ assert.throws(()=>autoRebindMode([...args.slice(0,4),'','/tmp/catalog','','--auto-rebind']));
+ assert.throws(()=>autoRebindMode([...args.slice(0,4),'bad platform','/tmp/catalog','','--auto-rebind']));
 });

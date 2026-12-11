@@ -23,6 +23,11 @@ enum NeoAIConnectionStore {
         var verified: [String: Evidence]
         // Optional for backwards compatibility with existing version-2 files.
         var hints: [String: SetupHint]? = nil
+        // Only providers with a previously successful MCP proof may be
+        // repaired after a URL change. These fields do not grant access.
+        var autoRecoveryPlatforms: [String]? = nil
+        var autoRecoveryConnectorName: String? = nil
+        var autoRecoveryAttempts: [String: String]? = nil
     }
 
     static let displayStates: Set<String> = [
@@ -98,6 +103,8 @@ enum NeoAIConnectionStore {
         var document = try load(from: url) // Malformed/newer data must never be overwritten.
         document.verified[platform] = Evidence(endpointFingerprint: fingerprint(endpoint),
                                                connectorName: connectorName, verified: true)
+        document.autoRecoveryPlatforms?.removeAll(where: { $0 == platform })
+        document.autoRecoveryAttempts?.removeValue(forKey: platform)
         if document.hints != nil {
             document.hints?[platform] = SetupHint(endpointFingerprint: fingerprint(endpoint),
                 connectorName: connectorName, state: "connected")
@@ -164,10 +171,33 @@ enum NeoAIConnectionStore {
         var document = try load(from: url)
         let next = fingerprint(endpoint)
         var changed = document.version != 2
+        // A renamed connector has no inherited authorization for account
+        // writes. Invalidate verification but never auto-run setup for it.
+        if document.autoRecoveryConnectorName != nil,
+           document.autoRecoveryConnectorName != connectorName {
+            document.autoRecoveryPlatforms = nil
+            document.autoRecoveryAttempts = nil
+            document.autoRecoveryConnectorName = nil
+            changed = true
+        }
+        var candidates = Set(document.autoRecoveryPlatforms ?? [])
         for (platform, old) in document.verified {
             if old.endpointFingerprint != next || old.connectorName != connectorName {
+                if old.verified, old.connectorName == connectorName,
+                   old.endpointFingerprint != next, NeoAIPlatform.validID(platform) {
+                    candidates.insert(platform)
+                }
                 document.verified[platform] = Evidence(endpointFingerprint: next,
                                                         connectorName: connectorName, verified: false)
+                changed = true
+            }
+        }
+        if !candidates.isEmpty {
+            let sorted = candidates.sorted()
+            if document.autoRecoveryPlatforms != sorted ||
+                document.autoRecoveryConnectorName != connectorName {
+                document.autoRecoveryPlatforms = sorted
+                document.autoRecoveryConnectorName = connectorName
                 changed = true
             }
         }
@@ -182,6 +212,47 @@ enum NeoAIConnectionStore {
             }
         }
         if changed { try save(document, at: url) }
+    }
+
+    /// Read only explicitly prior-verified, unverified connections. Never
+    /// enroll a new platform or turn a stale proof into a success.
+    static func pendingAutomaticRecovery(endpoint: String, connectorName: String,
+                                         at url: URL = file) -> [String] {
+        guard validBinding(endpoint, connectorName: connectorName) else { return [] }
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        guard let document = try? load(from: url),
+              document.autoRecoveryConnectorName == connectorName else { return [] }
+        let next = fingerprint(endpoint)
+        return (document.autoRecoveryPlatforms ?? []).filter { platform in
+            NeoAIPlatform.validID(platform) &&
+            document.verified[platform] == Evidence(endpointFingerprint: next,
+                connectorName: connectorName, verified: false) &&
+            document.autoRecoveryAttempts?[platform] != next
+        }.sorted()
+    }
+
+    /// Durable claim: a restart or duplicate Tunnel callback cannot open a
+    /// second WebHelm setup session for the same platform and URL.
+    static func claimAutomaticRecovery(_ platform: String, endpoint: String,
+                                       connectorName: String, at url: URL = file) throws -> Bool {
+        guard NeoAIPlatform.validID(platform), validBinding(endpoint, connectorName: connectorName) else {
+            return false
+        }
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        var document = try load(from: url)
+        let next = fingerprint(endpoint)
+        guard document.autoRecoveryConnectorName == connectorName,
+              document.autoRecoveryPlatforms?.contains(platform) == true,
+              document.verified[platform] == Evidence(endpointFingerprint: next,
+                    connectorName: connectorName, verified: false),
+              document.autoRecoveryAttempts?[platform] != next else { return false }
+        var attempts = document.autoRecoveryAttempts ?? [:]
+        attempts[platform] = next
+        document.autoRecoveryAttempts = attempts
+        try save(document, at: url)
+        return true
     }
 
     static func isVerified(_ platform: String, endpoint: String, connectorName: String,

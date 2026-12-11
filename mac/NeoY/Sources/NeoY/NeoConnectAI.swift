@@ -145,11 +145,16 @@ enum NeoConnectAI {
         }
     }
 
-    static func run(platform: NeoAIPlatform? = nil,
+    static func run(platform: NeoAIPlatform? = nil, automatic: Bool = false,
                     approve: @MainActor @Sendable () throws -> Bool) async throws -> Outcome {
+        guard !automatic || platform != nil else {
+            throw failure("Automatic recovery requires one previously verified platform.")
+        }
         try Task.checkCancellation()
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let preview = openSetupPreview(platform: platform)
+        // A URL rotation must not open the foreground /setup preview or
+        // activate Chrome. The Official Action uses its own leased Session.
+        let preview = automatic ? nil : openSetupPreview(platform: platform)
         if preview != nil {
             NSLog("Neo setup preview ready in %.2f s", ProcessInfo.processInfo.systemUptime - startedAt)
         }
@@ -243,7 +248,8 @@ enum NeoConnectAI {
         keepAlive?.cancel()
         let output = try await runCoordinator(
             arguments: ["node", resource.path, endpoint, connectorName,
-                        platform?.id ?? "", catalogFile.path, preview ?? ""],
+                        platform?.id ?? "", catalogFile.path, preview ?? "",
+                        automatic ? "--auto-rebind" : ""],
             environment: env
         )
         guard output.status == 0,

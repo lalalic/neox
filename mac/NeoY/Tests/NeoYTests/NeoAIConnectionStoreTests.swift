@@ -54,6 +54,63 @@ final class NeoAIConnectionStoreTests: XCTestCase {
         XCTAssertFalse(NeoAIConnectionStore.isVerified("grok", endpoint: newURL, connectorName: "neo-new", at: file))
     }
 
+    func testAutoRecoveryRequiresPriorVerifiedProofAndClaimsOncePerURL() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-auto-(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("connections.json")
+        let old = "https://old.trycloudflare.com/mcp"
+        let next = "https://new.trycloudflare.com/mcp"
+        let later = "https://later.trycloudflare.com/mcp"
+        try NeoAIConnectionStore.recordSetupState("claude", endpoint: old,
+            connectorName: "neo", state: "authorization_required", at: file)
+        try NeoAIConnectionStore.markVerified("chatgpt", endpoint: old, connectorName: "neo", at: file)
+        try NeoAIConnectionStore.rebind(to: next, connectorName: "neo", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: next, connectorName: "neo", at: file), ["chatgpt"])
+        XCTAssertFalse(NeoAIConnectionStore.isVerified("chatgpt", endpoint: next,
+            connectorName: "neo", at: file))
+        XCTAssertTrue(try NeoAIConnectionStore.claimAutomaticRecovery("chatgpt",
+            endpoint: next, connectorName: "neo", at: file))
+        XCTAssertFalse(try NeoAIConnectionStore.claimAutomaticRecovery("chatgpt",
+            endpoint: next, connectorName: "neo", at: file))
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: next, connectorName: "neo", at: file), [])
+        try NeoAIConnectionStore.rebind(to: next, connectorName: "neo", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: next, connectorName: "neo", at: file), [])
+        // Repeated rotation permits one new attempt but no false proof.
+        try NeoAIConnectionStore.rebind(to: later, connectorName: "neo", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: later, connectorName: "neo", at: file), ["chatgpt"])
+        XCTAssertTrue(try NeoAIConnectionStore.claimAutomaticRecovery("chatgpt",
+            endpoint: later, connectorName: "neo", at: file))
+        try NeoAIConnectionStore.markVerified("chatgpt", endpoint: later,
+            connectorName: "neo", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: later, connectorName: "neo", at: file), [])
+        XCTAssertTrue(NeoAIConnectionStore.isVerified("chatgpt",
+            endpoint: later, connectorName: "neo", at: file))
+    }
+
+    func testAutoRecoveryCannotCrossConnectorRename() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-auto-name-(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("connections.json")
+        let original = "https://old.trycloudflare.com/mcp"
+        let rotated = "https://new.trycloudflare.com/mcp"
+        try NeoAIConnectionStore.markVerified("grok", endpoint: original,
+            connectorName: "neo-home98", at: file)
+        try NeoAIConnectionStore.rebind(to: rotated, connectorName: "neo-renamed", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: rotated, connectorName: "neo-renamed", at: file), [])
+        XCTAssertFalse(try NeoAIConnectionStore.claimAutomaticRecovery("grok",
+            endpoint: rotated, connectorName: "neo-renamed", at: file))
+        try NeoAIConnectionStore.rebind(to: "https://later.trycloudflare.com/mcp",
+            connectorName: "neo-renamed", at: file)
+        XCTAssertEqual(NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: "https://later.trycloudflare.com/mcp", connectorName: "neo-renamed", at: file), [])
+    }
+
     func testMigratesExistingVerifiedProofWithoutInventingNewProofs() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-ai-legacy-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

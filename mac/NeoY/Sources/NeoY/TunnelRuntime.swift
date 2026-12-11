@@ -25,6 +25,7 @@ final class NeoYTunnelRuntime {
     private var desiredSettings = NeoYDeploymentSettings()
     private var desiredEnabled = false
     private var restartTask: Task<Void, Never>?
+    private var autoRecoveryTask: Task<Void, Never>?
     private var configWatchTask: Task<Void, Never>?
     private var activeConfigDigest: Data?
     private var rejectedConfigDigest: Data?
@@ -63,6 +64,7 @@ final class NeoYTunnelRuntime {
                 ? (try? Data(contentsOf: configURL)).map(Self.digest) : nil
             try start(executable: executable, arguments: arguments)
             if settings.tunnelMode == .named {
+                scheduleAutomaticRecovery()
                 startConfigWatcher(executable: executable, initialDigest: initialConfigDigest)
             }
             if settings.tunnelMode == .quick {
@@ -177,6 +179,8 @@ final class NeoYTunnelRuntime {
 
     private func processExited(generation exitedGeneration: UUID, detail: String) {
         guard exitedGeneration == generation else { return }
+        autoRecoveryTask?.cancel()
+        autoRecoveryTask = nil
         process = nil
         try? logHandle?.close()
         logHandle = nil
@@ -198,6 +202,8 @@ final class NeoYTunnelRuntime {
     }
 
     private func stopProcess(removePublicURL: Bool) {
+        autoRecoveryTask?.cancel()
+        autoRecoveryTask = nil
         generation = UUID()
         if process == nil { terminatePersistedChildIfNeeded() }
         if let process, process.isRunning {
@@ -239,6 +245,7 @@ final class NeoYTunnelRuntime {
                let range = Range(match.range, in: text) {
                 do {
                     try writePublicURL(String(text[range]))
+                    scheduleAutomaticRecovery()
                     NSLog("Neo quick tunnel ready")
                 } catch {
                     NSLog("Neo quick tunnel URL save failed: %@", error.localizedDescription)
@@ -251,6 +258,80 @@ final class NeoYTunnelRuntime {
         NSLog("Neo quick tunnel URL was not discovered")
         stopProcess(removePublicURL: true)
         scheduleRestart()
+    }
+
+    /// A formerly verified connector may be repaired after a new Quick
+    /// Tunnel URL. This task never approves permissions, starts a new account
+    /// connector, or activates a foreground browser tab.
+    private func scheduleAutomaticRecovery() {
+        guard desiredEnabled, desiredSettings.tunnelMode != .off,
+              process?.isRunning == true,
+              let endpoint = NeoYDeploymentSettingsStore.load().publicMCPURL else { return }
+        let connectorName = desiredSettings.effectiveAIConnectorName(endpoint: endpoint)
+        let pending = NeoAIConnectionStore.pendingAutomaticRecovery(
+            endpoint: endpoint, connectorName: connectorName)
+        guard !pending.isEmpty else { return }
+        autoRecoveryTask?.cancel()
+        let currentGeneration = generation
+        autoRecoveryTask = Task.detached(priority: .utility) { [weak self] in
+            for candidate in pending {
+                guard !Task.isCancelled else { return }
+                let current = await self?.automaticRecoveryIsCurrent(
+                    generation: currentGeneration, endpoint: endpoint,
+                    connectorName: connectorName) ?? false
+                guard current else { return }
+                do {
+                    // Only the installed Official contracts may operate. Never
+                    // bypass an incomplete first setup or an unapproved tool.
+                    let available = try NeoAIPlatformCatalog.installed()
+                    guard let platform = available.first(where: { $0.id == candidate }) else {
+                        NSLog("Neo URL recovery skipped unavailable Official provider: %@", candidate)
+                        continue
+                    }
+                    try await NeoConnectAI.waitUntilReady(for: platform)
+                    try await NeoConnectAI.verifyPublicMCP(endpoint)
+                    guard !Task.isCancelled,
+                          await self?.automaticRecoveryIsCurrent(
+                            generation: currentGeneration, endpoint: endpoint,
+                            connectorName: connectorName) == true else { return }
+                    guard try NeoAIConnectionStore.claimAutomaticRecovery(candidate,
+                        endpoint: endpoint, connectorName: connectorName) else { continue }
+                    let outcome = try await NeoConnectAI.run(platform: platform, automatic: true) {
+                        // No UI approval; the current native permissions must
+                        // already have been granted by the owner.
+                        let settings = NeoYDeploymentSettingsStore.load()
+                        return settings.tunnelMode != .off &&
+                            NeoConnectAI.requiredRemoteTools.isSubset(
+                                of: settings.enabledRemoteTools) &&
+                            settings.publicMCPURL == endpoint &&
+                            settings.effectiveAIConnectorName(endpoint: endpoint) == connectorName
+                    }
+                    let restored = NeoAIConnectionStore.isVerified(candidate,
+                        endpoint: endpoint, connectorName: connectorName)
+                    NSLog("Neo automatic connector recovery %@: %@",
+                          candidate, restored ? "verified" :
+                          (outcome.needsAttention ? "attention required" : "not verified"))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    NSLog("Neo automatic connector recovery %@ stopped: %@", candidate,
+                          error.localizedDescription)
+                    // No unbounded retries or synthesized verification.
+                    // The manual Connect menu remains available.
+                }
+            }
+        }
+    }
+
+    private func automaticRecoveryIsCurrent(generation expected: UUID,
+                                            endpoint: String, connectorName: String) -> Bool {
+        guard generation == expected, desiredEnabled, process?.isRunning == true else {
+            return false
+        }
+        let settings = NeoYDeploymentSettingsStore.load()
+        return settings.publicMCPURL == endpoint &&
+            settings.effectiveAIConnectorName(endpoint: endpoint) == connectorName &&
+            NeoConnectAI.requiredRemoteTools.isSubset(of: settings.enabledRemoteTools)
     }
 
     private func prepareNamedTunnel(executable: URL, settings: NeoYDeploymentSettings) async throws -> [String] {
