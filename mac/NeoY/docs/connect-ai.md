@@ -94,7 +94,7 @@ For accounts shared by multiple Neo installations, configure a distinct connecto
 Temporary tunnels use an endpoint-derived suffix on the configured connector name. Reuse the same name while the endpoint remains unchanged; a rotated address gets a distinct identity, and old connectors are not deleted automatically. A named tunnel is preferable for a durable connection.
 
 
-## Automatic connector repair when a Quick Tunnel URL rotates (2.3.42)
+## Automatic connector repair when a Quick Tunnel URL rotates (2.3.43)
 
 The native Tunnel owner detects an actual new Quick Tunnel URL, persists it,
 and invalidates old MCP proofs. If a provider had previously passed the real
@@ -102,8 +102,10 @@ remote tool verification for the same connector name, Neo.app stores that
 provider in an endpoint-bound recovery queue. Only these providers are eligible.
 It never creates a new connector or treats an unverified state as proof.
 
-After local Skills, NATS/History/Relay, Official WebHelm setup
-contract and new HTTPS OAuth protected-resource metadata are healthy, Neo.app
+After local Skills, NATS/History/Relay and Official WebHelm setup contracts
+are healthy, Neo.app retries the exact new HTTPS OAuth metadata and protected
+MCP probe on a bounded, cancellable schedule while Quick Tunnel DNS propagates.
+Only once those checks succeed, Neo.app
 starts exactly one automatic setup-neo run per provider and URL. It uses a
 new WebHelm-owned Session without foreground activation; no public
 setup preview and no navigation to setup status page. It does not

@@ -180,6 +180,35 @@ final class NeoAIConnectionStoreTests: XCTestCase {
             connectorName:connector, at:url), "authorization_required")
     }
 
+    func testAutomaticTunnelProbeRetriesTransientDNSWithoutClaimingProvider() async throws {
+        actor Recorder {
+            private var count = 0
+            func tryProbe() throws {
+                count += 1
+                if count < 3 { throw URLError(.cannotFindHost) }
+            }
+            var calls: Int { count }
+        }
+        let recorder = Recorder()
+        try await NeoConnectAI.waitForPublicMCP("https://new.trycloudflare.com/mcp",
+            attempts: 4, probe: { _ in try await recorder.tryProbe() },
+            pause: {})
+        let calls = await recorder.calls
+        XCTAssertEqual(calls, 3)
+        let failure = Recorder()
+        var didThrow = false
+        do {
+            try await NeoConnectAI.waitForPublicMCP("https://new.trycloudflare.com/mcp",
+                attempts: 2, probe: { _ in try await failure.tryProbe() },
+                pause: {})
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+        let failureCalls = await failure.calls
+        XCTAssertEqual(failureCalls, 2)
+    }
+
     func testExistingVersionTwoProofFileRemainsReadable() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("neo-stage-old-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

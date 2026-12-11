@@ -368,6 +368,36 @@ enum NeoConnectAI {
         return Set(["status", "connector_name", "mcp_ready", "bootstrap"]).isSubset(of: Set(required))
     }
 
+    /// Quick Tunnel DNS can be published to Cloudflare before macOS's own
+    /// resolver expires a negative cache entry. Do not claim one automated
+    /// provider attempt until the *exact* OAuth issuer and protected MCP
+    /// resource are genuinely reachable. Retry is bounded and cancellable.
+    static func waitForPublicMCP(_ endpoint: String, attempts: Int = 24,
+        probe: @escaping @Sendable (String) async throws -> Void = {
+            try await NeoConnectAI.verifyPublicMCP($0)
+        },
+        pause: @escaping @Sendable () async throws -> Void = {
+            try await NeoYSleep.sleep(for: .seconds(3))
+        }) async throws {
+        guard attempts > 0 && attempts <= 40 else {
+            throw failure("Invalid tunnel readiness retry count")
+        }
+        var lastError: Error = failure("Neo public MCP was not reachable")
+        for index in 0..<attempts {
+            try Task.checkCancellation()
+            do {
+                try await probe(endpoint)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                if index + 1 < attempts { try await pause() }
+            }
+        }
+        throw lastError
+    }
+
     /// The protected-resource metadata must advertise exactly the user-specific
     /// endpoint; accepting an arbitrary 200 response could connect to the owner.
     static func verifyPublicMCP(_ endpoint: String) async throws {

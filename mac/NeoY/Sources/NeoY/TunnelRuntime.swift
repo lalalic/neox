@@ -289,7 +289,7 @@ final class NeoYTunnelRuntime {
                         continue
                     }
                     try await NeoConnectAI.waitUntilReady(for: platform)
-                    try await NeoConnectAI.verifyPublicMCP(endpoint)
+                    try await NeoConnectAI.waitForPublicMCP(endpoint)
                     guard !Task.isCancelled,
                           await self?.automaticRecoveryIsCurrent(
                             generation: currentGeneration, endpoint: endpoint,
