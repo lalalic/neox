@@ -27,16 +27,16 @@ enum NeoYRemoteToolCatalog {
         if configuration.capabilities.isEnabled(.demoRecording) { names.insert("demo") }
         if configuration.capabilities.isEnabled(.captureTour) { names.insert("tour") }
         if configuration.capabilities.isEnabled(.phoneIntegration) { names.insert("phone") }
-        if !configuration.capabilities.disabledTools.contains("voice.reply") && !configuration.capabilities.disabledTools.contains("voice.session") { names.insert("voice.reply") }
         return names.sorted()
     }
 
     /// Render the real tools/list inventory, plus disabled tools (so they can
     /// be re-enabled). Do not replace this with a static feature whitelist.
     static func visibleFeatureTools(discovered: Set<String>, disabled: Set<String>) -> [String] {
-        var disabled = disabled
-        if disabled.remove("voice.session") != nil { disabled.insert("voice.reply") }
         return discovered.union(disabled).filter { name in
+            // Retired native voice MCP endpoints must not return via stale
+            // tools/list discovery or persisted enable/disable selections.
+            if ["voice.reply", "voice.session"].contains(name) { return false }
             if NeoYCoreRuntime.toolNames.contains(name) { return false }
             if ["events", "neoy.ui_smoke", "mcp.temp-files"].contains(name) { return false }
             if name.hasPrefix("markcut.") || name.hasPrefix("family-tutor.")
@@ -47,12 +47,12 @@ enum NeoYRemoteToolCatalog {
 
     /// App-only helpers are usable remotely only with their parent intent.
     static func remoteTools(for tools: Set<String>) -> Set<String> {
-        return tools.subtracting(["ask_questions.submit", "ask_questions.cancel"])
+        return tools.subtracting(["ask_questions.submit", "ask_questions.cancel", "voice.reply", "voice.session"])
     }
 
     /// Normalize persisted tool selections when Core renames or removes tools.
     static func normalizeToolNames(_ tools: Set<String>) -> Set<String> {
-        var normalized = tools.subtracting(["audit_tail", "apply_patch", "git_apply_patch", "ask_questions.submit", "ask_questions.cancel"])
+        var normalized = tools.subtracting(["audit_tail", "apply_patch", "git_apply_patch", "ask_questions.submit", "ask_questions.cancel", "voice.reply", "voice.session"])
         if !tools.isDisjoint(with: ["apply_patch", "git_apply_patch"]) { normalized.insert("apply_file_patch") }
         if normalized.remove("chatgpt") != nil { normalized.insert("chatgpt_self") }
         return normalized

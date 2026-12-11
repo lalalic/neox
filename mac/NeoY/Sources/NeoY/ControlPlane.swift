@@ -416,12 +416,11 @@ actor NeoYControlPlaneService {
                           userInfo: [NSLocalizedDescriptionKey: "Install required Markcut Skill before enabling Preview."])
         }
         guard !NeoYCoreRuntime.toolNames.contains(name),
-              !["events", "neoy.ui_smoke", "mcp.temp-files"].contains(name),
+              !["events", "neoy.ui_smoke", "mcp.temp-files", "voice.reply", "voice.session"].contains(name),
               !name.isEmpty else {
             throw NeoYControlPlaneError.invalidName(name)
         }
         return try mutate {
-            if name == "voice.reply" { $0.capabilities.disabledTools.remove("voice.session") }
             if enabled { $0.capabilities.disabledTools.remove(name) }
             else { $0.capabilities.disabledTools.insert(name) }
         }

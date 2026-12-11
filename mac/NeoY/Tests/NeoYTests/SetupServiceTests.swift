@@ -395,6 +395,12 @@ final class SetupServiceTests: XCTestCase {
         let names = Set(NeoYRemoteToolCatalog.availableToolNames(configuration: NeoYControlPlaneConfiguration()))
         XCTAssertTrue(names.isSuperset(of: ["setup", "cluster", "status", "shell", "fs", "apply_file_patch", "codex", "terminal", "chatgpt_self"]))
         XCTAssertTrue(names.contains("computer"))
+        XCTAssertFalse(names.contains("voice.reply"), "Retired voice tool must never be advertised")
+        XCTAssertFalse(NeoYRemoteToolCatalog.visibleFeatureTools(
+            discovered: ["voice.reply", "computer"],
+            disabled: ["voice.reply", "voice.session"]).contains("voice.reply"))
+        XCTAssertFalse(NeoYRemoteToolCatalog.remoteTools(for: ["status", "voice.reply"]).contains("voice.reply"))
+        XCTAssertFalse(NeoYRemoteToolCatalog.migrateLegacyFeatures(["voice.reply"]).contains("voice.reply"))
     }
 
     func testV3LegacyStartupServicesAreNormalizedAway() throws {

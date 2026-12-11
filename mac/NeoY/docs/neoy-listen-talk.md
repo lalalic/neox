@@ -1,3 +1,29 @@
+# Neo Listen & Talk (current)
+
+Neo Sprite and Neo Mobile share the **resident local Sol Codex Orchestrator**
+through Neo Models' private Orchestrator Chat endpoint. Voice input is captured
+by the native macOS UI with Speech Recognition/AVFoundation; Sol returns a
+structured reply through Models, and the **native** `VoiceSessionController`
+plays the reply locally (including hands-free interruption). No voice tools
+are registered or exposed through Neo's MCP `tools/list`.
+
+`voice.reply` was removed in Neo.app 2.3.39. A previously disabled or enabled
+`voice.reply` setting does not affect the local Sprite's voice UI; the legacy
+local `voice.session` setting can still hide Listen & Talk. Native audio
+permission remains under macOS Microphone and Speech Recognition TCC; the user
+must explicitly start listening. The native Orchestrator—not the ChatGPT web
+thread—owns speech delivery and correlation.
+
+The user can still invoke a bounded native `Neo status` command through the
+controller; other recognized speech routes to Neo Models and its actual
+verified reply/mission delegation. Generic model WebHelm Events Bus and
+`reply.*` progress requirements do **not** apply to the native voice route.
+
+## Historical implementation notes (superseded)
+
+The following older instructions are retained only for regression archaeology;
+**do not configure external ChatGPT voice callbacks or MCP voice delivery**.
+
 # NeoY Listen & Talk
 
 NeoY provides a single-speaker voice path controlled by the native

@@ -19,8 +19,8 @@ struct NeoYMenuVisibility {
     let showsVoice: Bool
 
     init(capabilities: NeoYCapabilityConfiguration) {
-        showsVoice = !capabilities.disabledTools.contains("voice.reply")
-            && !capabilities.disabledTools.contains("voice.session")
+        // Native Listen & Talk is independent of the retired voice.reply MCP tool.
+        showsVoice = !capabilities.disabledTools.contains("voice.session")
     }
 }
 
@@ -399,11 +399,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NativeUISmoke.register(on: value)
         let featureConfiguration = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory).loadOrCreate().document.configuration)
             ?? NeoYControlPlaneConfiguration()
-        var disabledTools = featureConfiguration.capabilities.disabledTools
-        if disabledTools.contains("voice.session") {
-            disabledTools.insert("voice.reply")
-        }
-        value.setDisabledFeatureTools(disabledTools)
+        value.setDisabledFeatureTools(featureConfiguration.capabilities.disabledTools
+            .subtracting(["voice.reply", "voice.session"]))
         if featureConfiguration.capabilities.isEnabled(.askQuestions) {
             AskQuestions.register(on: value)
         }
@@ -442,7 +439,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Durable 202 acceptance is not a completed reply.
             return .submitted
         }
-        VoiceSessionTools.register(on: value, controller: voiceController)
 
         let configuration = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
             .loadOrCreate().document.configuration) ?? NeoYControlPlaneConfiguration()

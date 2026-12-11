@@ -12,7 +12,8 @@ final class NativeUISmokeTests: XCTestCase {
         XCTAssertTrue(NeoYMenuVisibility(capabilities: capabilities).showsVoice)
 
         capabilities.disabledTools.insert("voice.reply")
-        XCTAssertFalse(NeoYMenuVisibility(capabilities: capabilities).showsVoice)
+        XCTAssertTrue(NeoYMenuVisibility(capabilities: capabilities).showsVoice,
+                      "Retired MCP tool settings must not disable local Sprite speech")
         capabilities.disabledTools.remove("voice.reply")
         XCTAssertTrue(NeoYMenuVisibility(capabilities: capabilities).showsVoice)
         capabilities.disabledTools.insert("voice.session")

@@ -331,9 +331,7 @@ final class NeoYSetupModel: ObservableObject {
         let store = NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
         guard let configuration = try? store.loadOrCreate().document.configuration else { return }
         disabledDiscoveredTools = configuration.capabilities.disabledTools
-        if disabledDiscoveredTools.remove("voice.session") != nil {
-            disabledDiscoveredTools.insert("voice.reply")
-        }
+        disabledDiscoveredTools.subtract(["voice.reply", "voice.session"])
         nativeEnabledTools = Set(NeoYRemoteToolCatalog.nativeOptionalTools.compactMap { tool, capability in
             configuration.capabilities.isEnabled(capability) ? tool : nil
         })
@@ -1248,7 +1246,6 @@ struct NeoYSetupView: View {
     private func featureTitle(_ tool: String) -> String {
         switch tool {
         case "ask_questions": "Ask Questions"
-        case "voice.reply": "Voice"
         default: tool.capitalized
         }
     }

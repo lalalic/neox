@@ -391,7 +391,8 @@ final class NeoCLISetupTests: XCTestCase {
         let list = NeoYRemoteToolCatalog.visibleFeatureTools(
             discovered: ["computer", "discord", "markcut.preview", "events", "shell"],
             disabled: ["voice.session"])
-        XCTAssertEqual(list, ["computer", "discord", "voice.reply"])
+        XCTAssertEqual(list, ["computer", "discord"])
+        XCTAssertFalse(list.contains("voice.reply"))
         let refreshed = NeoYRemoteToolCatalog.visibleFeatureTools(
             discovered: ["computer", "new_provider_tool", "shell"], disabled: [])
         XCTAssertEqual(refreshed, ["computer", "new_provider_tool"])

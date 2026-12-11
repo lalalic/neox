@@ -251,48 +251,33 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(duplicateFinal, final)
     }
 
-    func testNoMicMCPFacadeRoundTripSubmitsThenDeliversCorrelatedSegments() async throws {
+    func testVoiceMCPToolRemovedButNativeOrchestratorDuplexStillSpeaks() async throws {
         let synth = FakeSynthesizer()
-        let server = MCPServer(name: "voice-e2e", port: 0)
         let controller = VoiceSessionController(synthesizer: synth) { session, correlation, text in
-            XCTAssertEqual(session, "mcp-session")
+            XCTAssertEqual(session, "native-session")
             XCTAssertEqual(text, "你好，今天天气怎么样？")
             XCTAssertFalse(correlation.isEmpty)
             return .submitted
         }
-        controller.beginTestingSession(id: "mcp-session")
-        VoiceSessionTools.register(on: server, controller: controller)
-
-        XCTAssertEqual(server.toolNames.filter { $0.hasPrefix("voice.") }, ["voice.reply"])
+        controller.beginTestingSession(id: "native-session")
         let pending = await controller.inject(text: "你好，今天天气怎么样？")
         XCTAssertEqual(pending.status, "submitted")
         XCTAssertTrue(synth.spoken.isEmpty)
-
-        let first = try await server.invokeRegisteredTool("voice.reply", arguments: .object([
-            "text": .string("你好，"),
-        ]))
-        XCTAssertEqual(try receiptObject(first)["status"] as? String, "queued")
-        let second = try await server.invokeRegisteredTool("voice.reply", arguments: .object([
-            "text": .string("今天晴转多云。"),
-        ]))
-        XCTAssertEqual(try receiptObject(second)["status"] as? String, "queued")
+        // Native Orchestrator owns the callback; no voice.reply MCP endpoint.
+        let first = try await controller.reply(sessionID: pending.sessionID,
+            correlationID: pending.correlationID, sequence: 0, text: "你好，", final: false)
+        XCTAssertEqual(first.status, "delivered")
+        let second = try await controller.reply(sessionID: pending.sessionID,
+            correlationID: pending.correlationID, sequence: 1, text: "今天晴转多云。", final: true)
+        XCTAssertEqual(second.status, "completed")
         XCTAssertEqual(synth.spoken, ["你好，", "今天晴转多云。"])
-        do {
-            _ = try await server.invokeRegisteredTool("voice.reply", arguments: .object(["text": .string(" ")]))
-            XCTFail("empty speech accepted")
-        } catch {}
     }
 
-    func testVoiceReplyWorksWithoutAnSTTSession() async throws {
+    func testNativeVoiceCanSpeakWithoutAnSTTSession() {
         let synth = FakeSynthesizer()
-        let server = MCPServer(name: "standalone-voice", port: 0)
         let controller = VoiceSessionController(synthesizer: synth)
-        VoiceSessionTools.register(on: server, controller: controller)
-        let result = try await server.invokeRegisteredTool("voice.reply", arguments: .object([
-            "text": .string("Ordinary ChatGPT reply")
-        ]))
-        XCTAssertEqual(try receiptObject(result)["status"] as? String, "queued")
-        XCTAssertEqual(synth.spoken, ["Ordinary ChatGPT reply"])
+        controller.speak("A local Sprite reply")
+        XCTAssertEqual(synth.spoken, ["A local Sprite reply"])
     }
 
     func testReplyMustMatchAuthenticatedActiveSessionAndCorrelation() async throws {
@@ -482,7 +467,4 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(receipt.error, "command unavailable")
     }
 
-    private func receiptObject(_ result: String) throws -> [String: Any] {
-        try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
-    }
 }

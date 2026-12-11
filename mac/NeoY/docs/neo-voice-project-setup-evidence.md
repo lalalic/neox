@@ -1,3 +1,8 @@
+> **Historical evidence (2026-10-18), superseded.** The ChatGPT Project/voice MCP
+> callback design below was never fully established and is no longer the
+> product architecture. Neo.app 2.3.39 removed `voice.reply` entirely from
+> public MCP; native Sprite uses Sol Orchestrator and private playback.
+
 # Neo Voice Project setup result
 
 Date: 2026-10-18 (fresh Browser Workspace verification)
