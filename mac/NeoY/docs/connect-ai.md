@@ -49,11 +49,11 @@ Development checks: `node --test mac/NeoY/Tests/Scripts/connect-ai.test.mjs` fro
 
 The AI connector display name is configured through `$NEO_HOME/data/app/deployment.json` as `aiConnectorName` (default `neo`). It is not the network endpoint. For a temporary parallel ChatGPT rollout, set this to `neo-new` until a real remote Neo MCP tool call has verified the replacement. Do not remove the existing active connector before that verification.
 
-Public Neo MCP endpoint: `https://neo.qili2.com/mcp`. The same hostname hosts the public `/setup/` selector; the Cloudflare Worker routes MCP and OAuth endpoints to the authenticated Neo tunnel origin.
+Public Neo MCP endpoint: `https://my.neo.qili2.com/mcp`. The public `https://neo.qili2.com/setup/` selector is served separately by the Neo homepage Worker; only `my.neo.qili2.com` routes MCP/OAuth to the authenticated Neo tunnel origin.
 
 The public Neo homepage hostname is fronted by the Cloudflare Worker and must not
 be claimed by the tunnel DNS manager. Neo Master deployment.json sets
-publicHostname=neo.qili2.com and tunnelDNSHostname=neo-origin.qili2.com;
+publicHostname=my.neo.qili2.com and tunnelDNSHostname=neo-origin.qili2.com;
 Neo.app uses the former for public HTTPS and OAuth issuer metadata, but routes
 the named Cloudflare tunnel only to the latter. For non-Worker deployments,
 tunnelDNSHostname may be omitted and defaults to publicHostname.
@@ -64,7 +64,7 @@ Quick Tunnel without an account or a hostname; **Own Domain** requires a user
 Cloudflare account and user-managed hostname. When `cloudflared` is missing Neo
 automatically downloads a pinned, SHA-256-verified release for the host
 architecture. Both routes terminate at the user's own Neo.app, never the
-owner's `neo.qili2.com/mcp`. Before setup, the coordinator verifies that the
+owner's `my.neo.qili2.com/mcp`. Before setup, the coordinator verifies that the
 public OAuth resource metadata matches that endpoint and its issuer. Quick
 Tunnels are temporary and lack Cloudflare SSE/uptime guarantees.
 

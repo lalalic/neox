@@ -42,7 +42,7 @@ that already runs NeoY or legacy services.
 
 The **Remote** setup tab supports two independent, per-user routes. Neither
 route passes MCP requests through a Neo-owned relay or through the owner's
-`neo.qili2.com/mcp` endpoint. Public MCP access remains protected by local
+`my.neo.qili2.com/mcp` endpoint. Public MCP access remains protected by local
 Neo OAuth approval.
 
 - **Temporary (no Cloudflare account, no domain):** Enable Remote MCP, select

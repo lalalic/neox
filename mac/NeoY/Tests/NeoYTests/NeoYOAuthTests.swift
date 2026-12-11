@@ -124,10 +124,10 @@ final class NeoYOAuthTests: XCTestCase {
         }
         stored["access"] = [
             accessEntry("legacy-token", audience: "https://neoy.qili2.com/mcp"),
-            accessEntry("canonical-token", audience: "https://neo.qili2.com/mcp")]
+            accessEntry("canonical-token", audience: "https://my.neo.qili2.com/mcp")]
         stored["refresh"] = [
             accessEntry("legacy-refresh", audience: "https://neoy.qili2.com/mcp"),
-            accessEntry("canonical-refresh", audience: "https://neo.qili2.com/mcp")]
+            accessEntry("canonical-refresh", audience: "https://my.neo.qili2.com/mcp")]
         try JSONSerialization.data(withJSONObject: stored).write(to: stateURL, options: .atomic)
         let restored = NeoYOAuthService(clientID: clientID, consentToken: consent, stateURL: stateURL)
         XCTAssertFalse(restored.isAuthorizedBearer("legacy-token"))
@@ -137,7 +137,7 @@ final class NeoYOAuthTests: XCTestCase {
         let cleanedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
         let keptAccess = try XCTUnwrap(cleanedJSON["access"] as? [[String: Any]])
         XCTAssertEqual(keptAccess.count, 1)
-        XCTAssertEqual(keptAccess.first?["audience"] as? String, "https://neo.qili2.com/mcp")
+        XCTAssertEqual(keptAccess.first?["audience"] as? String, "https://my.neo.qili2.com/mcp")
         XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
             .keys.sorted(), original.keys.sorted())
     }

@@ -5,14 +5,14 @@ final class DeploymentSettingsTests: XCTestCase {
     func testWorkerFrontedDomainKeepsPublicAndTunnelDNSSeparate() throws {
         var settings = NeoYDeploymentSettings()
         settings.tunnelMode = .named
-        settings.publicHostname = "neo.qili2.com"
+        settings.publicHostname = "my.neo.qili2.com"
         settings.tunnelDNSHostname = "neo-origin.qili2.com"
-        XCTAssertEqual(settings.publicMCPURL, "https://neo.qili2.com/mcp")
+        XCTAssertEqual(settings.publicMCPURL, "https://my.neo.qili2.com/mcp")
         XCTAssertEqual(settings.configuredTunnelDNSHostname, "neo-origin.qili2.com")
         let yaml = try NeoYTunnelRuntime.namedTunnelConfiguration(
             tunnelID: "fixture", credentials: "/tmp/fixture.json", settings: settings)
         XCTAssertTrue(yaml.contains("hostname: neo-origin.qili2.com"))
-        XCTAssertFalse(yaml.contains("hostname: neo.qili2.com"))
+        XCTAssertFalse(yaml.contains("hostname: my.neo.qili2.com"))
         let decoded = try JSONDecoder().decode(NeoYDeploymentSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(decoded.tunnelDNSHostname, "neo-origin.qili2.com")
         settings.tunnelDNSHostname = "https://evil.example"
@@ -24,7 +24,7 @@ final class DeploymentSettingsTests: XCTestCase {
         settings.tunnelMode = .named
         settings.publicHostname = "neoy.qili2.com"
         XCTAssertThrowsError(try settings.validated())
-        settings.publicHostname = "neo.qili2.com"
+        settings.publicHostname = "my.neo.qili2.com"
         settings.tunnelDNSHostname = "NEOY.QILI2.COM."
         XCTAssertThrowsError(try settings.validated())
         settings.tunnelDNSHostname = "neo-origin.qili2.com"
@@ -40,7 +40,7 @@ final class DeploymentSettingsTests: XCTestCase {
         XCTAssertThrowsError(try NeoYTunnelRuntime.validateManagedConfiguration(stale, tunnelID: "fixture"))
         XCTAssertNoThrow(try NeoYTunnelRuntime.validateManagedConfiguration(safe, tunnelID: "fixture"))
         XCTAssertTrue(NeoYRetiredPublicHostname.matchesAudience("https://neoy.qili2.com/mcp"))
-        XCTAssertFalse(NeoYRetiredPublicHostname.matchesAudience("https://neo.qili2.com/mcp"))
+        XCTAssertFalse(NeoYRetiredPublicHostname.matchesAudience("https://my.neo.qili2.com/mcp"))
     }
 
     func testCleanUserNoAccountDefaultsToTemporaryTunnel() throws {
@@ -88,10 +88,10 @@ final class DeploymentSettingsTests: XCTestCase {
     func testNamedTunnelBootstrapsOnlyPrimaryHostAndVerifiesExistingConfig() throws {
         var settings = NeoYDeploymentSettings()
         settings.tunnelMode = .named
-        settings.publicHostname = "neo.qili2.com"
+        settings.publicHostname = "my.neo.qili2.com"
         let initial = try NeoYTunnelRuntime.namedTunnelConfiguration(
             tunnelID: "test-tunnel", credentials: "/tmp/test.json", settings: settings)
-        XCTAssertTrue(initial.contains("hostname: neo.qili2.com"))
+        XCTAssertTrue(initial.contains("hostname: my.neo.qili2.com"))
         XCTAssertFalse(initial.contains("gpu.qili2.com"))
         XCTAssertTrue(initial.hasSuffix("  - service: http_status:404\n"))
 

@@ -88,7 +88,8 @@ final class RetiredNeoMasterHostMigrationTests: XCTestCase {
         XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com.evil.example/mcp"))
         XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("http://neoy.qili2.com/mcp"))
         XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neoy.qili2.com:8443/mcp"))
-        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://neo.qili2.com/mcp"))
+        XCTAssertTrue(RemoteMCPClient.isRetiredNeoEndpoint("https://neo.qili2.com/mcp"))
+        XCTAssertFalse(RemoteMCPClient.isRetiredNeoEndpoint("https://my.neo.qili2.com/mcp"))
     }
 
     func testRetiredHostNeverPreferredAsGenericBonjourURL() {

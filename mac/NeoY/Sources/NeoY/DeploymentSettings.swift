@@ -13,7 +13,7 @@ struct NeoYDeploymentSettings: Codable, Equatable {
     var tunnelName: String = ""
     var publicHostname: String = ""
     /// Optional DNS routing alias for Worker-fronted public hostnames.
-    /// For the Neo homepage, publicHostname=neo.qili2.com and
+    /// For the personal Neo Gateway, publicHostname=my.neo.qili2.com and
     /// tunnelDNSHostname=neo-origin.qili2.com. Never claim the Worker domain.
     var tunnelDNSHostname: String? = nil
     var configuredTunnelDNSHostname: String { tunnelDNSHostname ?? publicHostname }
@@ -116,7 +116,7 @@ struct NeoYDeploymentSettings: Codable, Equatable {
             for hostname in [publicHostname, configuredTunnelDNSHostname] where !hostname.isEmpty {
                 guard !NeoYRetiredPublicHostname.matches(hostname) else {
                     throw NSError(domain: "NeoY", code: 9, userInfo: [NSLocalizedDescriptionKey:
-                        "Legacy Neo public hostname is retired. Use neo.qili2.com with tunnel origin neo-origin.qili2.com."])
+                        "Legacy Neo public hostname is retired. Use my.neo.qili2.com with tunnel origin neo-origin.qili2.com."])
                 }
                 guard hostname.contains("."), !hostname.contains("://"), !hostname.contains("/") else {
                     throw NSError(domain: "NeoY", code: 3,

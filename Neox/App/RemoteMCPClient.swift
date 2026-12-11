@@ -33,7 +33,7 @@ final class RemoteMCPClient: ObservableObject {
     // One explicit first-party hostname retirement, NEVER generic redirect or
     // Bonjour-driven cross-origin credential transfer.
     static let retiredNeoEndpoint = "https://neoy.qili2.com/mcp"
-    static let canonicalNeoEndpoint = "https://neo.qili2.com/mcp"
+    static let canonicalNeoEndpoint = "https://my.neo.qili2.com/mcp"
     private static let migrationKey = "neox.retiredNeoMasterMigratedV1"
 
     static func isRetiredNeoEndpoint(_ raw: String) -> Bool {
@@ -41,7 +41,7 @@ final class RemoteMCPClient: ObservableObject {
               let components = URLComponents(string: origin),
               components.port == nil || components.port == 443,
               let host = components.host else { return false }
-        return host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "neoy.qili2.com"
+        return ["neoy.qili2.com", "neo.qili2.com"].contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
     }
 
     /// Update only local nonsecret preferences. Old OAuth issuers are revoked
