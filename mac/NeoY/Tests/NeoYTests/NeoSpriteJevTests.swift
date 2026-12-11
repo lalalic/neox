@@ -73,6 +73,20 @@ private final class NeoSpriteJevHTTPFixture: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
+            if request.url?.path == "/decision/v1/token" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"),
+                               "Bearer " + String(repeating: "a", count: 64))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Neo-Decision-Scope"), "sprite")
+                let payload = try JSONSerialization.data(withJSONObject: [
+                    "access_token": "v1.test.signature", "expires_in": 3600, "scope": "sprite"
+                ])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                               httpVersion: "HTTP/1.1", headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: payload)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
             try Self.verify?(request)
             let reply: [String: Any] = ["answers": [
                 "gesture": ["type": "choice", "choice": "glide", "confidence": 0.89],
@@ -118,7 +132,7 @@ extension NeoSpriteJevTests {
             XCTAssertEqual(request.url?.host, "api.qili2.com")
             XCTAssertEqual(request.url?.path, "/decision/v1/decisions")
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Neo-Decision-Scope"), "sprite")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + String(repeating: "a", count: 64))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer v1.test.signature")
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
             var data = request.httpBody ?? Data()

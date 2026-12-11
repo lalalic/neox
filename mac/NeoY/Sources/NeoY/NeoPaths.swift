@@ -51,21 +51,41 @@ enum NeoYPaths {
     static let handoffDirectory = layout.handoff
     static let exports = supportDirectory.appendingPathComponent("exports", isDirectory: true)
 
-    private static func configureManagedDecisionForRelay() {
-        let token = layout.home.appendingPathComponent("data/decision/service.token")
+    private static func validNeoAPIKey(_ file: URL) -> Bool {
         let fm = FileManager.default
-        guard let attributes = try? fm.attributesOfItem(atPath: token.path),
-              attributes[.type] as? FileAttributeType == .typeRegular,
-              ((attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0,
-              let contents = try? String(contentsOf: token, encoding: .utf8)
-                  .trimmingCharacters(in: .whitespacesAndNewlines),
-              contents.count == 64,
-              contents.allSatisfy({ $0.isHexDigit }) else { return }
-        let dir = layout.userHome.appendingPathComponent(".config/agents-relay", isDirectory: true)
-        let target = dir.appendingPathComponent("neo-managed-decision.json")
+        guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0,
+              let key = try? String(contentsOf: file, encoding: .utf8)
+                  .trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return key.utf8.count == 64 && key.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    private static func configureManagedDecisionForRelay() {
+        let fm = FileManager.default
+        let credential = layout.home.appendingPathComponent("data/identity/api-key")
+        let legacy = layout.home.appendingPathComponent("data/decision/service.token")
+        // One-time, safe migration of the existing registered installation
+        // credential. Never generate an unregistered key, replace an existing
+        // identity, or copy a shared token into the app distribution.
+        if !fm.fileExists(atPath: credential.path), validNeoAPIKey(legacy) {
+            do {
+                let dir = credential.deletingLastPathComponent()
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                                       attributes: [.posixPermissions: 0o700])
+                try fm.moveItem(at: legacy, to: credential)
+            } catch {
+                NSLog("Neo API key migration unavailable: %@", error.localizedDescription)
+            }
+        }
+        guard validNeoAPIKey(credential) else { return }
+        let dir = layout.userHome.appendingPathComponent(".agents-relay", isDirectory: true)
+        let target = dir.appendingPathComponent("managed-decision.json")
         let data: [String: String] = [
             "endpoint": "https://api.qili2.com/decision/v1/decisions",
-            "tokenFile": token.path
+            "tokenFile": credential.path
         ]
         guard let json = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]) else { return }
         do {

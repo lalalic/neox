@@ -547,13 +547,14 @@ provisioning is a separate requirement.
 
 ### Managed decision inference
 
-Neo Sprite uses `https://api.qili2.com/decision/v1/decisions` with scope `sprite`
-and a private installation token stored at `~/.neo/data/decision/service.token`.
-The old `sprite/openrouter.key` and direct OpenRouter API are not used.
-When a valid token exists, NeoY provisions only a provider URL and token-file
-path into `~/.config/agents-relay/neo-managed-decision.json`; standalone Relay
-continues to use deterministic code routing. Missing credentials fail closed
-and Sprite continues to use its safe local animation fallback.
+Sprite and Neo-managed Relay share the same registered Neo installation
+identity (`NEO_API_KEY` or `~/.neo/data/identity/api-key`, mode 0600). Neo.app
+migrates the old `data/decision/service.token` once when installed. The root
+credential is sent only to the Decision Worker's `/decision/v1/token` endpoint
+to obtain one-hour, scope-specific access tokens, never directly to Jev inference.
+Sprite caches the scoped token in memory; Relay independently caches its scoped
+token. NeoY writes the provider path to `~/.agents-relay/managed-decision.json`.
+Standalone Relay remains deterministic and requires no Neo account or key.
 
-New-user token issuance is a separate authenticated enrollment responsibility;
-no shared provider key is bundled with Neo.app.
+New-device registration must be issued by the Neo cloud identity/enrollment
+flow; the app will not create an unregistered identity or bundle a shared key.
