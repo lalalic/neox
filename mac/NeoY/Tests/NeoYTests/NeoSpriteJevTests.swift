@@ -18,6 +18,12 @@ final class NeoSpriteJevTests: XCTestCase {
     }
     func testStateInputCannotContainToolArgsOrRawUserContent() {
         XCTAssertEqual(NeoSpriteJev.moodLabel(.working), "operation_active")
-        XCTAssertEqual(Set(NeoSpriteJev.allowed(.attention).keys), ["approach", "signal"])
+        XCTAssertEqual(Set(NeoSpriteJev.allowed(.attention).keys), ["approach", "signal", "hover"])
+        XCTAssertEqual(Set(NeoSpriteJev.allowed(.idle).keys),
+                       ["stroll", "rest", "glide", "orbit", "hover"])
+        XCTAssertEqual(NeoSpriteJev.allowed(.idle)["glide"], .glide)
+        XCTAssertEqual(NeoSpriteJev.allowed(.idle)["orbit"], .orbit)
+        XCTAssertEqual(NeoSpriteJev.allowed(.completed)["twirl"], .twirl)
+        XCTAssertEqual(NeoSpriteJev.allowed(.attention)["signal"], .wave)
     }
 }

@@ -122,6 +122,7 @@ final class NeoSpriteController {
         onRoamingChanged?(enabled)
         pauseMovementUntil = .distantPast
         lastMotionTick = Date()
+        motion.resetRoute()
         renderActivity()
     }
 
@@ -129,6 +130,7 @@ final class NeoSpriteController {
         UserDefaults.standard.removeObject(forKey: Self.positionXKey)
         UserDefaults.standard.removeObject(forKey: Self.positionYKey)
         guard let panel else { return }
+        motion.resetRoute()
         panel.setFrameOrigin(Self.defaultPosition())
     }
 
@@ -192,8 +194,14 @@ final class NeoSpriteController {
             self.onListen()
         }
         robot.onDoubleClick = { [weak self] in self?.onOpenSetup() }
+        robot.onDragStarted = { [weak self] in
+            // The owner, not the route engine, controls position while dragging.
+            self?.pauseMovementUntil = .distantFuture
+            self?.motion.resetRoute()
+        }
         robot.onDragFinished = { [weak self] in
             self?.persistPosition()
+            self?.motion.resetRoute()
             self?.pauseMovementUntil = Date().addingTimeInterval(20)
         }
         robot.onRightClick = { [weak self, weak robot] event in
@@ -269,9 +277,11 @@ final class NeoSpriteController {
         jevTask = Task { @MainActor [weak self] in
             let choice = await NeoSpriteJev().choose(mood: mood, prior: fallback)
             guard let self, !Task.isCancelled, self.isEnabled,
-                  self.activity.snapshot.mood == mood, let choice else { return }
+                  self.activity.snapshot.mood == mood else { return }
+            // Missing network/key/low-confidence decisions revert to native
+            // behavior; stale gestures do not remain stuck indefinitely.
             self.jevPose = choice
-            self.jevMood = mood
+            self.jevMood = choice == nil ? nil : mood
         }
     }
 
@@ -296,6 +306,13 @@ final class NeoSpriteController {
         let now = Date()
         let elapsed = min(max(now.timeIntervalSince(lastMotionTick), 0), 0.15)
         lastMotionTick = now
+        // Long idle periods may vary the gesture without repeatedly charging
+        // the model on every animation frame. Event changes still react promptly.
+        if activity.snapshot.mood == .idle, isRoamingEnabled,
+           !voice.isSpeaking, voice.state != .listening,
+           now.timeIntervalSince(jevUpdated) >= 60 {
+            chooseGesture(for: .idle)
+        }
         let pose = currentPose()
         renderer.setPose(pose)
         guard isRoamingEnabled, now >= pauseMovementUntil,

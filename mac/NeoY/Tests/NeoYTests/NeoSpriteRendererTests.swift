@@ -20,6 +20,11 @@ final class NeoSpriteRendererTests: XCTestCase {
         renderer.apply(.completed)
         renderer.setPose(.working)
         renderer.setPose(.walk)
+        renderer.setPose(.glide)
+        renderer.setPose(.orbit)
+        renderer.setPose(.hover)
+        renderer.setPose(.wave)
+        renderer.setPose(.twirl)
         renderer.setPose(.run)
         renderer.setPose(.listening)
         renderer.setPose(.speaking)
@@ -37,11 +42,14 @@ final class NeoSpriteRendererTests: XCTestCase {
         for i in 0..<500 {
             // Simulate interruption at arbitrary phase of a previously running action.
             character.position.y = CGFloat(i % 3 == 0 ? 50 : -50)
+            character.eulerAngles.y = .pi
             head.eulerAngles.z = 0.5
             renderer.apply([.idle, .working, .healing, .attention, .completed][i % 5])
             XCTAssertEqual(character.position.y, expectedY, accuracy: 0.0001,
                            "A state transition must reset the rest position")
             XCTAssertEqual(head.eulerAngles.z, 0, accuracy: 0.0001)
+            XCTAssertEqual(character.eulerAngles.y, 0, accuracy: 0.0001,
+                           "Twirl must never leave accumulated yaw after a state change")
         }
         renderer.isPlaying = false
     }

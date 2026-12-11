@@ -7,6 +7,7 @@ final class NeoSpriteRenderer: SCNView {
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onRightClick: ((NSEvent) -> Void)?
+    var onDragStarted: (() -> Void)?
     var onDragFinished: (() -> Void)?
 
     private let character = SCNNode()
@@ -181,6 +182,7 @@ final class NeoSpriteRenderer: SCNView {
         // Cancelling a relative action mid-flight can leave a permanent offset.
         // Reset the anchor on EVERY state change, not only with Reduce Motion.
         character.position = restPosition
+        character.eulerAngles = SCNVector3Zero
         head.eulerAngles = SCNVector3Zero
         let glow: NSColor
         switch mood {
@@ -217,6 +219,10 @@ final class NeoSpriteRenderer: SCNView {
         mouth?.removeAllActions()
         mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
         head.removeAction(forKey: "pose")
+        character.removeAction(forKey: "twirl")
+        character.removeAction(forKey: "celebrate")
+        character.eulerAngles = SCNVector3Zero
+        if pose != .jump { character.position = restPosition }
         guard !reduceMotion else { return }
 
         if pose == .walk || pose == .run || pose == .recovering {
@@ -230,6 +236,32 @@ final class NeoSpriteRenderer: SCNView {
                     .rotateTo(x: 0, y: 0, z: -swing * sign, duration: period)
                 ])), forKey: "gait")
             }
+        }
+        if pose == .hover || pose == .glide || pose == .orbit {
+            // Lifted arms and tucked legs make flight visibly different from a run.
+            for (index, arm) in arms.enumerated() {
+                let angle: CGFloat = index == 0 ? -0.68 : 0.68
+                arm.runAction(.repeatForever(.sequence([
+                    .rotateTo(x: 0, y: 0, z: angle, duration: 0.55),
+                    .rotateTo(x: 0, y: 0, z: angle * 0.82, duration: 0.55)
+                ])), forKey: "flight")
+            }
+            for (index, leg) in legs.enumerated() {
+                leg.runAction(.rotateTo(x: 0, y: 0,
+                                        z: index == 0 ? 0.15 : -0.15, duration: 0.30))
+            }
+        }
+        if pose == .wave {
+            if let arm = arms.last {
+                arm.runAction(.repeatForever(.sequence([
+                    .rotateTo(x: 0, y: 0, z: -1.35, duration: 0.24),
+                    .rotateTo(x: 0, y: 0, z: -0.70, duration: 0.24)
+                ])), forKey: "wave")
+            }
+        }
+        if pose == .twirl {
+            // Named action + absolute reset prevents the original sprite drift.
+            character.runAction(.rotateBy(x: 0, y: 2 * .pi, z: 0, duration: 0.95), forKey: "twirl")
         }
         if pose == .working {
             // Alternating hand motions signal actual tool activity without text.
@@ -275,7 +307,10 @@ final class NeoSpriteRenderer: SCNView {
         let cursor = NSEvent.mouseLocation
         let dx = cursor.x - dragStart.x
         let dy = cursor.y - dragStart.y
-        if hypot(dx, dy) > 3 { didDrag = true }
+        if hypot(dx, dy) > 3 && !didDrag {
+            didDrag = true
+            onDragStarted?()
+        }
         guard didDrag else { return }
         window?.setFrameOrigin(NSPoint(x: windowStart.x + dx, y: windowStart.y + dy))
     }

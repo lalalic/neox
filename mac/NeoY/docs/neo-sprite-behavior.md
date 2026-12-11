@@ -29,8 +29,14 @@ Architecture Lens. It does not establish a new agent or mission runtime.
 
 ## Behavior / safety boundaries
 
-- Idle walking is within the visible bounds near the lower desktop edge.
-  It avoids the cursor and pauses after a manual drag; owner can disable roaming.
+- Idle motion travels through the entire current visible desktop in two
+  dimensions: smooth diagonals, vertical travel and gentle elliptical orbit.
+  Paths remain clipped to the screen, avoid the cursor, hold still if the
+  pointer is over Neo, and reset after a manual drag; owner can disable roaming.
+- Optional Jev 1.14 is an action selector, **not** an arbitrary remote motion
+  executor: it chooses from 12 approved gesture names based on non-sensitive
+  mood labels; no transcript, window coordinates or cursor data leaves the Mac.
+  It is rate-limited and has deterministic offline/low-confidence fallback.
 - Real local MCP tool lifecycle and capture-tour events drive working,
   recovery, attention, celebration, and idle states. Voice capture and playback
   override locomotion so the companion stays still for conversation.
@@ -43,8 +49,9 @@ Architecture Lens. It does not establish a new agent or mission runtime.
 ## Acceptance
 
 - Exercise 500 rapid pose/mood changes without cumulative model drift.
-- Simulate thousands of roaming steps: visible bounds, cursor avoidance,
-  movement speed and no motion during speaking/listening.
+- Simulate thousands of roaming steps: all desktop quadrants, vertical and
+  diagonal displacement, smooth bounded orbits, cursor avoidance and holds,
+  speed caps, and no motion during speaking/listening.
 - Test fake-synthesizer audio echo rejection, live interruption and retained
   pending correlation after a new listening turn begins.
 - Verify native build/signed install, visible moving sprite, and core MCP

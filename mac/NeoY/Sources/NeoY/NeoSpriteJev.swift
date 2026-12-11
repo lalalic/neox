@@ -31,11 +31,14 @@ struct NeoSpriteJev: Sendable {
 
     static func allowed(_ mood: NeoSpriteMood) -> [String: NeoSpritePose] {
         switch mood {
-        case .idle: return ["stroll": .walk, "rest": .idle]
-        case .working: return ["focus": .working, "rest": .idle]
-        case .healing: return ["pace": .recovering, "rest": .idle]
-        case .completed: return ["jump": .jump, "celebrate": .run]
-        case .attention: return ["approach": .run, "signal": .working]
+        case .idle: return ["stroll": .walk, "glide": .glide, "orbit": .orbit,
+                            "hover": .hover, "rest": .idle]
+        case .working: return ["focus": .working, "hover": .hover, "rest": .idle]
+        case .healing: return ["pace": .recovering, "orbit": .orbit,
+                               "hover": .hover, "rest": .idle]
+        case .completed: return ["jump": .jump, "celebrate": .run,
+                                 "twirl": .twirl, "hover": .hover]
+        case .attention: return ["approach": .run, "signal": .wave, "hover": .hover]
         }
     }
 
@@ -58,14 +61,18 @@ struct NeoSpriteJev: Sendable {
               let key = try? String(contentsOf: keyFile, encoding: .utf8)
                   .trimmingCharacters(in: .whitespacesAndNewlines), key.count >= 16 else { return nil }
         let descriptions: [String: String] = [
-            "stroll": "Walk gently along the bottom of the desktop",
+            "stroll": "Wander smoothly in every direction across the visible desktop",
             "rest": "Rest quietly and blink to avoid distraction",
             "focus": "Move hands slowly to show focused attention",
-            "pace": "Pace gently while recovering",
+            "pace": "Move carefully in two dimensions while recovering",
             "jump": "Jump briefly in celebration",
-            "celebrate": "Do a short excited run",
-            "approach": "Run briefly to attract attention",
-            "signal": "Wave hands to signal attention needed"
+            "celebrate": "Run excitedly along a two-dimensional route",
+            "approach": "Move briskly across the desktop without chasing the pointer",
+            "signal": "Wave hands to signal attention needed",
+            "glide": "Float freely diagonally or vertically around the visible screen",
+            "orbit": "Trace a small smooth elliptical path in two dimensions",
+            "hover": "Stay in place while gently floating and observing",
+            "twirl": "Rotate once in celebration without leaving the screen"
         ]
         let criteria = Self.allowed(mood).mapValues { _ in "" }.keys.reduce(into: [String: String]()) {
             $0[$1] = descriptions[$1] ?? ""

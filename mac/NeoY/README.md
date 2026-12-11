@@ -52,24 +52,34 @@ poses and movement, without floating text**. Optional OpenRouter Jev 1.14
 chooses one of a small whitelist of gestures from sanitized local state;
 missing/offline credentials fall back to deterministic local animations.
 
-### Animated desktop behavior and duplex voice (macOS 14+)
-
 Native capability and behavior contract: [Neo Sprite behavior](docs/neo-sprite-behavior.md).
 
-On modern Macs, Neo Sprite roams the lower desktop band and animates its legs and
-arms while walking. It runs when an operation needs attention, paces during
-recovery, and runs/jumps on an observed **operation** completion. It stops walking
-while actively listening or speaking. It stays inside the currently selected
-screen's visible bounds, avoids the pointer, pauses after a manual drag, and
-honors Reduce Motion. Disable **Autonomous Roaming** in the Neo menu or the
+On modern Macs, Neo Sprite can roam freely in **two dimensions across the
+visible desktop**, following smoothly interpolated, bounded waypoints; it is no
+longer restricted to a horizontal strip along the bottom. It walks and runs
+on diagonal routes, glides vertically, gently orbits, hovers, waves, twirls,
+and jumps. Gesture selection is event-driven; while idle it can re-evaluate
+roughly once a minute, not on every frame. The existing optional Jev Action
+Decision Engine accepts a sanitized mood and chooses one of **12** allowlisted
+gestures: `stroll`, `rest`, `glide`, `orbit`, `hover`, `focus`, `pace`, `jump`,
+`celebrate`, `twirl`, `approach`, `signal`. It never receives conversation text,
+credentials, cursor positions or desktop coordinates. The local engine plans
+motion independently and falls back to deterministic walking if remote
+decision-making is unavailable.
+
+Neo runs when an operation needs attention, paces during recovery, and
+celebrates on an observed **operation** completion. It stays put while
+actively listening or speaking and pauses its route when the pointer is over
+the Sprite so the owner can click it. It stays inside the current screen's
+visible bounds, avoids nearby cursor positions, pauses after a manual drag,
+and honors Reduce Motion. Disable **Autonomous Roaming** in the Neo menu or the
 sprite's right-click menu; the setting is local and persistent. Older macOS
 versions retain the basic stationary sprite.
 
-Click the sprite to begin hands-free conversation (when an existing voice
-thread is bound); double-click to open Setup. If no thread is bound, the voice
-UI guides the owner through selecting a ChatGPT conversation. The microphone
-is **never opened merely by showing the sprite**. Speech still uses the existing
-Neo voice command/delivery contracts, not a new MCP tool or independent agent.
+Click the sprite to begin hands-free conversation through the shared local
+Codex Orchestrator; double-click to open Setup. The microphone is **never
+opened merely by showing the sprite**. Speech still uses the existing Neo
+voice command/delivery contracts, not a new MCP tool or independent agent.
 On a supported microphone/audio interface, the input engine enables Apple voice
 processing for acoustic echo cancellation. During synthesis, input remains
 live and may interrupt audio when a distinct user utterance is recognized;
