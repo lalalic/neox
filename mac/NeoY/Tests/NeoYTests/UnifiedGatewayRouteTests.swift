@@ -74,6 +74,17 @@ final class UnifiedGatewayRouteTests: XCTestCase {
     }
 
     func testRouteAllowlistAndPrivateLoopbackPorts() {
+        let personal = UnifiedGatewayRoute.match(method: "POST", path: "/neo-model/v1/responses", browserAuthorized: false, bearerAuthorized: true)
+        XCTAssertEqual(personal?.port, 8769)
+        XCTAssertEqual(personal?.path, "/neo-model/v1/responses")
+        XCTAssertTrue(personal?.requiresModelToken == true)
+        XCTAssertTrue(personal?.streaming == true)
+        for rejected in ["/neo-model/v1/models", "/neo-model/v1/responses/other", "/neo-model/v1/responses/../admin", "/neo-model/v1/%72esponses"] {
+            XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: rejected, browserAuthorized: false, bearerAuthorized: true))
+        }
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/neo-model/v1/responses", browserAuthorized: false, bearerAuthorized: true))
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: "/neo-model/v1/responses", browserAuthorized: true, bearerAuthorized: false))
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: "/neo-model/v1/responses", browserAuthorized: false, bearerAuthorized: false))
         let model = UnifiedGatewayRoute.match(method: "POST", path: "/orchestrator-chat/messages", browserAuthorized: false, bearerAuthorized: true)
         XCTAssertEqual(model?.port, 8769)
         XCTAssertEqual(model?.path, "/orchestrator-chat/messages")

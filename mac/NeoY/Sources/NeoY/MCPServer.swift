@@ -750,7 +750,7 @@ public final class MCPServer {
             }
             sendJSON(connection:connection,status:200,json:["csrf":csrf]);return
         }
-        if path.hasPrefix("/dashboard/") || path.hasPrefix("/relay/") || path.hasPrefix("/orchestrator-chat/") {
+        if path.hasPrefix("/dashboard/") || path.hasPrefix("/relay/") || path.hasPrefix("/orchestrator-chat/") || path.hasPrefix("/neo-model/") {
             guard let route=UnifiedGatewayRoute.match(method:method,path:path,
                                                        browserAuthorized:gatewayBrowser,
                                                        bearerAuthorized:gatewayBearer) else {

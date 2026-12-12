@@ -87,6 +87,11 @@ enum UnifiedGatewayRoute {
             }
             return nil
         }
+        // Personal Responses API uses the existing Neo bearer and private Models hop.
+        // Never expose arbitrary /neo-model paths, methods or browser cookies.
+        if bearerAuthorized && method == "POST" && path == "/neo-model/v1/responses" {
+            return Target(port: 8769, path: path, requiresModelToken: true, streaming: true)
+        }
         if bearerAuthorized && path.hasPrefix("/orchestrator-chat/") {
             let name=String(path.dropFirst("/orchestrator-chat/".count))
             guard orchestratorMethods[name] == method else { return nil }
