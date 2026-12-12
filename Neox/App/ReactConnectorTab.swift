@@ -1,0 +1,224 @@
+#if NEO_RN_PILOT
+import SwiftUI
+
+/// React Native presentation for Connector; native services remain authoritative.
+struct ReactConnectorTab: View {
+    @EnvironmentObject private var bridge: ServerController
+    @EnvironmentObject private var savedMaster: RemoteMCPClient
+    @StateObject private var runtime = NeoReactRuntime.shared
+    @StateObject private var tours = CaptureTourStore.shared
+    @State private var session = UUID().uuidString
+    @State private var usingNativeFallback = false
+    @State private var showingRemote = false
+    @State private var showingVlogSubmission = false
+    @State private var showingTourRunner = false
+    @State private var hasTemp = false
+    @State private var clearingTemp = false
+    @State private var remoteChecked = false
+
+    var body: some View {
+        Group {
+            if runtime.ready && !runtime.failed && !usingNativeFallback {
+                ReactJobsHost(props: reactProps,
+                              onUnsupported: { usingNativeFallback = true },
+                              module: "NeoConnector")
+            } else if runtime.failed || usingNativeFallback {
+                StatusView()
+            } else {
+                ProgressView("Starting Connector…")
+            }
+        }
+        .sheet(isPresented: $showingRemote) { RemoteControlView() }
+        .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
+        .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
+        .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
+            handleReactAction(event)
+        }
+        .task(id: "\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
+            runtime.start()
+            guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
+            while !Task.isCancelled {
+                if !clearingTemp { hasTemp = bridge.hasTemporaryFiles }
+                do { try await Task.sleep(for: .seconds(2)) }
+                catch { return }
+            }
+        }
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
+            guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
+            guard !showingRemote else { return }
+            while !Task.isCancelled {
+                await checkSavedMaster()
+                do { try await Task.sleep(for: .seconds(30)) }
+                catch { return }
+            }
+        }
+    }
+
+    private var reactProps: [AnyHashable: Any] {
+        let preferred = bridge.preferredBridge.map(Self.safeDisplayName)
+        let nearby = bridge.discoveredBridges.map { Self.safeDisplayName($0.displayName) }
+        let toolNames = bridge.registeredTools.filter(Self.isSafeToolName)
+        return [
+            "session": session,
+            "preferredBridge": preferred.map { $0 as Any } ?? NSNull(),
+            "discoveredNearby": nearby,
+            "connected": savedMaster.connected,
+            "remoteChecked": remoteChecked,
+            "hasCredential": savedMaster.hasCredential,
+            "remoteStatus": StatusView.masterStatus(
+                nearby: bridge.discoveredBridges.contains { $0.name == bridge.preferredBridge },
+                authenticated: savedMaster.connected,
+                checked: remoteChecked,
+                hasCredential: savedMaster.hasCredential
+            ),
+            "registeredTools": toolNames,
+            "logLines": safeLogLines,
+            "hasTemporaryFiles": hasTemp,
+            "transactionState": bridge.transaction.map { Self.transactionState($0.state) } ?? "idle",
+            "captureTourDescription": captureTourDescription,
+            "toolSummaries": Self.toolSummaries,
+            "siriSummaries": Self.siriSummaries
+        ]
+    }
+
+    /// Logs can include network addresses or error text. Export only recognized,
+    /// fixed summaries, and keep the visible history small.
+    private var safeLogLines: [String] {
+        Array(bridge.logLines.suffix(120).compactMap { line in
+            let time = Self.safeLogTime(line)
+            let summary: String
+            if line.contains("neox listening on") {
+                summary = "Server listening"
+            } else if line.contains("start failed:") {
+                summary = "Server failed to start"
+            } else if line.contains("caps:") {
+                summary = "Device capabilities checked"
+            } else if line.contains("exports cleared") {
+                summary = "Temporary files cleared"
+            } else if line.contains("exports clear failed") {
+                summary = "Temporary file cleanup failed"
+            } else if line.contains("photos access:") {
+                summary = "Photos access updated"
+            } else if let marker = line.range(of: "▸ ") {
+                let name = String(line[marker.upperBound...]).split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+                guard bridge.registeredTools.contains(name), Self.isSafeToolName(name) else { return nil }
+                summary = "Tool request: \(name)"
+            } else {
+                return nil
+            }
+            return String([time, summary].compactMap { $0 }.joined(separator: " ").prefix(120))
+        }.suffix(24))
+    }
+
+    private var captureTourDescription: String {
+        guard let tour = tours.session else { return "No active Capture Tour" }
+        let state = ["pending", "ready", "completed"].contains(tour.state) ? tour.state : "in progress"
+        return "\(state) · shot \(min(max(tour.currentIndex + 1, 1), tour.manifest.shots.count)) of \(tour.manifest.shots.count)"
+    }
+
+    private func checkSavedMaster() async {
+        guard !showingRemote, !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
+        let advertised = bridge.discoveredBridges.first { $0.name == preferred }
+        savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL, advertisedNodeID: advertised?.nodeID)
+        guard savedMaster.hasCredential && savedMaster.hasConfiguredAddress else {
+            remoteChecked = false
+            return
+        }
+        do { try await savedMaster.refreshNodeIdentity() }
+        catch {
+            if case RemoteError.nodeIdentityMismatch = error {
+                savedMaster.disconnect()
+                remoteChecked = true
+                return
+            }
+            if !savedMaster.hasCredential { remoteChecked = false; return }
+        }
+        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        await savedMaster.connect()
+        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        if savedMaster.connected {
+            await ReviewPushCoordinator.shared.retryRegistration()
+            await ReviewPushCoordinator.shared.syncPending()
+            if savedMaster.masterNeedsNewAuthorization {
+                do {
+                    try await savedMaster.verifyCanonicalBackendRoutes()
+                    guard ReviewPushCoordinator.shared.syncError == nil else { return }
+                    savedMaster.confirmCanonicalMasterRestored()
+                } catch { }
+            }
+        }
+        remoteChecked = true
+    }
+
+    private func handleReactAction(_ event: Notification) {
+        guard runtime.ready, !runtime.failed, !usingNativeFallback,
+              let info = event.userInfo,
+              info["session"] as? String == session,
+              info["area"] as? String == "connector",
+              info["payload"] as? [String: Any] != nil,
+              let action = info["action"] as? String else { return }
+        switch action {
+        case "showRemote" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            showingRemote = true
+        case "createVlog" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            showingVlogSubmission = true
+        case "tour" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            showingTourRunner = true
+        case "clearTemp":
+            guard hasTemp, !clearingTemp, bridge.hasTemporaryFiles else { return }
+            clearingTemp = true
+            Task { @MainActor in
+                _ = bridge.clearExports()
+                hasTemp = bridge.hasTemporaryFiles
+                clearingTemp = false
+            }
+        default:
+            return
+        }
+    }
+
+    private static func safeDisplayName(_ value: String) -> String {
+        String(value.filter { $0.isLetter || $0.isNumber || " _.-".contains($0) }.prefix(80))
+    }
+
+    private static func safeLogTime(_ line: String) -> String? {
+        let prefix = String(line.prefix(10))
+        let characters = Array(prefix)
+        guard characters.count == 10, characters[0] == "[", characters[3] == ":",
+              characters[6] == ":", characters[9] == "]",
+              [1, 2, 4, 5, 7, 8].allSatisfy({ characters[$0].isNumber }) else { return nil }
+        return prefix
+    }
+
+    private static func isSafeToolName(_ value: String) -> Bool {
+        !value.isEmpty && value.count <= 64 && value.allSatisfy {
+            $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-"
+        }
+    }
+
+    private static func transactionState(_ state: PhoneTransactionState) -> String {
+        switch state {
+        case .active: "active"
+        case .completed: "completed"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        case .timeout: "timeout"
+        }
+    }
+
+    private static let toolSummaries: [[String: String]] = [
+        ["name": "media.search", "summary": "Search the photo and video library"],
+        ["name": "media.export", "summary": "Export selected media"],
+        ["name": "media.clear", "summary": "Clear temporary exports"],
+        ["name": "vision.index", "summary": "Analyze the media library"],
+        ["name": "tour.start", "summary": "Start a guided Capture Tour"]
+    ]
+
+    private static let siriSummaries: [[String: String]] = [
+        ["intent": "Run Agent Task", "phrase": "create a vlog with Neox"],
+        ["intent": "Run Agent Task", "phrase": "run my agent with Neox"],
+        ["intent": "Analyze Media", "phrase": "analyze my media with Neox"],
+        ["intent": "Analyze Media", "phrase": "index my photos with Neox"]
+    ]
+}
+#endif
