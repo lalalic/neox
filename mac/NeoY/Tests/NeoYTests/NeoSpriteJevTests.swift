@@ -4,6 +4,13 @@ import XCTest
 
 @available(macOS 14.0, *)
 final class NeoSpriteJevTests: XCTestCase {
+    func testQiliKeyEnvironmentPrecedenceAndLegacyFallback() {
+        XCTAssertEqual(NeoSpriteJev.configuredKey(["QILI_API_KEY": "qili", "NEO_API_KEY": "legacy"]), "qili")
+        XCTAssertEqual(NeoSpriteJev.configuredKey(["NEO_API_KEY": "legacy"]), "legacy")
+        XCTAssertNil(NeoSpriteJev.configuredKey([:]))
+        XCTAssertEqual(NeoSpriteJev.configuredKey(["QILI_API_KEY": "", "NEO_API_KEY": "legacy"]), "")
+    }
+
     func testJevSelectsOnlyAllowedGesturesWithConfidence() throws {
         let good = try JSONSerialization.data(withJSONObject: [
             "answers": ["gesture": ["type": "choice", "choice": "jump", "confidence": 0.91]]

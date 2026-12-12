@@ -139,10 +139,17 @@ struct NeoSpriteJev: Sendable {
         ]
     }
 
+    // Client key-name migration only: Qili service credentials are not Neo
+    // personal OAuth tokens. Keep the previous environment name as fallback.
+    static func configuredKey(_ environment: [String: String]) -> String? {
+        if let key = environment["QILI_API_KEY"] { return key }
+        return environment["NEO_API_KEY"]
+    }
+
     func choose(mood: NeoSpriteMood, prior: NeoSpritePose,
                 context: NeoSpriteScreenContext) async -> Decision? {
         let key: String
-        if let configured = ProcessInfo.processInfo.environment["NEO_API_KEY"] {
+        if let configured = Self.configuredKey(ProcessInfo.processInfo.environment) {
             key = configured
         } else {
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: keyFile.path),
