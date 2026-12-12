@@ -547,8 +547,10 @@ provisioning is a separate requirement.
 
 ### Managed decision inference
 
-Neo.app/Sprite and Neo-managed Relay share the single Neo installation
-`NEO_API_KEY` or private `~/.neo/data/identity/api-key` (0600). The key is
+Neo.app/Sprite and Neo-managed Relay use the same registered installation
+key bytes, preferring `QILI_API_KEY`, with temporary read-only `NEO_API_KEY`
+client fallback, or private `~/.neo/data/identity/api-key` (0600).
+This cloud-service key is never treated as Neo Personal OAuth. The key is
 sent directly over HTTPS to `POST /decision/v1/decisions`, with the scope
 header `sprite` or `relay`; no separate session token or device invitation
 flow exists. The Worker validates the existing key hash allowlist and quotas.
