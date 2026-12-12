@@ -41,7 +41,7 @@ struct NeoxApp: App {
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                     .tag(MobileTab.chat)
                     .toolbar(.hidden, for: .tabBar)
-                RelayJobsView(master: savedMaster)
+                RelayJobsView(master: savedMaster, isActive: selectedTab == .jobs)
                     .tabItem { Label("Jobs", systemImage: "list.bullet.rectangle") }
                     .tag(MobileTab.jobs)
                     .toolbar(.hidden, for: .tabBar)

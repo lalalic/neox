@@ -1,0 +1,26 @@
+# Opt-in migration candidate. The standard Swift-only build is unchanged.
+include:
+  - project.yml
+targets:
+  NeoxApp:
+    sources:
+      - path: mobile/native
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEO_RN_PILOT"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postCompileScripts:
+      - name: Bundle Neo React Native
+        script: |
+          set -e
+          export PROJECT_ROOT="$PROJECT_DIR/mobile"
+          export NODE_BINARY="$(command -v node)"
+          export FORCE_BUNDLING=1
+          export CONFIGURATION=Release
+          export RCT_NO_LAUNCH_PACKAGER=1
+          export ENTRY_FILE="$PROJECT_ROOT/index.tsx"
+          export BUNDLE_COMMAND=export:embed
+          cd "$PROJECT_ROOT"
+          export CLI_PATH="$("$NODE_BINARY" --print "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })")"
+          "$PROJECT_ROOT/node_modules/react-native/scripts/react-native-xcode.sh"
+        basedOnDependencyAnalysis: false

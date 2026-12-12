@@ -656,15 +656,23 @@ final class RelayJobsStore: ObservableObject {
 
 struct RelayJobsView: View {
     @ObservedObject var master: RemoteMCPClient
+    private let isActive: Bool
     @StateObject private var store = RelayJobsStore()
+    #if NEO_RN_PILOT
+    @ObservedObject private var reactRuntime = NeoReactRuntime.shared
+    @State private var reactSession = UUID().uuidString
+    @State private var reactSelectedJob: RelayJob?
+    @State private var reactUsingFallback = false
+    #endif
     @State private var confirmationJob: RelayJob?
     @State private var failureMessage: String?
     @State private var failureTitle = "Job not cancelled"
     @State private var jelJob: RelayJob?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(master: RemoteMCPClient) {
+    init(master: RemoteMCPClient, isActive: Bool = true) {
         self.master = master
+        self.isActive = isActive
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-neo-jobs-pagination-fixture") {
             _store = StateObject(wrappedValue: RelayJobsStore(pageOperation: { offset, limit in
@@ -691,7 +699,114 @@ struct RelayJobsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            Group {
+                #if NEO_RN_PILOT
+                if reactRuntime.ready && !reactUsingFallback {
+                    ReactJobsHost(props: reactProps, onUnsupported: { reactUsingFallback = true })
+                } else {
+                    nativeJobsList
+                }
+                #else
+                nativeJobsList
+                #endif
+            }
+            #if NEO_RN_PILOT
+            .navigationDestination(item: $reactSelectedJob) { job in
+                RelayJobDetailView(job: job, store: store, master: master)
+                    .id("\(job.repository)#\(job.id)")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .init("NeoReactJobsAction"))) { event in
+                handleReactAction(event)
+            }
+            .task(id: isActive) {
+                if isActive { reactRuntime.start() }
+            }
+            #endif
+            .navigationDestination(for: RelayJob.self) { job in
+                RelayJobDetailView(job: job, store: store, master: master)
+                    .id("\(job.repository)#\(job.id)")
+            }
+            .sheet(item: $jelJob) { job in
+                RelayJELSheet(master: master, job: job)
+            }
+            .confirmationDialog(
+                "Cancel \(confirmationJob?.displayTitle ?? "Job")?",
+                isPresented: Binding(
+                    get: { confirmationJob != nil },
+                    set: { if !$0 { confirmationJob = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Cancel Job", role: .destructive) {
+                    guard let job = confirmationJob else { return }
+                    confirmationJob = nil
+                    Task {
+                        do { try await store.cancel(job) }
+                        catch {
+                            failureTitle = "Job not cancelled"
+                            if let safeError = error as? RelayJobCancellationError {
+                                failureMessage = safeError.errorDescription
+                            } else {
+                                failureMessage = "The Master could not confirm cancellation. Refresh and try again."
+                            }
+                        }
+                    }
+                }
+                Button("Keep Job", role: .cancel) { confirmationJob = nil }
+            } message: {
+                Text("This stops the Job through Relay and cannot be undone.")
+            }
+            .alert(failureTitle, isPresented: Binding(
+                get: { failureMessage != nil },
+                set: { if !$0 { failureMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { failureMessage = nil }
+            } message: {
+                Text(failureMessage ?? "Could not cancel this Job. Refresh and try again.")
+            }
+        }
+        .task(id: master.endpoint) {
+            // The user may pair/select Neo Master after Jobs was initially
+            // created by TabView. Always refresh on a selected Master change.
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-neo-jobs-ui-fixture") {
+                store.seedForUITest()
+                return
+            }
+            #endif
+            await store.refresh(from: master)
+            guard master.hasConfiguredAddress && master.hasCredential else { return }
+            // Subscribe to the authenticated, redacted Relay change stream.
+            // Never infer new state from SSE payloads; re-fetch durable REST.
+            while !Task.isCancelled {
+                do {
+                    let rest = try master.unifiedGatewayREST()
+                    try await rest.relayChanges(onConnected: {
+                        store.receiveLiveChange()
+                    }, onChange: {
+                        await store.refresh(from: master)
+                        store.receiveLiveChange()
+                    })
+                } catch {
+                    // Older Masters may not yet expose this route. Keep the
+                    // loaded Jobs usable and retry without switching identity.
+                }
+                if Task.isCancelled { return }
+                do { try await Task.sleep(for: .seconds(3)) }
+                catch { return }
+                // A new authenticated stream connection triggers a history
+                // refresh in an open detail so changes during the gap converge.
+            }
+        }
+        .onChange(of: master.connected) { _, isConnected in
+            // The same URL may be re-paired later with a valid credential.
+            // Jobs REST also works without this MCP connection, but a new
+            // successful pairing should restore the owner-visible list.
+            if isConnected { Task { await store.refresh(from: master) } }
+        }
+    }
+    private var nativeJobsList: some View {
+        List {
                 ForEach(store.ordered) { job in
                     NavigationLink(value: job) {
                         RelayJobRow(job: job, reduceMotion: reduceMotion)
@@ -776,89 +891,71 @@ struct RelayJobsView: View {
             // overrides individual row and Retry button accessibility IDs.
             .refreshable { await store.refresh(from: master) }
             .listStyle(.plain)
-            .navigationDestination(for: RelayJob.self) { job in
-                RelayJobDetailView(job: job, store: store, master: master)
-                    .id("\(job.repository)#\(job.id)")
-            }
-            .sheet(item: $jelJob) { job in
-                RelayJELSheet(master: master, job: job)
-            }
-            .confirmationDialog(
-                "Cancel \(confirmationJob?.displayTitle ?? "Job")?",
-                isPresented: Binding(
-                    get: { confirmationJob != nil },
-                    set: { if !$0 { confirmationJob = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("Cancel Job", role: .destructive) {
-                    guard let job = confirmationJob else { return }
-                    confirmationJob = nil
-                    Task {
-                        do { try await store.cancel(job) }
-                        catch {
-                            failureTitle = "Job not cancelled"
-                            if let safeError = error as? RelayJobCancellationError {
-                                failureMessage = safeError.errorDescription
-                            } else {
-                                failureMessage = "The Master could not confirm cancellation. Refresh and try again."
-                            }
-                        }
-                    }
-                }
-                Button("Keep Job", role: .cancel) { confirmationJob = nil }
-            } message: {
-                Text("This stops the Job through Relay and cannot be undone.")
-            }
-            .alert(failureTitle, isPresented: Binding(
-                get: { failureMessage != nil },
-                set: { if !$0 { failureMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { failureMessage = nil }
-            } message: {
-                Text(failureMessage ?? "Could not cancel this Job. Refresh and try again.")
-            }
+
+    }
+
+    #if NEO_RN_PILOT
+    private var reactProps: [AnyHashable: Any] {
+        [
+            "session": reactSession,
+            "jobs": store.jobs.map { job in
+                [
+                    "id": job.id, "title": job.title, "repository": job.repository,
+                    "status": job.status, "updatedAt": job.updatedAt, "createdAt": job.createdAt,
+                    "creationDisplay": RelayTimestamp.creationDisplay(job.createdAt) ?? "Date unavailable",
+                    "canCancel": store.canCancel(job), "canPause": store.canPerform(.pause, on: job),
+                    "canRecover": store.canPerform(.recover, on: job), "canOpenJEL": job.canOpenJEL,
+                    "busy": store.isCancelling(job)
+                ] as [String: Any]
+            },
+            "total": store.total, "hasMore": store.hasMore, "loading": store.isLoading || !store.hasLoaded,
+            "loadingMore": store.isLoadingMore, "loadError": store.loadError ?? "",
+            "reduceMotion": reduceMotion,
+            "qa": ProcessInfo.processInfo.arguments.contains("-neo-rn-qa")
+        ]
+    }
+
+    private func handleReactAction(_ event: Notification) {
+        guard isActive, !reactUsingFallback,
+              let payload = event.userInfo,
+              payload["session"] as? String == reactSession,
+              let action = payload["action"] as? String else { return }
+        switch action {
+        case "refresh":
+            Task { await store.refresh(from: master) }
+            return
+        case "more":
+            Task { await store.loadMore(from: master) }
+            return
+        case "fallback":
+            reactUsingFallback = true
+            return
+        default: break
         }
-        .task(id: master.endpoint) {
-            // The user may pair/select Neo Master after Jobs was initially
-            // created by TabView. Always refresh on a selected Master change.
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-neo-jobs-ui-fixture") {
-                store.seedForUITest()
-                return
-            }
-            #endif
-            await store.refresh(from: master)
-            guard master.hasConfiguredAddress && master.hasCredential else { return }
-            // Subscribe to the authenticated, redacted Relay change stream.
-            // Never infer new state from SSE payloads; re-fetch durable REST.
-            while !Task.isCancelled {
-                do {
-                    let rest = try master.unifiedGatewayREST()
-                    try await rest.relayChanges(onConnected: {
-                        store.receiveLiveChange()
-                    }, onChange: {
-                        await store.refresh(from: master)
-                        store.receiveLiveChange()
-                    })
-                } catch {
-                    // Older Masters may not yet expose this route. Keep the
-                    // loaded Jobs usable and retry without switching identity.
+        guard reactSelectedJob == nil, jelJob == nil, confirmationJob == nil,
+              let id = payload["jobID"] as? String,
+              let repo = payload["repository"] as? String,
+              let job = store.jobs.first(where: { $0.id == id && $0.repository == repo }) else { return }
+        switch action {
+        case "open": reactSelectedJob = job
+        case "jel" where job.canOpenJEL: jelJob = job
+        case "cancel" where store.canCancel(job) && !store.isCancelling(job): confirmationJob = job
+        case "pause", "recover":
+            guard let operation = RelayJobPauseAction(rawValue: action),
+                  store.canPerform(operation, on: job), !store.isCancelling(job) else { return }
+            Task {
+                do { try await store.perform(operation, on: job) }
+                catch {
+                    failureTitle = "Job action failed"
+                    failureMessage = "The Master could not confirm \(operation.title.lowercased()). Refresh and try again."
                 }
-                if Task.isCancelled { return }
-                do { try await Task.sleep(for: .seconds(3)) }
-                catch { return }
-                // A new authenticated stream connection triggers a history
-                // refresh in an open detail so changes during the gap converge.
+                await store.refresh(from: master)
             }
-        }
-        .onChange(of: master.connected) { _, isConnected in
-            // The same URL may be re-paired later with a valid credential.
-            // Jobs REST also works without this MCP connection, but a new
-            // successful pairing should restore the owner-visible list.
-            if isConnected { Task { await store.refresh(from: master) } }
+        default: break
         }
     }
+    #endif
+
 }
 
 private struct RelayJobRow: View {

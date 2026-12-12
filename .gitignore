@@ -15,3 +15,14 @@ __pycache__/
 
 # Local Apple Delivery archives, logs and release evidence
 runs/
+
+# Opt-in Expo brownfield build artifacts
+/Pods/
+/Neox.xcworkspace/
+/Neox/Resources/Expo.plist
+/.xcode.env.local
+
+/node_modules
+
+/.xcode.env
+/.xcode.env.updates
