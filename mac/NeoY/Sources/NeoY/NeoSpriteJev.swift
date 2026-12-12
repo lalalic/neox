@@ -6,7 +6,7 @@ import Foundation
 @available(macOS 14.0, *)
 struct NeoSpriteJev: Sendable {
     static let keyRelativePath = "data/identity/api-key"
-    static let model = "typesafe/jev-1.14"
+    static let model = "typesafe/jev-1.13"
     private let session: URLSession
     private let keyFile: URL
     private let endpoint: URL

@@ -143,7 +143,7 @@ extension NeoSpriteJevTests {
                   let questions = body["questions"] as? [String: Any] else {
                 XCTFail("Jev action request must include structured questions"); return
             }
-            XCTAssertEqual(body["model"] as? String, "typesafe/jev-1.14")
+            XCTAssertEqual(body["model"] as? String, "typesafe/jev-1.13")
             XCTAssertEqual(Set(questions.keys), ["gesture", "destination", "arrival"])
             let payload = String(data: data, encoding: .utf8) ?? ""
             XCTAssertTrue(payload.contains("Active Chrome tab"))
