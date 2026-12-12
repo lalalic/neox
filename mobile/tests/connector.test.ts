@@ -1,0 +1,66 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  connectorSectionKeys,
+  isConnectorActionAllowed,
+  masterStatus,
+  transactionBannerVisible,
+  transactionPresentation,
+  type ConnectorScreenProps,
+  type ServerTransactionSnapshot,
+} from '../src/connector/model.ts';
+
+const props: ConnectorScreenProps = {
+  transaction: null,
+  preferredMaster: {name: 'Studio Mac'},
+  nearbyBridges: [{name: 'Studio Mac'}, {name: 'Travel Mac'}],
+  credentialState: {hasCredential: true, checked: false, authenticated: false},
+  requestsLog: [],
+  registeredTools: [],
+  hasTemporaryFiles: false,
+  captureTour: {state: 'none'},
+  onAction: () => {},
+};
+
+test('Master status only reports Online after authenticated connection', () => {
+  assert.equal(masterStatus(true, {hasCredential: false, checked: false, authenticated: false}), 'Pair needed');
+  assert.equal(masterStatus(true, {hasCredential: true, checked: false, authenticated: false}), 'Nearby');
+  assert.equal(masterStatus(false, {hasCredential: true, checked: true, authenticated: false}), 'Connection issue');
+  assert.equal(masterStatus(false, {hasCredential: false, checked: false, authenticated: true}), 'Online');
+  assert.equal(masterStatus(false, {hasCredential: true, checked: false, authenticated: false}), 'Remote');
+});
+
+test('Connector keeps the six native grouped sections in order', () => {
+  assert.deepEqual(connectorSectionKeys(), ['neo-master', 'requests', 'actions', 'capture-tour', 'tools', 'shortcuts']);
+  assert.equal(connectorSectionKeys().length, 6);
+});
+
+test('action gate rejects unavailable and unknown mutations', () => {
+  assert.equal(isConnectorActionAllowed('clearTemp', props), false);
+  assert.equal(isConnectorActionAllowed('captureTourCancel', props), false);
+  assert.equal(isConnectorActionAllowed('openRemoteSetup', {...props, preferredMaster: null}), false);
+  assert.equal(isConnectorActionAllowed('selectMaster', props, {masterName: 'Unknown Mac'}), false);
+  assert.equal(isConnectorActionAllowed('selectMaster', props, {masterName: 'Travel Mac'}), true);
+  assert.equal(isConnectorActionAllowed('deleteEverything', props), false);
+  assert.equal(isConnectorActionAllowed('createVlog', props), true);
+  assert.equal(isConnectorActionAllowed('dismissTransaction', props), false);
+  assert.equal(isConnectorActionAllowed('dismissTransaction', {...props, transaction: {
+    id: 'finished', state: 'completed', label: 'Export', startedAt: 0, expiresAt: 10, endedAt: 5,
+  }}), true);
+});
+
+test('temporary files and tour state enable only their matching actions', () => {
+  assert.equal(isConnectorActionAllowed('clearTemp', {...props, hasTemporaryFiles: true}), true);
+  assert.equal(isConnectorActionAllowed('captureTourStart', {...props, captureTour: {state: 'pending'}}), true);
+  assert.equal(isConnectorActionAllowed('captureTourResume', {...props, captureTour: {state: 'ready'}}), true);
+  assert.equal(isConnectorActionAllowed('captureTourResume', {...props, captureTour: {state: 'completed'}}), false);
+});
+
+test('transaction banner follows the native active and release lifetimes', () => {
+  const active: ServerTransactionSnapshot = {id: 'a', state: 'active', label: 'Review', startedAt: 0, expiresAt: 60_000};
+  const done: ServerTransactionSnapshot = {id: 'b', state: 'completed', label: 'Export', startedAt: 0, expiresAt: 60_000, endedAt: 10_000};
+  assert.equal(transactionBannerVisible(active, 100_000), true);
+  assert.equal(transactionBannerVisible(done, 14_999), true);
+  assert.equal(transactionBannerVisible(done, 15_000), false);
+  assert.equal(transactionPresentation('failed').tint, 'red');
+});
