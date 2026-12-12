@@ -1,5 +1,6 @@
+import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import React, {useMemo, useState} from 'react';
-import {ActivityIndicator, FlatList, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, FlatList, Modal, PanResponder, PlatformColor, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {canDecide, groupHasQueuedFeedback, normalizedComments, revisionIdentity, revisionStatus, type PlaybackContext, type ReviewComment, type ReviewDraft, type ReviewGroup, type ReviewQuestion, type ReviewRevision} from './model';
 
 export type ReviewScreenProps = {
@@ -7,10 +8,10 @@ export type ReviewScreenProps = {
   videoState: {loading?: boolean; error?: string; stage?: string; landscape?: boolean; editorDecisionViewActive?: boolean};
   previewState: {available: boolean; placeholder?: string; retryCount?: number};
   questions: ReviewQuestion[]; draft: ReviewDraft; playbackContext?: PlaybackContext;
-  canDeliver: boolean; queuedFeedbackIds: string[]; refreshing?: boolean;
+  canDeliver: boolean; queuedFeedbackIds: string[]; refreshing?: boolean; nativeDetail?: boolean;
   onAction: (action:string, payload?:Record<string,unknown>)=>void;
 };
-const C={bg:'#fff',text:'#111',secondary:'#687078',line:'#d8dadd',blue:'#087cff',green:'#18864b',red:'#b3261e',soft:'#f2f3f5'};
+const C={bg:PlatformColor('systemBackground'),text:PlatformColor('label'),secondary:PlatformColor('secondaryLabel'),line:PlatformColor('separator'),blue:PlatformColor('systemBlue'),green:PlatformColor('systemGreen'),red:PlatformColor('systemRed'),orange:PlatformColor('systemOrange'),soft:PlatformColor('secondarySystemBackground')};
 const button=(label:string,onPress:()=>void,id:string,disabled=false,color=C.blue)=><Pressable testID={id} accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={[s.button,{backgroundColor:disabled?'#aeb4bb':color}]}><Text style={s.buttonText}>{label}</Text></Pressable>;
 
 export function ReviewScreen(p:ReviewScreenProps) {
@@ -29,16 +30,24 @@ export function ReviewScreen(p:ReviewScreenProps) {
   };
   const refresh=<RefreshControl refreshing={!!p.refreshing} onRefresh={()=>p.onAction('refresh')}/>;
   return <View style={s.screen}>
-    {!!p.syncStatus.error && <View style={s.error}><Text testID="markcutReviewSyncError" style={s.secondary}>{p.syncStatus.error}</Text>{button('Retry review sync',()=>p.onAction('retrySync'), 'markcutReviewSyncRetry')}</View>}
+    {!!p.syncStatus.error && <View style={s.error}>
+      <View style={s.syncErrorLine}><SymbolView name="info.circle" tintColor={C.secondary} size={14}/>
+        <Text testID="markcutReviewSyncError" style={s.secondary}>{p.syncStatus.error}</Text></View>
+      <Pressable testID="markcutReviewSyncRetry" accessibilityRole="button" onPress={()=>p.onAction('retrySync')}>
+        <Text style={s.syncRetry}>Retry review sync</Text>
+      </Pressable>
+    </View>}
     <FlatList data={p.groups} keyExtractor={g=>g.id} refreshControl={refresh} renderItem={({item})=>{
       const newest=item.revisions[0]; const queuedGroup=groupHasQueuedFeedback(item,p.queuedFeedbackIds); const status=newest?revisionStatus(newest):'No revisions';
-      const icon=newest?.decision?.decision==='approved'?'✓':newest?.decision?'↶':newest?.status==='superseded'?'◷':item.revisions.some(r=>canDecide(r,p.canDeliver,queuedGroup))?'◌':'◉';
+      const icon=newest?.decision?.decision==='approved'?'checkmark.circle.fill':newest?.decision?'arrow.uturn.backward.circle.fill':
+        newest?.status==='superseded'?'clock.arrow.circlepath':(item.pendingCount??0)>0?'circle.dotted':'eye';
+      const tint=newest?.decision?.decision==='approved'?C.green:newest?.decision?C.orange:(item.pendingCount??0)>0?C.blue:C.secondary;
       const pan=PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12&&Math.abs(g.dx)>Math.abs(g.dy)*1.5,onPanResponderRelease:(_,g)=>{if(g.dx< -35)setSwipedGroup(item.id);else if(g.dx>35)setSwipedGroup(undefined);}});
-      return <View {...pan.panHandlers} style={s.rowWrap}><Pressable testID="markcutReviewGroup" accessibilityRole="button" onPress={()=>{setGroupId(item.id);setRevisionId(newest?.id);p.onAction('open',{groupId:item.id,revisionId:newest?.id});}} style={s.row}>
-        <Text testID="markcutReviewStatusIcon" style={[s.icon,{color:newest?.decision?.decision==='approved'?C.green:C.blue}]}>{icon}</Text><View style={s.flex}><Text numberOfLines={1} style={s.title}>{item.title}</Text><Text numberOfLines={1} style={s.secondary}>{newest?.subtitle || status}</Text></View><Text style={s.secondary}>{queuedGroup?'Queued':item.revisions.length>1?`${item.revisions.length} revisions`:''}</Text>
+      return <View {...pan.panHandlers} style={s.rowWrap}><Pressable testID="markcutReviewGroup" accessibilityRole="button" onPress={()=>{if (!p.nativeDetail){setGroupId(item.id);setRevisionId(newest?.id);}p.onAction('open',{groupId:item.id,revisionId:newest?.id});}} style={s.row}>
+        <View testID="markcutReviewStatusIcon" style={s.icon}><SymbolView name={icon as SymbolViewProps['name']} tintColor={tint} size={17}/></View><View style={s.flex}><Text numberOfLines={1} style={s.title}>{item.title}</Text><Text numberOfLines={1} style={s.secondary}>{item.subtitle || newest?.subtitle || status}</Text></View>{!p.nativeDetail && <Text style={s.secondary}>{queuedGroup?'Queued':item.revisions.length>1?`${item.revisions.length} revisions`:''}</Text>}
         {swipedGroup===item.id?<Pressable testID="markcutReviewRemoveGroup" accessibilityRole="button" accessibilityLabel="Remove review" disabled={queuedGroup} onPress={()=>{if(!queuedGroup)p.onAction('removeGroup',{groupId:item.id});setSwipedGroup(undefined);}} style={s.remove}><Text style={{color:queuedGroup?'#aaa':C.red}}>Remove</Text></Pressable>:null}
       </Pressable></View>;
-    }} ListEmptyComponent={<View style={s.empty}><Text style={s.title}>{p.syncStatus.syncing?'Loading reviews…':'No reviews'}</Text></View>}/>
+    }} ListEmptyComponent={p.nativeDetail?undefined:<View style={s.empty}><Text style={s.title}>{p.syncStatus.syncing?'Loading reviews…':'No reviews'}</Text></View>}/>
     <Modal visible={!!group} animationType="slide" onRequestClose={()=>{setGroupId(undefined);p.onAction('previewClose');}}>
       <View style={s.screen}>
         <View style={s.toolbar}>{button('Close',()=>{setGroupId(undefined);p.onAction('previewClose');},'markcutReviewPreviewClose',false,C.secondary)}<Pressable testID="markcutReviewVersionMenu" accessibilityRole="button" onPress={()=>setPicker(true)} style={s.flex}><Text numberOfLines={1} style={s.title}>{group?.title}{group && group.revisions.length>1?' ⌄':''}</Text></Pressable>{p.videoState.landscape?button('Collapse',()=>p.onAction('collapsePreview'),'markcutReviewCollapseVideo'):button('Expand',()=>p.onAction('expandPreview',{revisionId:revision?.id}),'markcutReviewExpandVideo',!p.previewState.available)}</View>
@@ -57,4 +66,4 @@ export function ReviewScreen(p:ReviewScreenProps) {
     </Modal>
   </View>;
 }
-const s=StyleSheet.create({screen:{flex:1,backgroundColor:C.bg},rowWrap:{backgroundColor:C.bg},row:{minHeight:66,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:C.line},icon:{fontSize:21,width:24,textAlign:'center'},title:{fontSize:15,fontWeight:'600',color:C.text},secondary:{fontSize:12,color:C.secondary},flex:{flex:1},remove:{paddingHorizontal:8,paddingVertical:6},empty:{flex:1,justifyContent:'center',alignItems:'center'},error:{padding:12,backgroundColor:C.soft},toolbar:{height:52,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:8,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:C.line},button:{borderRadius:8,paddingVertical:10,paddingHorizontal:14,alignItems:'center',justifyContent:'center'},buttonText:{color:'#fff',fontWeight:'600'},preview:{margin:12,minHeight:190,backgroundColor:'#15171a',alignItems:'center',justifyContent:'center',gap:12,borderRadius:8},previewText:{color:'#fff'},history:{padding:12,gap:5},controls:{padding:12,gap:10},input:{borderWidth:1,borderColor:C.line,borderRadius:8,padding:10,minHeight:64,color:C.text,textAlignVertical:'top'},segment:{flexDirection:'row',borderRadius:8,backgroundColor:C.soft,padding:3},segmentItem:{flex:1,alignItems:'center',padding:9,borderRadius:6},selected:{backgroundColor:C.blue},selectedText:{color:'#fff',fontWeight:'600'},actions:{flexDirection:'row',gap:8},question:{gap:8},scrim:{flex:1,backgroundColor:'#0006',justifyContent:'center',padding:24},picker:{backgroundColor:C.bg,borderRadius:12,padding:16,gap:12},revision:{paddingVertical:12,borderTopWidth:StyleSheet.hairlineWidth,borderColor:C.line}});
+const s=StyleSheet.create({screen:{flex:1,backgroundColor:C.bg},rowWrap:{backgroundColor:C.bg},row:{minHeight:66,flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:8,paddingVertical:16,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:C.line},icon:{width:24,alignItems:'center',justifyContent:'center'},title:{fontSize:13,fontWeight:'500',color:C.text},secondary:{fontSize:12,color:C.secondary},flex:{flex:1},remove:{paddingHorizontal:8,paddingVertical:6},empty:{flex:1,justifyContent:'center',alignItems:'center'},error:{paddingHorizontal:12,paddingVertical:8,backgroundColor:C.bg,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:C.line,gap:8},syncErrorLine:{flexDirection:'row',alignItems:'flex-start',gap:8},syncRetry:{fontSize:14,color:C.text},toolbar:{height:52,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:8,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:C.line},button:{borderRadius:8,paddingVertical:10,paddingHorizontal:14,alignItems:'center',justifyContent:'center'},buttonText:{color:'#fff',fontWeight:'600'},preview:{margin:12,minHeight:190,backgroundColor:'#15171a',alignItems:'center',justifyContent:'center',gap:12,borderRadius:8},previewText:{color:'#fff'},history:{padding:12,gap:5},controls:{padding:12,gap:10},input:{borderWidth:1,borderColor:C.line,borderRadius:8,padding:10,minHeight:64,color:C.text,textAlignVertical:'top'},segment:{flexDirection:'row',borderRadius:8,backgroundColor:C.soft,padding:3},segmentItem:{flex:1,alignItems:'center',padding:9,borderRadius:6},selected:{backgroundColor:C.blue},selectedText:{color:'#fff',fontWeight:'600'},actions:{flexDirection:'row',gap:8},question:{gap:8},scrim:{flex:1,backgroundColor:'#0006',justifyContent:'center',padding:24},picker:{backgroundColor:C.bg,borderRadius:12,padding:16,gap:12},revision:{paddingVertical:12,borderTopWidth:StyleSheet.hairlineWidth,borderColor:C.line}});

@@ -6,6 +6,7 @@ export type ChatItem = {
   kind: 'owner' | 'report' | 'job';
   text: string;
   at: string;
+  dateLabel?: string;
   status?: string | null;
   level?: string | null;
   jobId?: string | null;

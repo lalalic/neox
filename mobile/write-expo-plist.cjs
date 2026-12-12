@@ -8,5 +8,6 @@ const out={EXUpdatesEnabled:u.enabled, EXUpdatesRuntimeVersion:config.runtimeVer
 if(u.enabled) Object.assign(out,{EXUpdatesURL:u.url,
   EXUpdatesCodeSigningCertificate:fs.readFileSync(u.codeSigningCertificate,'utf8'),
   EXUpdatesCodeSigningMetadata:u.codeSigningMetadata,
-  EXUpdatesCodeSigningAllowUnsignedManifests:false});
+  EXUpdatesCodeSigningAllowUnsignedManifests:false,
+  EXUpdatesRequestHeaders:u.requestHeaders||{}});
 fs.writeFileSync('../Neox/Resources/Expo.plist',plist.build(out));

@@ -17,6 +17,9 @@ public struct ReactReviewTab: View {
     @State private var usingFallback = false
     @State private var nativeRequest: NativeReviewRequest?
     @State private var syncing = false
+    #if DEBUG
+    @State private var fixtureSessions: [[String: Any]]?
+    #endif
 
     public init(requestedPreviewID: String? = nil, asTab: Bool = true, isPilotActive: Bool = true) {
         self.requestedPreviewID = requestedPreviewID
@@ -25,34 +28,48 @@ public struct ReactReviewTab: View {
     }
 
     private var reviewGroups: [[String: Any]] {
-        MarkcutReviewGrouping.groups(from: inbox.groupedSessions).map { group in
+        MarkcutReviewGrouping.groups(from: visibleSessions).map { group in
             let revisions = group.sessions.map { revision -> [String: Any] in
                 let value = revision.value
-                let decision = safeDecision(value)
-                let status = MarkcutReviewGrouping.statusText(value)
+                let rawStatus = value["status"] as? String ?? "unknown"
+                let decision = value["decision"] as? [String: Any]
                 let actionable = value["reviewActionable"] as? Bool ?? true
-                let pending = value["status"] as? String == "ready" && actionable && !(decision is String)
-                return [
+                let request = inbox.request(id: revision.reviewSessionID)
+                var item: [String: Any] = [
                     "id": revision.reviewSessionID,
                     "title": safeDisplayText(revision.title, fallback: "Revision"),
-                    "status": safeDisplayText(status, fallback: "Review"),
-                    "actionable": actionable,
-                    "pending": pending,
-                    "previewOnly": !actionable
+                    "status": rawStatus,
+                    "subtitle": safeDisplayText(MarkcutReviewGrouping.statusText(value), fallback: "Review"),
+                    "reviewActionable": actionable,
+                    "canDeliver": request.map { $0.canDeliver && inbox.isCurrent($0) } ?? false,
+                    "mode": rawStatus == "ready" && value["mode"] as? String == "questions" ? "questions" : "comments"
                 ]
+                if let submittedDecision = safeDecision(value) as? String {
+                    item["decision"] = [
+                        "decision": submittedDecision,
+                        "feedback": safeDisplayText(decision?["feedback"] as? String ?? "", fallback: ""),
+                        "submittedAt": decision?["submittedAt"] as? String ?? ""
+                    ]
+                }
+                return item
             }
             let latest = group.sessions.first?.value ?? [:]
-            let decision = safeDecision(latest)
             return [
                 "id": publicGroupID(group),
-                "title": safeDisplayText(group.title, fallback: "Review"),
+                "title": safeDisplayText(group.sessions.first.map { MarkcutReviewGrouping.rowTitle(group: group, revision: $0) } ?? group.title, fallback: "Review"),
                 "subtitle": safeDisplayText(MarkcutReviewGrouping.rowSubtitle(latest), fallback: "Review"),
                 "pendingCount": group.pendingCount,
-                "decision": decision as Any? ?? NSNull(),
-                "status": safeDisplayText(MarkcutReviewGrouping.statusText(latest), fallback: "Review"),
                 "revisions": revisions
             ]
         }
+    }
+
+    private var visibleSessions: [[String: Any]] {
+        #if DEBUG
+        return fixtureSessions ?? inbox.groupedSessions
+        #else
+        return inbox.groupedSessions
+        #endif
     }
 
     private var props: [AnyHashable: Any] {
@@ -60,6 +77,7 @@ public struct ReactReviewTab: View {
             "session": session,
             "area": "review",
             "groups": reviewGroups,
+            "queuedFeedbackIds": inbox.feedbackQueue.map(\.requestId),
             "syncError": reviewPush.syncError.map { safeDisplayText($0, fallback: "Review sync needs attention.") } as Any? ?? NSNull(),
             "syncErrorIcon": reviewPush.syncErrorIcon,
             "syncing": syncing,
@@ -78,7 +96,7 @@ public struct ReactReviewTab: View {
                 )
                 .environmentObject(remote)
             } else if runtime.ready {
-                ReactJobsHost(module: "NeoReview", props: props, onUnsupported: { usingFallback = true })
+                ReactJobsHost(props: props, onUnsupported: { usingFallback = true }, module: "NeoReview")
             } else {
                 ProgressView("Loading Review…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,6 +108,12 @@ public struct ReactReviewTab: View {
         .task(id: isPilotActive) {
             guard isPilotActive, requestedPreviewID == nil, !usingFallback, !runtime.failed else { return }
             runtime.start()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-markcut-review-ui-fixture") {
+                fixtureSessions = MarkcutReviewGrouping.uiFixture
+                return
+            }
+            #endif
             await syncPending()
         }
         .fullScreenCover(item: $nativeRequest) { request in
@@ -132,7 +156,7 @@ public struct ReactReviewTab: View {
     }
 
     private func removeReview(id: String) {
-        let groups = MarkcutReviewGrouping.groups(from: inbox.groupedSessions)
+        let groups = MarkcutReviewGrouping.groups(from: visibleSessions)
         guard let group = groups.first(where: { publicGroupID($0) == id || $0.sessions.contains(where: { $0.reviewSessionID == id }) }) else {
             return
         }
@@ -145,7 +169,7 @@ public struct ReactReviewTab: View {
     }
 
     private func openNativeReview(id: String) {
-        let groups = MarkcutReviewGrouping.groups(from: inbox.groupedSessions)
+        let groups = MarkcutReviewGrouping.groups(from: visibleSessions)
         guard let group = groups.first(where: { group in
             publicGroupID(group) == id || group.sessions.contains(where: { $0.reviewSessionID == id })
         }) else { return }
@@ -156,7 +180,7 @@ public struct ReactReviewTab: View {
     }
 
     private func presentNativeReview(_ id: String) {
-        guard UUID(uuidString: id) != nil else { return }
+        guard !id.isEmpty && id.count <= 128 else { return }
         nativeRequest = NativeReviewRequest(id: id)
     }
 

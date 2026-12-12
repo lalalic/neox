@@ -1,30 +1,44 @@
-# Neo Mobile React Native migration — Jobs slice
+# Neo Mobile React Native migration
 
-The Swift app is the visual and behavior reference. The opt-in React Native build keeps the existing top-level tabs, native login, secure storage, network calls, push, voice, VNC and existing Chat/Review/Connector. Jobs uses a React Native list in the original navigation stack, not a separate demo screen. It consumes display-only job snapshots and a scoped action bridge; Swift retains the existing store, gateway authorization, cancellation confirmation, details and JEL. Native Jobs is the fallback. This is not a complete migration.
+React Native + Expo SDK 58 renders the four top-level tabs in the opt-in project-react-native.yml build. The default project.yml build remains Swift-only. Original SwiftUI is the visual/functional reference; native protected workflows remain in Swift. This is not yet an unrestricted production cutover.
 
-## Build and test
+## Runtime boundaries
 
-Use Node 22 LTS, Xcode and CocoaPods. From repository root:
+| Tab | React Native / OTA | Retained native Swift service |
+| --- | --- | --- |
+| Chat | Bubbles, Markdown, offline Mermaid, composer, voice controls, local validation | Keychain, durable outbox, SSE/ACK, file/photo pickers, audio engine, protected Markcut preview |
+| Jobs | List, status, swipe, pagination interaction | Authorized REST/SSE, state persistence, pause/recover/cancel confirmation, detail/JEL |
+| Review | Grouped inbox, metadata, version UI and validation | Idempotent review feedback queue, protected video playback, questionnaire and final approval |
+| Connector | Master status, Requests, Actions, Tools and Siri sections | OAuth/Bonjour, local server, Camera Capture Tour, files, device permissions |
 
-```sh
-cd mobile && npm ci && npm run typecheck && npm test && cd ..
-ln -s mobile/node_modules node_modules # only if no existing root node_modules
-(cd mobile && node write-expo-plist.cjs)
-xcodegen generate --spec project-react-native.yml
-pod install
-xcodebuild -workspace Neox.xcworkspace -scheme NeoxApp -configuration Debug -destination 'generic/platform=iOS' build
-```
+The narrow native bridges validate per-tab session and exact action types. JavaScript does not receive OAuth/Keychain secrets, private media paths or unrestricted filesystem/model tools. Approval/changes events only open the authoritative native review workflow.
 
-Install the signed build through the established Apple delivery process. Open Jobs directly. Use the Swift-only project.yml to build the original implementation. Remove the generated Expo.plist first when returning to the Swift-only build. Do not commit generated local Xcode settings, build artifacts or private signing keys.
+## Build
 
-OTA defaults to disabled. Set NEO_MOBILE_UPDATE_URL and NEO_MOBILE_UPDATE_CERTIFICATE (PEM public signing certificate path) before generating the native plist and building. Production requires HTTPS, a reviewed signed update service, runtime-version compatibility, rollback and release approval. Local QA may explicitly set NEO_MOBILE_LAN_QA=1 for a .local HTTP origin. Never use the local QA publisher/server for production: only asset-free iOS exports are supported. Native dependencies or capabilities require a new native build and applicable review; Apple rules also apply to JS-only updates.
+Requires Node 22 LTS, Xcode/XcodeGen and CocoaPods. From a clean checkout:
 
-## Device acceptance, 2026-12-12
+    cd mobile && npm ci && npm run typecheck && npm test && cd ..
+    ln -s mobile/node_modules node_modules       # only if none exists
+    (cd mobile && node write-expo-plist.cjs)
+    xcodegen generate --spec project-react-native.yml
+    pod install
+    xcodebuild -workspace Neox.xcworkspace -scheme NeoxApp -configuration Debug -destination 'generic/platform=iOS' build
 
-- Physical iPhone 17, same fixture dataset and Swift reference screenshot: Jobs list, state symbols, labels, dates and separators compared visually.
-- Signed native runtime-2 built and installed; embedded jobs-v1 rendered.
-- Signed JS-only jobs-v2 fixed spinner, separators, chevrons and running symbol animation. Download and relaunch showed jobs-v2/downloaded with no second installation.
-- Fixture job row -> original native detail -> back passed before and after OTA.
-- Normal launch: Chat composer, Jobs retry, Review tab navigation, Connector controls present; QA UI absent.
-- TypeScript typecheck and five logic tests passed.
-- Blockers: existing Master reauthorization banner and Jobs retry prevent live-data E2E. No real task mutation was executed. Swipe, pagination, live data, dynamic type, dark-mode parity, recovery/rollback and full Chat/Review/Connector migration remain unaccepted. Production OTA service not configured. Do not mark release-ready or merge as a complete migration.
+To restore Swift-only builds, regenerate from project.yml and exclude the locally generated Expo.plist. Do not delete iPhone stored data or Keychain.
+
+## Cryptographically signed OTA
+
+Set both NEO_MOBILE_UPDATE_URL (HTTPS) and NEO_MOBILE_UPDATE_CERTIFICATE (public PEM path) at native build time. Optional NEO_MOBILE_UPDATE_CHANNEL is production or staging. The app pins the signing certificate; the private signing key must never be committed or shipped. Change runtimeVersion when native modules, dependencies or permissions change. Updates compatible with that native runtime can replace JS without reinstalling the binary.
+
+Local Wi-Fi QA only: NEO_MOBILE_LAN_QA=1 permits a .local HTTP origin, still with RSA-signed manifest and content-addressed assets. The limited mobile/ota/ local publisher and server are NOT for production. Internet hosting belongs in the independently scoped Qili Cloud services/mobile-ota Worker/R2 service once its route and credentials have been safely deployed and live verified. One initial native installation/review is still required; Apple policies also apply to JS functionality changes.
+
+## Physical iPhone 17 acceptance (2026-12-12)
+
+PASS: All four RN top-level screens render, navigate and preserve the original top tabs; original Swift fixture screenshots were compared against RN, with symbols, date formatting, grouped sections and Markdown spacing adjusted.
+PASS: Bundled Mermaid SVG renders inline without third-party network calls. Original native Jobs detail opens and returns. React Review row enters protected Swift preview and returns. React Chat clear-history invokes native confirmation, not direct deletion.
+PASS: Xcode device builds and signing, TypeScript typecheck and 20 unit tests. Normal launch has Chat composer, Review and Connector tabs, Jobs retry; debug controls hidden.
+PASS: RSA-signed JS-only updates all-tabs-v1 -> v2 -> v3 downloaded on the same installed native runtime neo-mobile-native-4; a restart exposed downloaded revision markers without another iPhone app installation.
+BLOCKED: Existing Master reauthorization prevents live Chat/Jobs REST/SSE, real review/video and authenticated job-operation E2E. No actual messages were sent, reviews decided or user data deleted.
+NOT YET ACCEPTED: Public production OTA endpoint/certificate, native voice/camera/background flows, dark-mode on-device QA, accessibility/dynamic type and full removal of Swift protected review-detail UI.
+
+Do not claim a complete production cutover while these acceptance gates remain open. The opt-in build is the migrated trial; default Swift remains the trusted fallback.

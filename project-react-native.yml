@@ -14,7 +14,13 @@ targets:
         script: |
           set -e
           export PROJECT_ROOT="$PROJECT_DIR/mobile"
-          export NODE_BINARY="$(command -v node)"
+          if [ -z "$NODE_BINARY" ]; then
+            export NODE_BINARY="$(command -v node)"
+          fi
+          "$NODE_BINARY" -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' || {
+            echo "Expo SDK 58 requires Node.js 22 or later; set NODE_BINARY" >&2
+            exit 1
+          }
           export FORCE_BUNDLING=1
           export CONFIGURATION=Release
           export RCT_NO_LAUNCH_PACKAGER=1

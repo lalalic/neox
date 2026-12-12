@@ -56,12 +56,27 @@ struct ReactConnectorTab: View {
 
     private var reactProps: [AnyHashable: Any] {
         let preferred = bridge.preferredBridge.map(Self.safeDisplayName)
-        let nearby = bridge.discoveredBridges.map { Self.safeDisplayName($0.displayName) }
+        let nearby = bridge.discoveredBridges.map { entry in
+            [
+                "name": entry.name,
+                "displayName": Self.safeDisplayName(entry.displayName)
+            ]
+        }
         let toolNames = bridge.registeredTools.filter(Self.isSafeToolName)
         return [
             "session": session,
             "preferredBridge": preferred.map { $0 as Any } ?? NSNull(),
+            "preferredMaster": preferred.map { ["name": $0] } as Any? ?? NSNull(),
             "discoveredNearby": nearby,
+            "nearbyBridges": nearby,
+            "credentialState": [
+                "hasCredential": savedMaster.hasCredential,
+                "checked": remoteChecked,
+                "authenticated": savedMaster.connected
+            ],
+            "requestsLog": safeLogLines,
+            "transaction": transactionProps,
+            "captureTour": captureTourProps,
             "connected": savedMaster.connected,
             "remoteChecked": remoteChecked,
             "hasCredential": savedMaster.hasCredential,
@@ -78,6 +93,33 @@ struct ReactConnectorTab: View {
             "captureTourDescription": captureTourDescription,
             "toolSummaries": Self.toolSummaries,
             "siriSummaries": Self.siriSummaries
+        ]
+    }
+
+    private var transactionProps: Any {
+        guard let transaction = bridge.transaction, transaction.bannerRemaining() != 0 else {
+            return NSNull()
+        }
+        return [
+            "id": transaction.id.uuidString,
+            "state": Self.transactionState(transaction.state),
+            // The native work label/reason may include filesystem paths or
+            // user data. The UI needs a status, not those private details.
+            "label": "Phone work",
+            "startedAt": ISO8601DateFormatter().string(from: transaction.startedAt),
+            "expiresAt": ISO8601DateFormatter().string(from: transaction.expiresAt),
+            "endedAt": transaction.endedAt.map { ISO8601DateFormatter().string(from: $0) } as Any? ?? NSNull()
+        ] as [String: Any]
+    }
+
+    private var captureTourProps: [String: Any] {
+        guard let current = tours.session else { return ["state": "none"] }
+        let allowed = Set(["pending", "ready", "recording", "completed", "cancelled"])
+        return [
+            "state": allowed.contains(current.state) ? current.state : "none",
+            "title": Self.safeDisplayName(current.manifest.title),
+            "currentIndex": current.currentIndex,
+            "shotCount": current.manifest.shots.count
         ]
     }
 
@@ -157,13 +199,25 @@ struct ReactConnectorTab: View {
               info["area"] as? String == "connector",
               info["payload"] as? [String: Any] != nil,
               let action = info["action"] as? String else { return }
+        let payload = info["payload"] as? [String: Any] ?? [:]
         switch action {
+        case "selectMaster" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            guard let name = payload["masterName"] as? String,
+                  bridge.discoveredBridges.contains(where: { $0.name == name }) else { return }
+            bridge.preferredBridge = name
+            showingRemote = true
         case "showRemote" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingRemote = true
         case "createVlog" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingVlogSubmission = true
-        case "tour" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+        case "tour", "captureTourStart", "captureTourResume"
+            where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            guard tours.session != nil else { return }
+            tours.begin()
             showingTourRunner = true
+        case "captureTourCancel":
+            guard tours.session != nil else { return }
+            tours.cancel()
         case "clearTemp":
             guard hasTemp, !clearingTemp, bridge.hasTemporaryFiles else { return }
             clearingTemp = true

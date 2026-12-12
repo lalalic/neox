@@ -1,1 +1,1 @@
-export const revision = 'jobs-v2';
+export const revision = 'all-tabs-v3';

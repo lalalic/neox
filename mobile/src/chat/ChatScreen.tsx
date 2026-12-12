@@ -1,6 +1,9 @@
+import {SymbolView, type SymbolViewProps} from 'expo-symbols';
+import {MermaidView} from '../mermaid/MermaidView';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
+  PlatformColor,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -50,12 +53,11 @@ export function ChatScreen({
   onAction,
 }: ChatScreenProps) {
   const [localDraft, setLocalDraft] = useState(draft);
-  const [clearVisible, setClearVisible] = useState(false);
   const [addVisible, setAddVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const draftRef = useRef(draft);
   const sendPending = useRef(false);
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const attachmentKey = useMemo(() => attachments.map(({ id }) => id).join('\u0000'), [attachments]);
 
   useEffect(() => {
@@ -153,17 +155,17 @@ export function ChatScreen({
             <ActionButton
               testID="neoChatAdd"
               label={attachments.length >= CHAT_MAX_ATTACHMENTS ? 'Attachment limit reached' : 'Add photo or file'}
-              symbol="＋"
+              symbol="plus"
               disabled={attachments.length >= CHAT_MAX_ATTACHMENTS}
               onPress={() => setAddVisible(true)}
             />
-            <ActionButton testID="neoChatClearHistory" label="Clear chat history" symbol="▤" onPress={() => setClearVisible(true)} subdued />
+            <ActionButton testID="neoChatClearHistory" label="Clear chat history" symbol="trash" onPress={() => onAction(action.clearHistory)} subdued />
             <View style={styles.spacer} />
             <ActionButton
               testID="neoChatVoiceConversation"
               label={voiceBusy ? 'Stop voice conversation' : 'Voice conversation'}
               value={voiceState.phase}
-              symbol={voiceBusy ? '◉' : '◌'}
+              symbol={voiceState.phase === 'listening' ? 'waveform.circle.fill' : voiceState.phase === 'thinking' ? 'ellipsis.circle.fill' : voiceState.phase === 'speaking' ? 'speaker.wave.2.fill' : 'waveform.circle'}
               color={voiceState.phase === 'listening' ? '#FF3B30' : voiceState.phase === 'thinking' || voiceState.phase === 'starting' ? '#FF9500' : voiceState.phase === 'speaking' ? '#007AFF' : undefined}
               onPress={() => onAction(action.toggleVoice)}
             />
@@ -171,14 +173,14 @@ export function ChatScreen({
               testID="neoChatMicrophone"
               label={dictationBusy ? 'Stop dictation' : 'Dictate'}
               value={dictationState.error || dictationState.phase}
-              symbol={dictationBusy ? '■' : '🎙'}
+              symbol={dictationState.phase === 'recording' ? 'stop.fill' : 'mic'}
               color={dictationState.phase === 'recording' ? '#FF3B30' : undefined}
               onPress={() => onAction(action.toggleDictation)}
             />
             <ActionButton
               testID="neoChatSend"
               label="Send"
-              symbol="↑"
+              symbol="arrow.up"
               onPress={send}
               disabled={!canSend}
               send
@@ -186,27 +188,6 @@ export function ChatScreen({
           </View>
         </View>
       </View>
-
-      <Modal transparent visible={clearVisible} animationType="fade" onRequestClose={() => setClearVisible(false)}>
-        <View style={styles.scrim}>
-          <View style={styles.dialog} accessibilityRole="alert">
-            <Text style={styles.dialogTitle}>Clear chat messages on this phone?</Text>
-            <Text style={styles.dialogBody}>This hides old messages in Neo Mobile. It does not delete Neo Master history or cancel queued messages.</Text>
-            <View style={styles.dialogActions}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Cancel" style={styles.dialogButton} onPress={() => setClearVisible(false)}>
-                <Text style={styles.dialogButtonText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                testID="neoChatConfirmClear"
-                accessibilityRole="button"
-                accessibilityLabel="Clear displayed history"
-                style={styles.dialogButton}
-                onPress={() => { setClearVisible(false); onAction(action.clearHistory); }}
-              ><Text style={[styles.dialogButtonText, styles.destructive]}>Clear displayed history</Text></Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       <Modal transparent visible={addVisible} animationType="fade" onRequestClose={() => setAddVisible(false)}>
         <View style={styles.scrim}>
@@ -253,7 +234,8 @@ function ActionButton({
       onPress={onPress}
       style={[styles.iconButton, disabled && styles.disabled, send && styles.sendButton]}
     >
-      <Text style={[styles.icon, subdued && styles.subdued, send && styles.sendIcon, color ? { color } : null]}>{symbol}</Text>
+      <SymbolView name={symbol as SymbolViewProps['name']} size={send?15:17}
+        tintColor={send?PlatformColor('systemBackground'):color ?? (subdued?PlatformColor('secondaryLabel'):PlatformColor('label'))} accessible={false}/>
     </Pressable>
   );
 }
@@ -266,19 +248,7 @@ function MessageBubble({ item, onAction }: { item: ChatItem; onAction: ChatScree
         <View style={styles.richContent}>
           {parseChatContent(displayMessageText(item)).map((part, index) => {
             if (part.kind === 'mermaid') {
-              return (
-                <Pressable
-                  key={`mermaid-${index}`}
-                  accessibilityRole="button"
-                  accessibilityLabel="Preview Mermaid diagram"
-                  testID="neoChatMermaid"
-                  style={styles.previewCard}
-                  onPress={() => onAction(action.previewMermaid, { source: part.source })}
-                >
-                  <Text style={styles.previewTitle}>▧  Mermaid diagram · Preview</Text>
-                  <Text numberOfLines={3} style={styles.code}>{part.source}</Text>
-                </Pressable>
-              );
+              return <MermaidView key={`mermaid-${index}`} source={part.source}/>;
             }
             if (part.kind === 'markcut') {
               return (
@@ -292,13 +262,17 @@ function MessageBubble({ item, onAction }: { item: ChatItem; onAction: ChatScree
                 ><Text style={styles.previewLink}>▶  Markcut video preview</Text></Pressable>
               );
             }
-            return <MarkdownText key={`markdown-${index}`} text={part.text} />;
+            // Rich-content boundaries already add spacing via the container.
+            // Trim fence-adjacent blank lines instead of reserving multiple
+            // Text line boxes above/below the native Mermaid component.
+            const text = part.text.trim();
+            return text ? <MarkdownText key={`markdown-${index}`} text={text} /> : null;
           })}
         </View>
         {item.jobId ? (
           <Text testID="neoChatVerifiedJobReceipt" style={styles.receipt}>✓  Job #{item.jobId}</Text>
         ) : null}
-        <Text style={styles.date}>{chatDateLabel(item.at)}</Text>
+        <Text style={styles.date}>{item.dateLabel || chatDateLabel(item.at)}</Text>
       </View>
     </View>
   );
@@ -335,35 +309,35 @@ function MarkdownText({ text }: { text: string }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#FFFFFF' },
+  screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },
   transcript: { flex: 1 },
   transcriptContent: { paddingHorizontal: 16, paddingVertical: 14, gap: 12, flexGrow: 1 },
   messageRow: { width: '100%', flexDirection: 'row' },
   messageOwner: { justifyContent: 'flex-end', paddingLeft: 55 },
   messageOther: { justifyContent: 'flex-start', paddingRight: 55 },
   bubble: { maxWidth: '100%', borderRadius: 14, padding: 12, gap: 6, flexShrink: 1 },
-  ownerBubble: { backgroundColor: '#0A84FF24' },
-  otherBubble: { backgroundColor: '#F2F2F7' },
+  ownerBubble: { backgroundColor: PlatformColor('tertiarySystemFill') },
+  otherBubble: { backgroundColor: PlatformColor('secondarySystemGroupedBackground') },
   pending: { opacity: 0.65 },
   richContent: { gap: 8 },
-  messageText: { color: '#1C1C1E', fontSize: 16, lineHeight: 22 },
+  messageText: { color: PlatformColor('label'), fontSize: 16, lineHeight: 22 },
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },
   strike: { textDecorationLine: 'line-through' },
   inlineCode: { fontFamily: 'Courier', backgroundColor: '#0000000D' },
-  code: { color: '#3A3A3C', fontSize: 12, fontFamily: 'Courier', lineHeight: 17 },
-  previewCard: { gap: 7, borderRadius: 10, padding: 10, backgroundColor: '#FFFFFF', borderWidth: StyleSheet.hairlineWidth, borderColor: '#D1D1D6' },
+  code: { color: PlatformColor('secondaryLabel'), fontSize: 12, fontFamily: 'Courier', lineHeight: 17 },
+  previewCard: { gap: 7, borderRadius: 10, padding: 10, backgroundColor: PlatformColor('systemBackground'), borderWidth: StyleSheet.hairlineWidth, borderColor: '#D1D1D6' },
   previewTitle: { color: '#007AFF', fontSize: 14, fontWeight: '600' },
   previewButton: { paddingVertical: 4 },
-  previewLink: { color: '#007AFF', fontSize: 15, fontWeight: '600' },
-  receipt: { color: '#6D6D72', fontSize: 12, fontWeight: '500' },
-  date: { color: '#8E8E93', fontSize: 11 },
+  previewLink: { color: PlatformColor('systemBlue'), fontSize: 15, fontWeight: '600' },
+  receipt: { color: PlatformColor('secondaryLabel'), fontSize: 12, fontWeight: '500' },
+  date: { color: PlatformColor('tertiaryLabel'), fontSize: 11 },
   composerOuter: { paddingHorizontal: 10, paddingTop: 5, paddingBottom: 7 },
-  composer: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 25, backgroundColor: '#F2F2F7', borderWidth: StyleSheet.hairlineWidth, borderColor: '#0000000C', gap: 7 },
-  input: { minHeight: 24, maxHeight: 124, padding: 0, color: '#1C1C1E', fontSize: 16, lineHeight: 22 },
+  composer: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 25, backgroundColor: PlatformColor('secondarySystemBackground'), borderWidth: StyleSheet.hairlineWidth, borderColor: '#0000000C', gap: 7 },
+  input: { minHeight: 24, maxHeight: 124, padding: 0, color: PlatformColor('label'), fontSize: 16, lineHeight: 22 },
   error: { color: '#FF3B30', fontSize: 12 },
   attachments: { gap: 8, paddingVertical: 2 },
-  attachment: { maxWidth: 190, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 18, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: '#E5E5EA' },
+  attachment: { maxWidth: 190, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 18, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: PlatformColor('tertiarySystemFill') },
   attachmentIcon: { color: '#3A3A3C' },
   attachmentName: { flexShrink: 1, color: '#3A3A3C', fontSize: 12 },
   remove: { color: '#636366', fontSize: 18, lineHeight: 19 },
@@ -373,12 +347,12 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.35 },
   icon: { color: '#1C1C1E', fontSize: 19, lineHeight: 23, textAlign: 'center' },
   subdued: { color: '#8E8E93', fontSize: 16 },
-  sendButton: { backgroundColor: '#1C1C1E' },
+  sendButton: { backgroundColor: PlatformColor('label') },
   sendIcon: { color: '#FFFFFF', fontSize: 17, fontWeight: '700', lineHeight: 21 },
   scrim: { flex: 1, backgroundColor: '#00000066', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  dialog: { width: '100%', maxWidth: 360, borderRadius: 16, backgroundColor: '#F7F7FA', padding: 18, gap: 12 },
-  dialogTitle: { color: '#1C1C1E', fontSize: 17, fontWeight: '700' },
-  dialogBody: { color: '#636366', fontSize: 14, lineHeight: 20 },
+  dialog: { width: '100%', maxWidth: 360, borderRadius: 16, backgroundColor: PlatformColor('secondarySystemGroupedBackground'), padding: 18, gap: 12 },
+  dialogTitle: { color: PlatformColor('label'), fontSize: 17, fontWeight: '700' },
+  dialogBody: { color: PlatformColor('secondaryLabel'), fontSize: 14, lineHeight: 20 },
   dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
   dialogButton: { alignSelf: 'flex-end', paddingVertical: 8, paddingHorizontal: 6 },
   dialogButtonText: { color: '#007AFF', fontSize: 15, fontWeight: '600' },

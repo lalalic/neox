@@ -33,8 +33,8 @@ final class NeoReactRuntime: NSObject, ObservableObject, @preconcurrency AppCont
         failed = !ready
     }
 
-    func view(props: [AnyHashable: Any]) -> UIView {
-        factory.rootViewFactory.view(withModuleName: "main", initialProperties: props, launchOptions: nil)
+    func view(module: String = "main", props: [AnyHashable: Any]) -> UIView {
+        factory.rootViewFactory.view(withModuleName: module, initialProperties: props, launchOptions: nil)
     }
 }
 
@@ -48,10 +48,11 @@ private final class NeoReactFactoryDelegate: ExpoReactNativeFactoryDelegate {
 struct ReactJobsHost: UIViewControllerRepresentable {
     let props: [AnyHashable: Any]
     let onUnsupported: () -> Void
+    var module: String = "main"
 
     func makeUIViewController(context: Context) -> UIViewController {
         let controller = UIViewController()
-        controller.view = NeoReactRuntime.shared.view(props: props)
+        controller.view = NeoReactRuntime.shared.view(module: module, props: props)
         context.coordinator.lastProps = NSDictionary(dictionary: props)
         return controller
     }

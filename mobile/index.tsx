@@ -1,4 +1,6 @@
 import React, {useMemo, useRef, useState, useEffect} from 'react';
+import {AppRegistry} from 'react-native';
+import {ReactChatRoot,ReactReviewRoot,ReactConnectorRoot} from './src/nativeScreens';
 import {registerRootComponent} from 'expo';
 import * as Updates from 'expo-updates';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
@@ -163,3 +165,7 @@ const styles=StyleSheet.create({
   qa:{padding:8,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.line}
 });
 registerRootComponent(App);
+
+AppRegistry.registerComponent('NeoChat', () => ReactChatRoot);
+AppRegistry.registerComponent('NeoReview', () => ReactReviewRoot);
+AppRegistry.registerComponent('NeoConnector', () => ReactConnectorRoot);

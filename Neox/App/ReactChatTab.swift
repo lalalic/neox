@@ -136,10 +136,14 @@ struct ReactChatTab: View {
             [
                 "id": item.id,
                 "kind": item.kind,
-                "text": item.displayText,
+                "text": item.text,
+                "at": item.at,
                 "dateLabel": item.dateLabel,
                 "isPushNotification": item.isPushNotification,
-                "jobID": item.jobID as Any? ?? NSNull(),
+                "jobId": item.jobID as Any? ?? NSNull(),
+                "repository": item.repository as Any? ?? NSNull(),
+                "source": item.source as Any? ?? NSNull(),
+                "level": item.level as Any? ?? NSNull(),
                 "status": item.status as Any? ?? NSNull()
             ]
         }

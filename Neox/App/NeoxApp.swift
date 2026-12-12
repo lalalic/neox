@@ -37,7 +37,13 @@ struct NeoxApp: App {
                     .background(Color(uiColor: .secondarySystemBackground))
                 }
                 TabView(selection: $selectedTab) {
-                ChatGatewayView(master: savedMaster, isActive: selectedTab == .chat, store: chatStore)
+                Group {
+                    #if NEO_RN_PILOT
+                    ReactChatTab(master: savedMaster, isActive: selectedTab == .chat, store: chatStore)
+                    #else
+                    ChatGatewayView(master: savedMaster, isActive: selectedTab == .chat, store: chatStore)
+                    #endif
+                }
                     .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                     .tag(MobileTab.chat)
                     .toolbar(.hidden, for: .tabBar)
@@ -45,14 +51,29 @@ struct NeoxApp: App {
                     .tabItem { Label("Jobs", systemImage: "list.bullet.rectangle") }
                     .tag(MobileTab.jobs)
                     .toolbar(.hidden, for: .tabBar)
-                MarkcutReviewInboxView(
-                    requestedPreviewID: reviewPush.tappedRequestID, asTab: true,
-                    isPilotActive: selectedTab == .reviews
-                )
+                Group {
+                    #if NEO_RN_PILOT
+                    ReactReviewTab(
+                        requestedPreviewID: reviewPush.tappedRequestID, asTab: true,
+                        isPilotActive: selectedTab == .reviews
+                    )
+                    #else
+                    MarkcutReviewInboxView(
+                        requestedPreviewID: reviewPush.tappedRequestID, asTab: true,
+                        isPilotActive: selectedTab == .reviews
+                    )
+                    #endif
+                }
                     .tabItem { Label("Review Inbox", systemImage: "checkmark.rectangle.stack") }
                     .tag(MobileTab.reviews)
                     .toolbar(.hidden, for: .tabBar)
-                StatusView()
+                Group {
+                    #if NEO_RN_PILOT
+                    ReactConnectorTab()
+                    #else
+                    StatusView()
+                    #endif
+                }
                     .tabItem { Label("Connector", systemImage: "cable.connector") }
                     .tag(MobileTab.connector)
                     .toolbar(.hidden, for: .tabBar)

@@ -61,13 +61,13 @@ function Section({title, children, testID}: {title?: string; children: React.Rea
   </View>;
 }
 
-function Disclosure({title, count, expanded, onPress, children, testID}: {
-  title: string; count: number; expanded: boolean; onPress: () => void; children: React.ReactNode; testID: string;
+function Disclosure({title, count, expanded, onPress, children, testID, showCount = true}: {
+  title: string; count: number; expanded: boolean; onPress: () => void; children: React.ReactNode; testID: string; showCount?: boolean;
 }) {
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${count} items`} accessibilityState={{expanded}}
       testID={testID} onPress={onPress} style={styles.row}>
-      <Text style={styles.rowTitle}>{title} ({count})</Text>
+      <Text style={styles.rowTitle}>{title}{showCount ? ` (${count})` : ''}</Text>
       <View style={styles.trailing}><Icon name={expanded ? 'chevron.down' : 'chevron.right'} size={14}/></View>
     </Pressable>
     {expanded ? <View style={styles.disclosureBody}>{children}</View> : null}
@@ -150,9 +150,9 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
         accessibilityLabel={props.hasTemporaryFiles ? 'Clear temporary exported files' : 'Clear temporary exported files, unavailable because no files exist'}/>
     </Section>
 
+    {captureTour.state !== 'none' && captureTour.state !== 'completed' && captureTour.state !== 'cancelled' ? <>
     <Section title="Capture Tour" testID={`connector-section-${sectionKeys[3]}`}>
-      {captureTour.state === 'none' || captureTour.state === 'completed' || captureTour.state === 'cancelled' ?
-        <Text style={styles.empty}>No active capture tour.</Text> : <>
+      <>
           <View style={styles.tourInfo}>
             <Text style={styles.rowTitle}>{captureTour.title || 'Capture Tour'}</Text>
             {captureTour.shotCount != null ? <Text style={styles.muted}>
@@ -165,9 +165,10 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
             {captureTour.state === 'recording' ? <Text accessibilityLabel="Tour recording is active" style={styles.muted}>Recording</Text> : null}
             <SmallAction title="Cancel" destructive onPress={() => dispatch('captureTourCancel')} />
           </View>
-        </>}
+      </>
     </Section>
 
+    </> : null}
     <Section testID={`connector-section-${sectionKeys[4]}`}>
       <Disclosure title="Tools" count={tools.length} expanded={toolsExpanded}
         onPress={() => setToolsExpanded(value => !value)} testID="connectorToolsDisclosure">
@@ -176,7 +177,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     </Section>
 
     <Section testID={`connector-section-${sectionKeys[5]}`}>
-      <Disclosure title="Siri / Shortcuts" count={shortcuts.length} expanded={shortcutsExpanded}
+      <Disclosure title="Siri / Shortcuts" count={shortcuts.length} showCount={false} expanded={shortcutsExpanded}
         onPress={() => setShortcutsExpanded(value => !value)} testID="connectorShortcutsDisclosure">
         {shortcuts.map(item => <View key={item.name} style={styles.referenceRow}>
           <Text style={styles.referenceTitle}>{item.name}</Text>

@@ -6,7 +6,7 @@ export type ReviewRevision = {
   delivery?: 'event' | 'text'; mode?: 'questions' | 'comments'; canDeliver?: boolean;
   createdAt?: string; preview?: string; error?: string;
 };
-export type ReviewGroup = {id: string; title: string; jobId?: string; taskId?: string; revisions: ReviewRevision[]};
+export type ReviewGroup = {id: string; title: string; subtitle?: string; pendingCount?: number; jobId?: string; taskId?: string; revisions: ReviewRevision[]};
 export type ReviewQuestion = {id: string; name: string; markdown: string};
 export type PlaybackContext = {sceneId?: string; sceneName?: string; timeSeconds: number; sceneStart: number};
 export type ReviewDraft = {overall: string; scenes: Record<string, ReviewComment>};
@@ -25,7 +25,7 @@ export function groupReviewEntries(entries: readonly (ReviewRevision & {jobId?: 
     }
     if (!group.revisions.some(revision => revision.id === entry.id)) group.revisions.push(entry);
   }
-  return [...groups.values()].map(group => ({...group, revisions: [...group.revisions].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '') && a.id.localeCompare(b.id))}));
+  return [...groups.values()].map(group => ({...group, revisions: [...group.revisions].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '') || a.id.localeCompare(b.id))}));
 }
 
 export function revisionStatus(revision: ReviewRevision): string {
