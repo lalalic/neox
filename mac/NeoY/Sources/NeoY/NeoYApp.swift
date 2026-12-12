@@ -160,14 +160,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Configure an installed Neo-managed Relay without exposing provider keys.
         do { try NeoYPaths.prepare() }
         catch { NSLog("Neo managed decision setup unavailable: %@", error.localizedDescription) }
-        // Trust only an owner-provisioned, private one-time invitation. New
-        // installations without one stay offline/code-only, never self-register
-        // anonymously or borrow another device's identity.
-        Task.detached(priority: .utility) {
-            if await NeoEnrollment.enrollIfInvited() {
-                NSLog("Neo device enrollment completed; managed decision is configured")
-            }
-        }
         spriteController.start()
         // Seed Core synchronously, then validate it without blocking the UI.
         do { try NeoYManagedRustCoreRuntime.bootstrapIfMissing() }

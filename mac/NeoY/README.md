@@ -547,25 +547,11 @@ provisioning is a separate requirement.
 
 ### Managed decision inference
 
-Sprite and Neo-managed Relay share the same registered Neo installation
-identity (`NEO_API_KEY` or `~/.neo/data/identity/api-key`, mode 0600). Neo.app
-migrates the old `data/decision/service.token` once when installed. The root
-credential is sent only to the Decision Worker's `/decision/v1/token` endpoint
-to obtain one-hour, scope-specific access tokens, never directly to Jev inference.
-Sprite caches the scoped token in memory; Relay independently caches its scoped
-token. NeoY writes the provider path to `~/.agents-relay/managed-decision.json`.
-Standalone Relay remains deterministic and requires no Neo account or key.
-
-New-device registration must be issued by the Neo cloud identity/enrollment
-flow; the app will not create an unregistered identity or bundle a shared key.
-
-### Enrolling a fresh Neo.app installation
-
-An existing owner supplies a single-use invitation via a trusted private
-channel to `~/.neo/data/identity/enrollment.invite` (regular file, 0600).
-On launch Neo.app detects the invitation, generates a new private installation
-identity on that device, claims it with the Decision Worker, and updates its
-local Relay managed-provider configuration. Failed network requests retain a
-private pending identity and the invitation for idempotent retry. Existing
-installation keys are never replaced. Without an owner invitation, no account
-is fabricated and standalone Relay uses deterministic routing.
+Neo.app/Sprite and Neo-managed Relay share the single Neo installation
+`NEO_API_KEY` or private `~/.neo/data/identity/api-key` (0600). The key is
+sent directly over HTTPS to `POST /decision/v1/decisions`, with the scope
+header `sprite` or `relay`; no separate session token or device invitation
+flow exists. The Worker validates the existing key hash allowlist and quotas.
+Neo.app writes only a credential path to
+`~/.agents-relay/managed-decision.json`. Standalone Relay defaults to
+deterministic Code Routing without credentials.

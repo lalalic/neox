@@ -1,13 +1,11 @@
 import AppKit
 import Foundation
-import CryptoKit
 
 /// Remote decision suggestions are optional and never execute arbitrary actions.
 /// Only short, non-sensitive state labels leave the Mac; window control stays local.
 @available(macOS 14.0, *)
 struct NeoSpriteJev: Sendable {
     static let keyRelativePath = "data/identity/api-key"
-    private static let tokens = NeoSpriteJevTokenCache()
     static let model = "typesafe/jev-1.14"
     private let session: URLSession
     private let keyFile: URL
@@ -155,15 +153,13 @@ struct NeoSpriteJev: Sendable {
             key = stored
         }
         guard key.utf8.count == 64,
-              key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let access = await Self.tokens.accessToken(neoAPIKey: key, endpoint: endpoint,
-                                                        session: session) else { return nil }
+              key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         let body = Self.requestBody(mood: mood, prior: prior, context: context)
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 4.0
-        request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("sprite", forHTTPHeaderField: "X-Neo-Decision-Scope")
         request.httpBody = data
@@ -171,37 +167,6 @@ struct NeoSpriteJev: Sendable {
             let (payload, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             return Self.parseDecision(payload, mood: mood, context: context)
-        } catch { return nil }
-    }
-}
-
-// Sprite can be re-created on every tick; this actor shares a short-lived,
-// scope-bound token without persisting it or repeatedly sending the root key.
-@available(macOS 14.0, *)
-private actor NeoSpriteJevTokenCache {
-    private var entries: [String: (access: String, expires: Date)] = [:]
-
-    func accessToken(neoAPIKey: String, endpoint: URL, session: URLSession) async -> String? {
-        let fingerprint = SHA256.hash(data: Data(neoAPIKey.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let cacheKey = endpoint.absoluteString + ":" + fingerprint
-        if let cached = entries[cacheKey], cached.expires > Date() { return cached.access }
-        var request = URLRequest(url: endpoint.deletingLastPathComponent().appendingPathComponent("token"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 4.0
-        request.setValue("Bearer \(neoAPIKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("sprite", forHTTPHeaderField: "X-Neo-Decision-Scope")
-        do {
-            let (payload, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  payload.count <= 2048,
-                  let value = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                  let token = value["access_token"] as? String,
-                  token.hasPrefix("v1."), token.count < 1024,
-                  let seconds = value["expires_in"] as? Int,
-                  (60...3600).contains(seconds), value["scope"] as? String == "sprite" else { return nil }
-            entries[cacheKey] = (token, Date().addingTimeInterval(TimeInterval(seconds - 60)))
-            return token
         } catch { return nil }
     }
 }
