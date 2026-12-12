@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  CHAT_MAX_ATTACHMENTS,
+  CHAT_MAX_LENGTH,
+  chatDateLabel,
+  clampDraft,
+  composerCanSend,
+  displayMessageText,
+  messageTitle,
+  parseChatContent,
+  parseInlineMarkdown,
+} from '../src/chat/model.ts';
+import type { ChatItem } from '../src/chat/model.ts';
+
+test('rich content recognizes bounded Mermaid and valid Markcut links', () => {
+  const hash = 'A'.repeat(64);
+  assert.deepEqual(parseChatContent('Before\n\n```mermaid\nflowchart LR\nA-->B\n```\n[Preview](markcut://preview/' + hash + ')').map(part => part.kind), [
+    'markdown', 'mermaid', 'markcut',
+  ]);
+  assert.deepEqual(parseChatContent('```markcut\ncontentHash: ' + hash + '\n```'), [
+    { kind: 'markcut', hash: hash.toLowerCase() },
+  ]);
+  const tooLarge = '```mermaid\n' + 'x'.repeat(16_001) + '\n```';
+  assert.equal(parseChatContent(tooLarge)[0].kind, 'markdown');
+});
+
+test('invalid preview references stay inert Markdown', () => {
+  const text = '[bad](markcut://preview/not-a-hash) and markcut://preview/also-bad';
+  assert.deepEqual(parseChatContent(text), [{ kind: 'markdown', text }]);
+  assert.deepEqual(parseChatContent('```markcut\ncontentHash: abc\n```')[0], {
+    kind: 'markdown', text: '```markcut\ncontentHash: abc\n```',
+  });
+});
+
+test('inline Markdown emits style tokens without interpreting HTML', () => {
+  assert.deepEqual(parseInlineMarkdown('**bold** _soft_ ~~gone~~ `code` <script>'), [
+    { text: 'bold', style: 'bold' },
+    { text: ' ', style: 'plain' },
+    { text: 'soft', style: 'italic' },
+    { text: ' ', style: 'plain' },
+    { text: 'gone', style: 'strike' },
+    { text: ' ', style: 'plain' },
+    { text: 'code', style: 'code' },
+    { text: ' <script>', style: 'plain' },
+  ]);
+});
+
+test('composer validation mirrors native length and attachment rules', () => {
+  assert.equal(CHAT_MAX_ATTACHMENTS, 4);
+  assert.equal(CHAT_MAX_LENGTH, 2000);
+  assert.equal(composerCanSend('  hello  ', 0), true);
+  assert.equal(composerCanSend('  \n ', 0), false);
+  assert.equal(composerCanSend('', 1), true);
+  assert.equal(clampDraft('x'.repeat(2001)).length, 2000);
+  assert.equal(clampDraft('😀'.repeat(2001)), '😀'.repeat(2000));
+});
+
+test('date and message presentation retain the native chat semantics', () => {
+  const now = new Date('2026-12-12T12:00:00.000Z');
+  assert.match(chatDateLabel('not-a-date', now), /not-a-date/);
+  assert.match(chatDateLabel('2026-12-12T12:00:00.000Z', now), /\d/);
+  const owner: ChatItem = { id: 'owner:1', kind: 'owner', text: 'Hi', at: now.toISOString(), status: 'pending' };
+  const report: ChatItem = { id: 'escalation:1', kind: 'report', text: 'Notice', at: now.toISOString(), level: 'attention' };
+  assert.equal(messageTitle(owner), 'You');
+  assert.equal(messageTitle(report), 'Orchestrator · Attention');
+  assert.equal(displayMessageText(report), '🔔 Notice');
+});
