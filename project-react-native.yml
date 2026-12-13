@@ -33,3 +33,16 @@ targets:
           export CLI_PATH="$("$NODE_BINARY" --print "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })")"
           "$PROJECT_ROOT/node_modules/react-native/scripts/react-native-xcode.sh"
         basedOnDependencyAnalysis: false
+# Dedicated opt-in UI scheme: the standard NeoxApp scheme also builds Swift
+# unit tests that do not carry React/Expo module search paths.
+schemes:
+  NeoMobileReactUITests:
+    build:
+      targets:
+        NeoxApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - NeoxUITests
