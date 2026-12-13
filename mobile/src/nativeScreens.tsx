@@ -3,7 +3,7 @@ import {NativeModules} from 'react-native';
 import {ChatScreen} from './chat/ChatScreen';
 import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
-import type {ReviewGroup} from './review/model';
+import {nativeReviewTarget, type ReviewGroup} from './review/model';
 import {ConnectorScreen} from './connector/ConnectorScreen';
 import type {ConnectorScreenProps} from './connector/model';
 
@@ -73,7 +73,27 @@ export function ReactChatRoot(props:NativeProps) {
 }
 
 export function ReactReviewRoot(props:NativeProps) {
-  const groups=rows(props.groups) as unknown as ReviewGroup[];
+  const safeText=(value:unknown):string=>{
+    if(typeof value!=='string'||value.length>512||/[\\/]/.test(value)||/https?:|bearer\s/i.test(value))return '';
+    return value;
+  };
+  const groups:ReviewGroup[]=rows(props.groups).map(raw=>({
+    id:safeText(raw.id),title:safeText(raw.title)||'Review',
+    ...(safeText(raw.subtitle)?{subtitle:safeText(raw.subtitle)}:{}),
+    ...(typeof raw.pendingCount==='number'?{pendingCount:raw.pendingCount}:{}),
+    revisions:rows(raw.revisions).map(item=>({
+      id:safeText(item.id),title:safeText(item.title)||'Revision',
+      subtitle:safeText(item.subtitle)||undefined,status:safeText(item.status)||'unknown',
+      ...(typeof item.reviewActionable==='boolean'?{reviewActionable:item.reviewActionable}:{}),
+      ...(typeof item.canDeliver==='boolean'?{canDeliver:item.canDeliver}:{}),
+      ...(item.mode==='questions'||item.mode==='comments'?{mode:item.mode as 'questions'|'comments'}:{}),
+      ...(typeof item.createdAt==='string'&&/^\d{4}-\d\d-\d\dT/.test(item.createdAt)?{createdAt:item.createdAt}:{}),
+      ...(item.decision&&typeof item.decision==='object'&&['approved','changes_requested'].includes(str((item.decision as Record<string,unknown>).decision))?{
+        decision:{decision:str((item.decision as Record<string,unknown>).decision) as 'approved'|'changes_requested',
+          ...(typeof (item.decision as Record<string,unknown>).submittedAt==='string'?{submittedAt:safeText((item.decision as Record<string,unknown>).submittedAt)}:{})}
+      }:{}),
+    })),
+  })).filter(group=>group.id.length>0);
   const onAction=(action:string,payload:Record<string,unknown>={})=>{
     switch(action){
     case 'refresh':case 'retrySync':
@@ -81,27 +101,20 @@ export function ReactReviewRoot(props:NativeProps) {
     case 'removeGroup':
       if(typeof payload.groupId==='string')dispatch(props.session,'review','remove',{id:payload.groupId});
       break;
-    case 'open':
-      if(typeof payload.groupId==='string')dispatch(props.session,'review','openPreview',{id:payload.groupId});
+    case 'openNativeReview': {
+      const target=nativeReviewTarget(groups,payload.groupId,payload.revisionId);
+      // Bind the explicit native-only action to the exact currently rendered
+      // group and revision. JS cannot submit or queue a decision.
+      if(target)dispatch(props.session,'review','openPreview',{id:target.revisionId,groupId:target.groupId});
       break;
-    case 'selectRevision': case 'approve': case 'requestChanges':
-      // Native preview owns the review decision, validation and idempotent
-      // feedback queue. An RN event can only open that verified path.
-      if(typeof payload.revisionId==='string')dispatch(props.session,'review','openPreview',{id:payload.revisionId});
-      break;
-    case 'retryPreview': case 'expandPreview':
-      if(typeof payload.revisionId==='string')dispatch(props.session,'review','openPreview',{id:payload.revisionId});
-      break;
+    }
     default:break;
     }
   };
   return <ReviewScreen groups={groups} syncStatus={{syncing:props.syncing===true,error:str(props.syncError)||undefined}}
-    selectedRevisionId={undefined}
-    videoState={{loading:false}}
-    previewState={{available:false,placeholder:'Open native preview'}}
-    questions={[]} draft={{overall:'',scenes:{}}} canDeliver={false}
+    selectedRevisionId={typeof props.requestedPreviewID==='string'?props.requestedPreviewID:undefined}
     queuedFeedbackIds={Array.isArray(props.queuedFeedbackIds)?props.queuedFeedbackIds.filter((x):x is string=>typeof x==='string'):[]}
-    refreshing={props.syncing===true} nativeDetail={true} onAction={onAction}/>;
+    refreshing={props.syncing===true} onAction={onAction}/>;
 }
 
 export function ReactConnectorRoot(props:NativeProps) {

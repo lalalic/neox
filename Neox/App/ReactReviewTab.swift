@@ -42,13 +42,13 @@ public struct ReactReviewTab: View {
                     "subtitle": safeDisplayText(MarkcutReviewGrouping.statusText(value), fallback: "Review"),
                     "reviewActionable": actionable,
                     "canDeliver": request.map { $0.canDeliver && inbox.isCurrent($0) } ?? false,
+                    "createdAt": safeDisplayText(value["createdAt"] as? String ?? "", fallback: ""),
                     "mode": rawStatus == "ready" && value["mode"] as? String == "questions" ? "questions" : "comments"
                 ]
                 if let submittedDecision = safeDecision(value) as? String {
                     item["decision"] = [
                         "decision": submittedDecision,
-                        "feedback": safeDisplayText(decision?["feedback"] as? String ?? "", fallback: ""),
-                        "submittedAt": decision?["submittedAt"] as? String ?? ""
+                        "submittedAt": safeDisplayText(decision?["submittedAt"] as? String ?? "", fallback: "")
                     ]
                 }
                 return item
@@ -139,10 +139,10 @@ public struct ReactReviewTab: View {
         case "remove":
             guard let id = payload["id"] as? String else { return }
             removeReview(id: id)
-        case "select", "selectReview", "openPreview", "approved", "approve",
-             "requestChanges", "changesRequested":
-            guard let id = payload["id"] as? String else { return }
-            openNativeReview(id: id)
+        case "openPreview":
+            guard let id = payload["id"] as? String,
+                  let groupID = payload["groupId"] as? String else { return }
+            openNativeReview(id: id, groupID: groupID)
         default:
             break
         }
@@ -168,15 +168,11 @@ public struct ReactReviewTab: View {
         revisions.forEach { inbox.remove($0.reviewSessionID) }
     }
 
-    private func openNativeReview(id: String) {
+    private func openNativeReview(id: String, groupID: String) {
         let groups = MarkcutReviewGrouping.groups(from: visibleSessions)
-        guard let group = groups.first(where: { group in
-            publicGroupID(group) == id || group.sessions.contains(where: { $0.reviewSessionID == id })
-        }) else { return }
-        let requestID = group.sessions.first(where: { $0.reviewSessionID == id })?.reviewSessionID
-            ?? group.sessions.first?.reviewSessionID
-        guard let requestID else { return }
-        presentNativeReview(requestID)
+        guard let group = groups.first(where: { publicGroupID($0) == groupID }),
+              let revision = group.sessions.first(where: { $0.reviewSessionID == id }) else { return }
+        presentNativeReview(revision.reviewSessionID)
     }
 
     private func presentNativeReview(_ id: String) {

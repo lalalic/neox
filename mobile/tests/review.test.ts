@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {canDecide, groupHasQueuedFeedback, groupReviewEntries, normalizedComments, revisionIdentity, revisionStatus, type ReviewGroup, type ReviewRevision} from '../src/review/model.ts';
+import {readFileSync} from 'node:fs';
+import {canDecide, groupHasQueuedFeedback, groupReviewEntries, nativeReviewTarget, normalizedComments, revisionHasQueuedFeedback, revisionIdentity, revisionStatus, selectedReviewRevision, type ReviewGroup, type ReviewRevision} from '../src/review/model.ts';
 const rev=(id:string,createdAt=''):ReviewRevision=>({id,title:id,status:'ready',createdAt});
 test('Relay Job task entries group into a single row with newest-first distinct revisions',()=>{
   const groups=groupReviewEntries([{...rev('older','2026-01-01'),jobId:'j',taskId:'t'},{...rev('newer','2026-02-01'),jobId:'j',taskId:'t'},{...rev('newer','2026-02-01'),jobId:'j',taskId:'t'}]);
@@ -21,4 +22,25 @@ test('revision identity and queued feedback are exact IDs',()=>{
 test('history status labels distinguish sent and preview-only revisions',()=>{
   assert.equal(revisionStatus({...rev('a'),decision:{decision:'approved'}}),'Approved · sent');
   assert.equal(revisionStatus({...rev('b'),canDeliver:false}),'Preview only');
+});
+test('opening a group selects its newest revision and version selection stays within that group',()=>{
+  const groups=groupReviewEntries([{...rev('old','2026-01-01'),jobId:'job-a',taskId:'task-a'},{...rev('new','2026-02-01'),jobId:'job-a',taskId:'task-a'},{...rev('other','2026-03-01'),jobId:'job-b',taskId:'task-b'}]);
+  const group=groups.find(item=>item.jobId==='job-a')!;
+  assert.equal(selectedReviewRevision(group)?.id,'new');
+  assert.equal(selectedReviewRevision(group,'old')?.id,'old');
+  assert.equal(selectedReviewRevision(group,'removed')?.id,'new');
+  assert.equal(nativeReviewTarget(groups,group.id,'old')?.revisionId,'old');
+  assert.equal(nativeReviewTarget(groups,group.id,'other'),undefined);
+});
+test('queued revisions remain queued and expose only an explicit protected native target',()=>{
+  const groups=groupReviewEntries([{...rev('queued'),jobId:'job',taskId:'task'}]);
+  const group=groups[0];
+  assert.equal(revisionHasQueuedFeedback(group.revisions[0],['queued']),true);
+  assert.deepEqual(nativeReviewTarget(groups,group.id,'queued'),{groupId:group.id,revisionId:'queued'});
+  const screen=readFileSync('src/review/ReviewScreen.tsx',{encoding:'utf8'});
+  assert.match(screen,/Open video & review/);
+  assert.doesNotMatch(screen,/<Modal\b|onAction\(['"](?:approve|requestChanges|questionsSubmit)['"]/);
+  const bridge=readFileSync('src/nativeScreens.tsx',{encoding:'utf8'});
+  assert.match(bridge,/case 'openNativeReview'/);
+  assert.match(bridge,/id:target\.revisionId,groupId:target\.groupId/);
 });
