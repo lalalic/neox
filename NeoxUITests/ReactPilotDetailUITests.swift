@@ -77,6 +77,10 @@ final class ReactPilotDetailUITests: XCTestCase {
         XCTAssertTrue(nativeClose.waitForExistence(timeout: 15))
         nativeClose.tap()
         XCTAssertTrue(back.waitForExistence(timeout: 10))
+        // Must be truly hittable, not merely present behind the native inbox.
+        let interactable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == true"), object: back)
+        XCTAssertEqual(XCTWaiter.wait(for: [interactable], timeout: 10), .completed)
         back.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
     }

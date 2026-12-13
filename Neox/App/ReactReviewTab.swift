@@ -120,7 +120,8 @@ public struct ReactReviewTab: View {
             MarkcutReviewInboxView(
                 requestedPreviewID: request.id,
                 asTab: false,
-                isPilotActive: isPilotActive
+                isPilotActive: isPilotActive,
+                dismissAfterRequestedPreview: true
             )
             .environmentObject(remote)
         }

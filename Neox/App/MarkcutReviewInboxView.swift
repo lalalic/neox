@@ -13,12 +13,14 @@ struct MarkcutReviewInboxView: View {
     let requestedPreviewID: String?
     let asTab: Bool
     let isPilotActive: Bool
+    let dismissAfterRequestedPreview: Bool
 
     init(requestedPreviewID: String? = nil, asTab: Bool = false,
-         isPilotActive: Bool = true) {
+         isPilotActive: Bool = true, dismissAfterRequestedPreview: Bool = false) {
         self.requestedPreviewID = requestedPreviewID
         self.asTab = asTab
         self.isPilotActive = isPilotActive
+        self.dismissAfterRequestedPreview = dismissAfterRequestedPreview
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -197,7 +199,15 @@ struct MarkcutReviewInboxView: View {
                     openRequestedPreviewIfAvailable()
                 }
             }
-            .sheet(item: $selectedGroup, onDismiss: clearSelection) { group in
+            .sheet(item: $selectedGroup, onDismiss: {
+                clearSelection()
+                // The RN detail owns this one-off protected preview. Closing
+                // the inner review sheet must also dismiss its native host,
+                // otherwise a full-screen inbox overlays the RN back button.
+                if dismissAfterRequestedPreview && requestedPreviewID != nil {
+                    dismiss()
+                }
+            }) { group in
                 reviewSheet(group)
             }
             .onChange(of: inbox.requests, initial: true) { _, _ in
