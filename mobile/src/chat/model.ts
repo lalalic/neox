@@ -39,45 +39,57 @@ export type ChatContentPart =
   | { kind: 'markcut'; hash: string };
 
 const MARKCUT_HASH = /^[a-f0-9]{64}$/i;
-const MARKCUT_LINK = /\[[^\]\n]+\]\(markcut:\/\/preview\/([a-f0-9]{64})\)|markcut:\/\/preview\/([a-f0-9]{64})/gi;
+const MARKCUT_LINK = /`+[^`\n]*`+|\[[^\]\n]+\]\(markcut:\/\/preview\/([a-f0-9]{64})\)|markcut:\/\/preview\/([a-f0-9]{64})(?![a-z0-9_-])/gi;
 const MARKCUT_HASH_FIELD = /\b(?:contentHash|mediaHash)\s*:\s*([a-f0-9]{64})\b/i;
+const OPEN_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*(.*?)\s*$/;
+function closesFence(line:string, delimiter:string) {
+  const value=line.trim();
+  return value.length>=delimiter.length && value[0]===delimiter[0] && /^(`+|~+)$/.test(value);
+}
 
-/**
- * Split known native preview constructs from ordinary Markdown. Unknown or
- * oversized fences remain plain text; this parser never evaluates HTML.
- */
+/** Only an explicit complete block or an ordinary link is a native preview.
+ * A code example, malformed fence or inline literal must stay inert. */
 export function parseChatContent(source: string): ChatContentPart[] {
-  const parts: ChatContentPart[] = [];
-  const fences = /```(mermaid|markcut)[ \t]*\r?\n([\s\S]*?)^```[ \t]*(?:\r?\n|$)/gim;
-  let cursor = 0;
-  for (const match of source.matchAll(fences)) {
-    const index = match.index ?? 0;
-    if (index > cursor) parts.push(...parseMarkcutLinks(source.slice(cursor, index)));
-    const language = match[1].toLowerCase();
-    const body = match[2].trim();
-    if (language === 'mermaid' && body.length > 0 && body.length <= 16_000) {
-      parts.push({ kind: 'mermaid', source: body });
-    } else if (language === 'markcut') {
-      const hash = body.match(MARKCUT_HASH_FIELD)?.[1];
-      parts.push(hash && MARKCUT_HASH.test(hash)
-        ? { kind: 'markcut', hash: hash.toLowerCase() }
-        : { kind: 'markdown', text: match[0] });
+  const parts:ChatContentPart[]=[];
+  const append=(part:ChatContentPart)=>{
+    const previous=parts[parts.length-1];
+    if (part.kind==='markdown'&&previous?.kind==='markdown') previous.text+=part.text;
+    else parts.push(part);
+  };
+  const lines=source.split('\n');
+  let cursor=0;
+  for (let i=0;i<lines.length;i++) {
+    const fence=OPEN_FENCE.exec(lines[i]);
+    if (!fence) continue;
+    if (cursor<i) parseMarkcutLinks(lines.slice(cursor,i).join('\n')+'\n').forEach(append);
+    const start=i;
+    i++;
+    while (i<lines.length&&!closesFence(lines[i],fence[1])) i++;
+    const end=Math.min(i+1,lines.length);
+    const language=fence[2].trim().toLowerCase();
+    const body=lines.slice(start+1,i).join('\n').trim();
+    const hash=language==='markcut'?body.match(MARKCUT_HASH_FIELD)?.[1]:null;
+    if (i<lines.length&&language==='mermaid'&&body.length>0&&body.length<=16_000) {
+      append({kind:'mermaid',source:body});
+    } else if (i<lines.length&&hash&&MARKCUT_HASH.test(hash)) {
+      append({kind:'markcut',hash:hash.toLowerCase()});
     } else {
-      parts.push({ kind: 'markdown', text: match[0] });
+      append({kind:'markdown',text:lines.slice(start,end).join('\n')+(end<lines.length?'\n':'')});
     }
-    cursor = index + match[0].length;
+    cursor=end;
   }
-  if (cursor < source.length) parts.push(...parseMarkcutLinks(source.slice(cursor)));
-  return parts.length ? parts : [{ kind: 'markdown', text: source }];
+  if (cursor<lines.length) parseMarkcutLinks(lines.slice(cursor).join('\n')).forEach(append);
+  return parts.length?parts:[{kind:'markdown',text:source}];
 }
 
 function parseMarkcutLinks(source: string): ChatContentPart[] {
   const parts: ChatContentPart[] = [];
   let cursor = 0;
   for (const match of source.matchAll(MARKCUT_LINK)) {
+    const hash=match[1]??match[2];
+    if (!hash) continue; // matched a literal code span
     const index = match.index ?? 0;
     if (index > cursor) parts.push({ kind: 'markdown', text: source.slice(cursor, index) });
-    const hash = match[1] ?? match[2];
     parts.push({ kind: 'markcut', hash: hash.toLowerCase() });
     cursor = index + match[0].length;
   }
@@ -115,13 +127,13 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       index++;
       continue;
     }
-    const fence = line.match(/^\s*```([^`]*)$/);
+    const fence = OPEN_FENCE.exec(line);
     if (fence) {
       const body: string[] = [];
       index++;
-      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) body.push(lines[index++]);
+      while (index < lines.length && !closesFence(lines[index],fence[1])) body.push(lines[index++]);
       if (index < lines.length) index++;
-      blocks.push({ kind: 'code', language: fence[1].trim(), text: body.join('\n') });
+      blocks.push({ kind: 'code', language: fence[2].trim(), text: body.join('\n') });
       continue;
     }
     const heading = line.match(/^\s*(#{1,6})\s+(.*?)(?:\s+#+\s*)?$/);
@@ -160,10 +172,12 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     }
     const paragraph: string[] = [];
     while (index < lines.length && lines[index].trim() &&
-      !/^\s*```/.test(lines[index]) && !/^\s*>/.test(lines[index]) &&
+      !OPEN_FENCE.test(lines[index]) && !/^\s*>/.test(lines[index]) &&
       !/^\s*#{1,6}\s+/.test(lines[index]) && !/^(\s*)([-+*]|\d+[.)])\s+/.test(lines[index])) {
       paragraph.push(lines[index++]);
     }
+    // Every iteration must consume a line, even on malformed Markdown.
+    if (!paragraph.length) paragraph.push(lines[index++]);
     blocks.push({ kind: 'paragraph', text: paragraph.join('\n') });
   }
   return blocks;

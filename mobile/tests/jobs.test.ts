@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {identity,visibleJobs,type Job,selectedJob,activityView,jobBridgePayload,type JobActivitySnapshot} from '../src/jobs.ts';
+import {identity,visibleJobs,visibleActivity,type Job,selectedJob,activityView,jobBridgePayload,type JobActivitySnapshot} from '../src/jobs.ts';
 const row=(id:string,status:string,updatedAt:string,repository='neo'):Job=>({id,status,updatedAt,repository,title:'Job '+id,createdAt:'2026-11-12'});
 const rows=[row('3','COMPLETED','2026-12-12'),row('1','RUNNING','2026-12-10'),row('2','PAUSED','2026-12-11'),row('4','CANCELLED','2026-12-12'),row('5','UNKNOWN','2026-12-13')];
 test('active first; canceled hidden; durable update ordering',()=>assert.deepEqual(visibleJobs(rows,'all','').map(j=>j.id),['2','1','5','3']));
@@ -54,4 +54,14 @@ test('activity empty state requires a completed successful history read',()=>{
   }]};
   assert.equal(activityView(previous),'events');
   assert.equal(previous.events?.[0].content,'Worker started');
+});
+
+test('detail waits for the native selection and never shows a removed or colliding Job',()=>{
+  const a=row('8','RUNNING','','neo');
+  const b=row('8','COMPLETED','','music');
+  const snapshot:JobActivitySnapshot={job:b,state:'loaded',error:'',events:[]};
+  assert.equal(visibleActivity([a,b],null),undefined);
+  assert.equal(visibleActivity([a,b],snapshot),snapshot);
+  assert.equal(visibleActivity([a],snapshot),undefined);
+  assert.equal(visibleActivity(visibleJobs([a,{...b,status:'CANCELLED'}],'all',''),snapshot),undefined);
 });

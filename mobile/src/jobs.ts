@@ -80,3 +80,10 @@ export function statusPresentation(job: Job): {title:string; symbol:string; tint
     default: return {title:'Status unavailable',symbol:'questionmark.circle',tint:'secondary'};
   }
 }
+
+/** Accept only a native detail belonging to a visible repository + job.
+ * Session changes clear native selection; cancelled/removed jobs stay hidden. */
+export function visibleActivity(rows:readonly Job[], snapshot?: JobActivitySnapshot|null) {
+  if (!snapshot?.job || !snapshot.job.repository || !snapshot.job.id) return undefined;
+  return selectedJob(rows,snapshot.job.repository,snapshot.job.id)?snapshot:undefined;
+}

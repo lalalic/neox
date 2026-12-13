@@ -78,7 +78,8 @@ export function isConnectorActionAllowed(
     case 'pairMaster':
       return typeof payload?.masterName === 'string' && props.nearbyBridges.some(bridge => bridge.name === payload.masterName);
     case 'openRemoteSetup':
-      return props.preferredMaster !== null;
+      return props.preferredMaster !== null && !!props.preferredMaster.name &&
+        payload?.masterName === props.preferredMaster.name;
     case 'createVlog':
       return true;
     case 'clearTemp':
@@ -121,4 +122,18 @@ export function transactionPresentation(state: TransactionState): {
 
 function toTimestamp(value: string | number): number {
   return typeof value === 'number' ? value : Date.parse(value);
+}
+
+/** Match the native preferred-Master dispatch exactly. The legacy showRemote
+ * action skips the guarded pairing sheet when the current grant has expired. */
+export function masterCommand(
+  action:string,payload:ConnectorActionPayload,preferred:PreferredMaster,nearby:NearbyBridge[],
+) {
+  const name=payload.masterName;
+  if (typeof name!=='string'||!name.trim()) return undefined;
+  if (action==='openRemoteSetup' && preferred?.name===name)
+    return {action,payload:{masterName:name}};
+  if ((action==='selectMaster'||action==='pairMaster')&&nearby.some(item=>item.name===name))
+    return {action,payload:{masterName:name}};
+  return undefined;
 }

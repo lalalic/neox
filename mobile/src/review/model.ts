@@ -18,7 +18,7 @@ export function selectedReviewRevision(group: ReviewGroup, selectedId?: string):
 
 /** The only JS-to-native review command opens the protected workflow. */
 export function nativeReviewTarget(groups: readonly ReviewGroup[], groupId: unknown, revisionId: unknown): {groupId: string; revisionId: string} | undefined {
-  if (typeof groupId !== 'string' || typeof revisionId !== 'string') return undefined;
+  if (typeof groupId !== 'string' || typeof revisionId !== 'string' || !groupId.trim() || !revisionId.trim() || revisionId.length>128) return undefined;
   const group = groups.find(item => item.id === groupId);
   if (!group?.revisions.some(revision => revision.id === revisionId)) return undefined;
   return {groupId: group.id, revisionId};
@@ -39,7 +39,8 @@ export function groupReviewEntries(entries: readonly (ReviewRevision & {jobId?: 
   return [...groups.values()].map(group => ({...group, revisions: [...group.revisions].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '') || a.id.localeCompare(b.id))}));
 }
 
-export function revisionStatus(revision: ReviewRevision): string {
+export function revisionStatus(revision: ReviewRevision, queued=false): string {
+  if (queued) return 'Feedback queued';
   if (revision.decision) return revision.decision.decision === 'approved' ? 'Approved · sent' : 'Changes requested · sent';
   if (revision.status === 'ready') return revision.reviewActionable === false || revision.canDeliver === false ? 'Preview only' : 'Pending review';
   return ({superseded:'Historical revision', compiling:'Compiling', failed:'Preview failed', decided:'Decision recorded'} as Record<string,string>)[revision.status] || revision.status;
@@ -61,4 +62,9 @@ export function groupHasQueuedFeedback(group: ReviewGroup, queuedIds: readonly s
 }
 export function revisionHasQueuedFeedback(revision: ReviewRevision, queuedIds: readonly string[]): boolean {
   return queuedIds.includes(revision.id);
+}
+
+export function revisionNumber(group: ReviewGroup, revision: ReviewRevision) {
+  const index=group.revisions.findIndex(item=>item.id===revision.id);
+  return index===-1?undefined:group.revisions.length-index;
 }

@@ -26,9 +26,20 @@ test('Connector settings, privacy, storage and OTA update controls live in RN',(
     assert.match(connector,new RegExp('connectorMenu-'));
   }
   assert.match(connector,/ConnectorSettingsScreen page=\{settingsPage\}/);
-  assert.match(settings,/Updates\.checkForUpdateAsync\(\)/);
-  assert.match(settings,/Updates\.fetchUpdateAsync\(\)/);
-  assert.match(settings,/Updates\.reloadAsync\(\)/);
+  const hook=readFileSync('src/connector/useSignedUpdate.ts','utf8');
+  const model=readFileSync('src/connector/updateModel.ts','utf8');
+  const jobs=readFileSync('src/JobsScreen.tsx','utf8');
+  assert.match(settings,/useSignedUpdate\(\)/);
+  assert.match(jobs,/useSignedUpdate\(\)/);
+  assert.match(hook,/Updates\.useUpdates\(\)/);
+  assert.match(model,/client\.checkForUpdateAsync\(\)/);
+  assert.match(model,/client\.fetchUpdateAsync\(\)/);
+  assert.match(hook,/Updates\.reloadAsync\(\)/);
+  assert.match(settings,/connectorActiveUpdateID/);
+  assert.match(settings,/Updates\.updateId/);
+  assert.match(settings,/connectorProbeUpdateService/);
+  assert.match(settings,/probeUpdateService\(\)/);
+  assert.doesNotMatch(settings+hook+model,/setUpdateURLAndRequestHeadersOverride|disableAntiBrickingMeasures/);
   assert.match(settings,/Linking\.openSettings\(\)/);
   assert.match(settings,/connectorConfirmClearTemp/);
   assert.match(settings,/onClearTemp\(\)/);

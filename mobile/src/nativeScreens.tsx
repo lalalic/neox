@@ -5,7 +5,7 @@ import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
 import {nativeReviewTarget, type ReviewGroup} from './review/model';
 import {ConnectorScreen} from './connector/ConnectorScreen';
-import type {ConnectorScreenProps} from './connector/model';
+import {masterCommand,type ConnectorScreenProps} from './connector/model';
 
 type NativePayload = Record<string,string|number|boolean|null>;
 type NativeProps = Record<string,unknown>;
@@ -135,13 +135,11 @@ export function ReactConnectorRoot(props:NativeProps) {
   const tourState=str(tour.state);
   const onAction=(action:string,payload:Record<string,unknown>={})=>{
     switch(action){
-    case 'selectMaster':
-      if(typeof payload.masterName==='string')dispatch(props.session,'connector','selectMaster',{masterName:payload.masterName});
+    case 'selectMaster':case 'pairMaster':case 'openRemoteSetup': {
+      const command=masterCommand(action,payload,preferred,nearby);
+      if (command) dispatch(props.session,'connector',command.action,command.payload);
       break;
-    case 'pairMaster':
-      if(typeof payload.masterName==='string')dispatch(props.session,'connector','pairMaster',{masterName:payload.masterName});
-      break;
-    case 'openRemoteSetup':dispatch(props.session,'connector','showRemote');break;
+    }
     case 'createVlog':dispatch(props.session,'connector','createVlog');break;
     case 'clearTemp':dispatch(props.session,'connector','clearTemp');break;
     case 'captureTourStart':case 'captureTourResume':case 'captureTourCancel':

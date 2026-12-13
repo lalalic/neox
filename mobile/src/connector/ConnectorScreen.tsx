@@ -82,6 +82,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
   const [settingsPage, setSettingsPage] = useState<ConnectorSettingsPage|null>(null);
   const {preferredMaster, nearbyBridges, credentialState, captureTour} = props;
   const [now, setNow] = useState(Date.now());
+  const [dismissedID,setDismissedID] = useState<string|null>(null);
   const sectionKeys = connectorSectionKeys();
   const selectedIsNearby = preferredMaster && nearbyBridges.some(bridge => bridge.name === preferredMaster.name);
   const tools = props.registeredTools.map(tool => typeof tool === 'string' ? {name: tool} : tool);
@@ -90,24 +91,31 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     const transaction = props.transaction;
     if (!transaction) return;
     if (transaction.state === 'active') {
+      setDismissedID(null);
       const timer = setInterval(() => setNow(Date.now()), 1000);
       return () => clearInterval(timer);
     }
     if (transaction.endedAt == null) return;
     const lifetime = transaction.state === 'completed' ? 5000 : 10000;
     const remaining = new Date(transaction.endedAt).getTime() + lifetime - Date.now();
-    if (remaining <= 0) return;
+    if (remaining <= 0) {setNow(Date.now());return;}
     const timer = setTimeout(() => setNow(Date.now()), remaining);
     return () => clearTimeout(timer);
   }, [props.transaction?.id, props.transaction?.state, props.transaction?.endedAt]);
 
   function dispatch(action: string, payload?: Record<string, unknown>) {
-    if (isConnectorActionAllowed(action, props, payload)) props.onAction(action, payload);
+    if (!isConnectorActionAllowed(action, props, payload)) return;
+    if (action==='dismissTransaction') {
+      // Local presentation only: never cancel the underlying phone task.
+      if (props.transaction && payload?.id===props.transaction.id) setDismissedID(props.transaction.id);
+      return;
+    }
+    props.onAction(action, payload);
   }
 
   function openMaster(name: string) {
     if (preferredMaster?.name === name) dispatch('openRemoteSetup', {masterName: name});
-    else dispatch('selectMaster', {masterName: name, openRemoteSetup: true});
+    else dispatch('selectMaster', {masterName: name});
   }
 
   if (settingsPage) return <ConnectorSettingsScreen page={settingsPage}
@@ -118,7 +126,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     onClearTemp={()=>dispatch('clearTemp')}/>;
 
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-    {props.transaction && transactionBannerVisible(props.transaction, now) ? <TransactionBanner snapshot={props.transaction} now={now}
+    {props.transaction && props.transaction.id!==dismissedID && transactionBannerVisible(props.transaction, now) ? <TransactionBanner snapshot={props.transaction} now={now}
       onDismiss={props.transaction.state === 'active' ? undefined : () => dispatch('dismissTransaction', {id: props.transaction?.id})}/> : null}
 
     <Section title="Neo Master" testID={`connector-section-${sectionKeys[0]}`}>
@@ -149,7 +157,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     <Section title="Settings" testID="connectorSettingsMenu">
       {connectorSettingsPages.map((item,index)=><React.Fragment key={item.key}>
         {index?<View style={styles.separator}/>:null}
-        <Pressable accessibilityRole="button" accessibilityLabel={item.title}
+        <Pressable accessibilityRole="button" accessibilityLabel={item.title} accessibilityHint={item.hint}
           testID={`connectorMenu-${item.key}`} onPress={()=>setSettingsPage(item.key)}
           style={styles.settingsRow}>
           <Icon name={item.icon} tint={color.blue}/>

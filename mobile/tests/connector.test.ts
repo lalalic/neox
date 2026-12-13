@@ -5,6 +5,7 @@ import {
   connectorSectionKeys,
   isConnectorActionAllowed,
   masterStatus,
+  masterCommand,
   transactionBannerVisible,
   transactionPresentation,
   type ConnectorScreenProps,
@@ -98,4 +99,23 @@ test('Connector shows 获取 only inside the pairing popup, never next to Master
   assert.match(obtainCallback, /dismiss\(\)/);
   assert.doesNotMatch(obtainCallback, /await prepareConnection\(/,
     'successful 获取 must close the existing popup instead of entering Desktop setup');
+});
+
+test('active Master tap preserves the native pairing guard and exact current name',()=>{
+  const preferred=props.preferredMaster;
+  const nearby=props.nearbyBridges;
+  const payload={masterName:'Studio Mac',arbitrary:'stripped'};
+  assert.equal(isConnectorActionAllowed('openRemoteSetup',props,payload),true);
+  assert.equal(isConnectorActionAllowed('openRemoteSetup',props,{masterName:'Travel Mac'}),false);
+  assert.deepEqual(masterCommand('openRemoteSetup',payload,preferred,[]),
+    {action:'openRemoteSetup',payload:{masterName:'Studio Mac'}});
+  assert.equal(masterCommand('openRemoteSetup',{masterName:'Travel Mac'},preferred,nearby),undefined);
+  assert.equal(masterCommand('showRemote',payload,preferred,nearby),undefined);
+  assert.equal(masterCommand('openRemoteSetup',{},preferred,nearby),undefined);
+  assert.deepEqual(masterCommand('selectMaster',{masterName:'Travel Mac'},preferred,nearby),
+    {action:'selectMaster',payload:{masterName:'Travel Mac'}});
+  assert.equal(masterCommand('selectMaster',{masterName:'Travel Mac'},preferred,[]),undefined);
+  const bridge=readFileSync('src/nativeScreens.tsx','utf8');
+  assert.match(bridge,/masterCommand\(action,payload,preferred,nearby\)/);
+  assert.doesNotMatch(bridge,/'showRemote'/);
 });

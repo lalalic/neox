@@ -55,6 +55,7 @@ export function ChatScreen({
 }: ChatScreenProps) {
   const [localDraft, setLocalDraft] = useState(draft);
   const [addVisible, setAddVisible] = useState(false);
+  const nextPicker=useRef<'photo'|'file'|null>(null);
   const [submitting, setSubmitting] = useState(false);
   const draftRef = useRef(draft);
   const sendPending = useRef(false);
@@ -111,8 +112,9 @@ export function ChatScreen({
   }
 
   function chooseAttachment(source: 'photo' | 'file') {
+    // Swift must not present the file/photo picker over a dismissing RN modal.
+    nextPicker.current=source;
     setAddVisible(false);
-    if (attachments.length < CHAT_MAX_ATTACHMENTS) onAction(action.addAttachment, { source });
   }
 
   return (
@@ -140,7 +142,7 @@ export function ChatScreen({
             value={localDraft}
             onChangeText={updateDraft}
             placeholder={voiceBusy ? voiceState.phase === 'thinking' ? 'Waiting for reply…' : 'Listening…' : 'Message'}
-            placeholderTextColor="#8E8E93"
+            placeholderTextColor={PlatformColor('placeholderText')}
             multiline
             textAlignVertical="top"
             style={styles.input}
@@ -208,7 +210,12 @@ export function ChatScreen({
         </View>
       </View>
 
-      <Modal transparent visible={addVisible} animationType="fade" onRequestClose={() => setAddVisible(false)}>
+      <Modal transparent visible={addVisible} animationType="fade" onRequestClose={() => setAddVisible(false)}
+        onDismiss={()=>{
+          const source=nextPicker.current;
+          nextPicker.current=null;
+          if (source && attachments.length<CHAT_MAX_ATTACHMENTS) onAction(action.addAttachment,{source});
+        }}>
         <View style={styles.scrim}>
           <View style={styles.dialog} accessibilityRole="menu">
             <Text style={styles.dialogTitle}>Add attachment</Text>
@@ -263,7 +270,8 @@ function MessageBubble({ item, onAction }: { item: ChatItem; onAction: ChatScree
   const owner = item.kind === 'owner';
   return (
     <View style={[styles.messageRow, owner ? styles.messageOwner : styles.messageOther]}>
-      <View style={[styles.bubble, owner ? styles.ownerBubble : styles.otherBubble, item.status === 'pending' && styles.pending]} testID="neoChatMessage">
+      <View style={[styles.bubble, !owner && styles.otherBubble, item.status === 'pending' && styles.pending]} testID="neoChatMessage">
+        {owner?<View pointerEvents="none" style={styles.ownerBubble}/>:null}
         <View style={styles.richContent}>
           {parseChatContent(displayMessageText(item)).map((part, index) => {
             if (part.kind === 'mermaid') {
@@ -348,8 +356,8 @@ const styles = StyleSheet.create({
   messageOwner: { justifyContent: 'flex-end', paddingLeft: 55 },
   messageOther: { justifyContent: 'flex-start', paddingRight: 55 },
   bubble: { maxWidth: '100%', borderRadius: 14, padding: 12, gap: 6, flexShrink: 1 },
-  ownerBubble: { backgroundColor: PlatformColor('tertiarySystemFill') },
-  otherBubble: { backgroundColor: PlatformColor('secondarySystemGroupedBackground') },
+  ownerBubble: { ...StyleSheet.absoluteFill, backgroundColor: PlatformColor('systemBlue'), opacity: 0.14, borderRadius: 14 },
+  otherBubble: { backgroundColor: PlatformColor('secondarySystemBackground') },
   pending: { opacity: 0.65 },
   richContent: { gap: 0, flexShrink: 1 },
   markdown: { gap: 0, flexShrink: 1 },
@@ -380,16 +388,16 @@ const styles = StyleSheet.create({
   previewButton: { paddingVertical: 4 },
   previewLink: { color: PlatformColor('systemBlue'), fontSize: 15, fontWeight: '600' },
   receipt: { color: PlatformColor('secondaryLabel'), fontSize: 12, fontWeight: '500' },
-  date: { color: PlatformColor('tertiaryLabel'), fontSize: 11 },
+  date: { color: PlatformColor('secondaryLabel'), fontSize: 11 },
   composerOuter: { paddingHorizontal: 10, paddingTop: 5, paddingBottom: 7 },
   composer: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 25, backgroundColor: PlatformColor('secondarySystemBackground'), borderWidth: StyleSheet.hairlineWidth, borderColor: '#0000000C', gap: 7 },
   input: { minHeight: 24, maxHeight: 124, padding: 0, color: PlatformColor('label'), fontSize: 16, lineHeight: 22 },
-  error: { color: '#FF3B30', fontSize: 12 },
+  error: { color: PlatformColor('systemRed'), fontSize: 12 },
   attachments: { gap: 8, paddingVertical: 2 },
   attachment: { maxWidth: 190, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 18, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: PlatformColor('tertiarySystemFill') },
-  attachmentIcon: { color: '#3A3A3C' },
-  attachmentName: { flexShrink: 1, color: '#3A3A3C', fontSize: 12 },
-  remove: { color: '#636366', fontSize: 18, lineHeight: 19 },
+  attachmentIcon: { color: PlatformColor('label') },
+  attachmentName: { flexShrink: 1, color: PlatformColor('label'), fontSize: 12 },
+  remove: { color: PlatformColor('secondaryLabel'), fontSize: 18, lineHeight: 19 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   spacer: { flex: 1 },
   iconButton: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },

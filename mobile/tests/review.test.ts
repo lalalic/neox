@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {canDecide, groupHasQueuedFeedback, groupReviewEntries, nativeReviewTarget, normalizedComments, revisionHasQueuedFeedback, revisionIdentity, revisionStatus, selectedReviewRevision, type ReviewGroup, type ReviewRevision} from '../src/review/model.ts';
+import {canDecide, groupHasQueuedFeedback, groupReviewEntries, nativeReviewTarget, normalizedComments, revisionHasQueuedFeedback, revisionIdentity, revisionStatus, revisionNumber, selectedReviewRevision, type ReviewGroup, type ReviewRevision} from '../src/review/model.ts';
 const rev=(id:string,createdAt=''):ReviewRevision=>({id,title:id,status:'ready',createdAt});
 test('Relay Job task entries group into a single row with newest-first distinct revisions',()=>{
   const groups=groupReviewEntries([{...rev('older','2026-01-01'),jobId:'j',taskId:'t'},{...rev('newer','2026-02-01'),jobId:'j',taskId:'t'},{...rev('newer','2026-02-01'),jobId:'j',taskId:'t'}]);
@@ -47,4 +47,18 @@ test('queued revisions remain queued and expose only an explicit protected nativ
   const bridge=readFileSync('src/nativeScreens.tsx',{encoding:'utf8'});
   assert.match(bridge,/case 'openNativeReview'/);
   assert.match(bridge,/id:target\.revisionId,groupId:target\.groupId/);
+});
+
+test('newest-first history uses matching version numbers and never calls queued feedback sent',()=>{
+  const newest={...rev('b'),decision:{decision:'approved' as const}};
+  const older=rev('a');
+  const group:ReviewGroup={id:'group',title:'Review',revisions:[newest,older]};
+  assert.equal(revisionNumber(group,newest),2);
+  assert.equal(revisionNumber(group,older),1);
+  assert.equal(revisionNumber(group,rev('unknown')),undefined);
+  assert.equal(revisionStatus(newest,true),'Feedback queued');
+  assert.equal(revisionStatus(newest,false),'Approved · sent');
+  assert.equal(nativeReviewTarget([{...group,revisions:[rev('')]}],group.id,''),undefined);
+  const tooLong='r'.repeat(129);
+  assert.equal(nativeReviewTarget([{...group,revisions:[rev(tooLong)]}],group.id,tooLong),undefined);
 });

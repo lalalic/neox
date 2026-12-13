@@ -2,7 +2,8 @@ import React, {useState} from 'react';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import * as Updates from 'expo-updates';
 import {Linking, PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {neoPersonalURLs} from '../config/endpoints';
+import {neoPersonalURLs,probeUpdateService} from '../config/endpoints';
+import {useSignedUpdate} from './useSignedUpdate';
 import {revision} from '../revision';
 
 export type ConnectorSettingsPage = 'updates' | 'privacy' | 'storage' | 'about';
@@ -27,10 +28,10 @@ function Icon({name,size=20}: {name:string;size?:number}) {
   return <SymbolView name={name as SymbolViewProps['name']} tintColor={c.blue} size={size} accessible={false}/>;
 }
 
-function Detail({label,value}: {label:string;value:string}) {
+function Detail({label,value,id}: {label:string;value:string;id?:string}) {
   return <View style={styles.detailRow}>
     <Text style={styles.text}>{label}</Text>
-    <Text style={styles.detailValue} numberOfLines={3}>{value}</Text>
+    <Text testID={id} style={styles.detailValue} selectable>{value}</Text>
   </View>;
 }
 
@@ -53,46 +54,32 @@ function Action({label,icon,id,onPress,disabled}: {
 }
 
 function UpdatePage() {
-  const [busy,setBusy] = useState(false);
-  const [ready,setReady] = useState(false);
-  const [status,setStatus] = useState('');
-  const check = async () => {
-    if(busy) return;
-    if(!Updates.isEnabled) {setStatus('OTA is not enabled in this native build.');return;}
-    setBusy(true);setStatus('Checking Neo Personal for a signed update…');
-    try {
-      const response=await Updates.checkForUpdateAsync();
-      if(!response.isAvailable){setStatus('Already up to date.');return;}
-      setStatus('Downloading and verifying signed update…');
-      const download=await Updates.fetchUpdateAsync();
-      if(download.isNew){setReady(true);setStatus('Update downloaded. Restart to apply.');}
-      else setStatus('Update was not available. Current version is retained.');
-    }catch(e){
-      const error=e instanceof Error?e.message:'';
-      setStatus(/signature|certificate|signing/i.test(error)?
-        'Update signature verification failed. Existing version retained.' :
-        'Update check failed. Existing version retained.');
-    }finally{setBusy(false);}
-  };
-  const restart=()=>{void Updates.reloadAsync().catch(()=>setStatus('Restart failed. Reopen Neo Mobile to apply the update.'));};
+  const update=useSignedUpdate();
+  const source=!Updates.isEnabled?'Bundled · updates disabled':
+    Updates.isEmergencyLaunch?'Bundled · recovery':Updates.isEmbeddedLaunch?'Embedded':'Downloaded OTA';
   return <>
     <Section title="UI Update">
-      <Detail label="Current JS" value={revision}/>
-      <Detail label="Launch" value={Updates.isEmbeddedLaunch?'Embedded':'Downloaded OTA'}/>
-      <Detail label="Runtime" value={Updates.runtimeVersion??'Not configured'}/>
-      <Detail label="Channel" value={Updates.channel??'Embedded'}/>
+      <Detail label="Current JS" id="connectorActiveRevision" value={revision}/>
+      <Detail label="Launch" id="connectorActiveSource" value={source}/>
+      <Detail label="Runtime" id="connectorActiveRuntime" value={Updates.runtimeVersion??'Not configured'}/>
+      <Detail label="Channel" value={Updates.channel??'Not configured'}/>
+      {Updates.isEnabled&&Updates.updateId&&!Updates.isEmbeddedLaunch&&!Updates.isEmergencyLaunch?
+        <Detail label="Running update" id="connectorActiveUpdateID" value={Updates.updateId}/>:null}
       <View style={styles.divider}/>
       <Action id="connectorCheckUpdates" icon="arrow.down.circle"
-        label={busy?'Checking…':'Check for UI Updates'} disabled={busy||!Updates.isEnabled}
-        onPress={()=>{void check();}}/>
-      {ready?<Action id="connectorApplyUpdate" icon="arrow.clockwise"
-        label="Restart to Apply" onPress={restart}/>:null}
+        label={update.busy?'Checking…':'Check for UI Updates'} disabled={!update.canCheck}
+        onPress={()=>{void update.check();}}/>
+      {update.ready?<Action id="connectorApplyUpdate" icon="arrow.clockwise"
+        label="Restart to Apply" disabled={update.busy} onPress={()=>{void update.restart();}}/>:null}
     </Section>
-    {status?<Text testID="connectorUpdateStatus" accessibilityLiveRegion="polite" style={styles.note}>{status}</Text>:null}
-    <Text style={styles.note}>Signed JS and React Native UI updates require no App Store rebuild.
-      Native Swift modules, permissions and native bridges still require an app release.</Text>
-    <Text style={styles.note}>Update service: Neo Personal. The native bootstrap URL and code-signing
-      certificate remain pinned for recovery; JS-managed service URLs can change by OTA.</Text>
+    {update.message?<Text testID="connectorUpdateStatus" accessibilityLiveRegion="polite" style={styles.note}>{update.message}</Text>:null}
+    {Updates.isEmergencyLaunch?<Text testID="connectorRecovery" style={styles.note}>
+      An update could not start. Neo Mobile opened its built-in version for recovery.
+    </Text>:null}
+    <Text style={styles.note}>Signed React Native updates change the UI without reinstalling.
+      Swift modules, permissions and native bridges still require an app release.</Text>
+    <Text style={styles.note}>Updates come from Neo Personal. The app keeps a pinned bootstrap URL
+      and signing certificate so it can recover safely.</Text>
   </>;
 }
 
@@ -105,7 +92,10 @@ function PrivacyPage({master,authenticated}: {master:string;authenticated:boolea
   return <>
     <Section title="iOS Permissions">
       <Detail label="Photos" value="Controlled by iOS"/>
+      <Detail label="Camera" value="Controlled by iOS"/>
       <Detail label="Microphone" value="Controlled by iOS"/>
+      <Detail label="Speech Recognition" value="Controlled by iOS"/>
+      <Detail label="Local Network" value="Controlled by iOS"/>
       <Detail label="Notifications" value="Controlled by iOS"/>
       <View style={styles.divider}/>
       <Action id="connectorOpenPrivacySettings" label="Manage App Permissions"
@@ -115,7 +105,8 @@ function PrivacyPage({master,authenticated}: {master:string;authenticated:boolea
       <Detail label="Current Master" value={master||'None'}/>
       <Detail label="Access" value={authenticated?'Authorized':'Not connected'}/>
     </Section>
-    <Text style={styles.note}>Mac approval is required for first-time pairing.
+    <Text style={styles.note}>iOS shows permissions after the app first requests them.
+      Mac approval is required for first-time pairing.
       Access credentials remain in the iOS Keychain and are not copied to JS.
       Video-review approvals use protected native confirmation.</Text>
     {error?<Text testID="connectorPrivacyError" style={styles.note}>{error}</Text>:null}
@@ -124,6 +115,7 @@ function PrivacyPage({master,authenticated}: {master:string;authenticated:boolea
 
 function StoragePage({hasTemporaryFiles,onClearTemp}: {hasTemporaryFiles:boolean;onClearTemp:()=>void}) {
   const [confirm,setConfirm]=useState(false);
+  React.useEffect(()=>{if(!hasTemporaryFiles)setConfirm(false);},[hasTemporaryFiles]);
   return <>
     <Section title="Temporary Exports">
       <Detail label="Status" value={hasTemporaryFiles?'Exports available':'No temporary exports'}/>
@@ -133,7 +125,7 @@ function StoragePage({hasTemporaryFiles,onClearTemp}: {hasTemporaryFiles:boolean
           disabled={!hasTemporaryFiles} onPress={()=>setConfirm(true)}/>:
         <>
           <Text style={styles.confirm}>Clear only staged exported files?</Text>
-          <Action id="connectorConfirmClearTemp" icon="trash" label="Confirm Clear"
+          <Action id="connectorConfirmClearTemp" icon="trash" label="Confirm Clear" disabled={!hasTemporaryFiles}
             onPress={()=>{onClearTemp();setConfirm(false);}}/>
           <Action id="connectorCancelClearTemp" icon="xmark" label="Cancel" onPress={()=>setConfirm(false)}/>
         </>
@@ -145,6 +137,18 @@ function StoragePage({hasTemporaryFiles,onClearTemp}: {hasTemporaryFiles:boolean
 }
 
 function AboutPage() {
+  const [checking,setChecking]=useState(false);
+  const [status,setStatus]=useState('');
+  const checkService=async()=>{
+    if (checking) return;
+    setChecking(true);
+    setStatus('Checking the public update service…');
+    const result=await probeUpdateService();
+    setStatus(result==='reachable'?'Neo Personal is reachable. Use Updates to check a signed release.':
+      result==='unexpected'?'Unexpected response from the update service.':
+      'Could not reach the update service. Check your connection and try again.');
+    setChecking(false);
+  };
   return <>
     <Section title="Neo Mobile">
       <Detail label="JavaScript UI" value={revision}/>
@@ -154,11 +158,14 @@ function AboutPage() {
     </Section>
     <Section title="Neo Personal Services">
       <Detail label="Personal API" value={neoPersonalURLs.origin}/>
-      <Detail label="OTA manifest" value={neoPersonalURLs.mobileOTAManifest}/>
+      <Detail label="JS service route" value={neoPersonalURLs.mobileOTAManifest}/>
+      <View style={styles.divider}/>
+      <Action id="connectorProbeUpdateService" label="Test Update Service" icon="network"
+        disabled={checking} onPress={()=>{void checkService();}}/>
     </Section>
-    <Text style={styles.note}>Service endpoints displayed here are defined in the React Native
-      JavaScript bundle and can be edited by a signed OTA release. Expo's initial
-      update location remains a stable native trust anchor.</Text>
+    {status?<Text testID="connectorServiceStatus" accessibilityLiveRegion="polite" style={styles.note}>{status}</Text>:null}
+    <Text style={styles.note}>This public check uses the address in this JS release.
+      It does not send Master credentials, change pairing or install updates.</Text>
   </>;
 }
 
@@ -197,7 +204,7 @@ const styles=StyleSheet.create({
   group:{borderRadius:11,overflow:'hidden',backgroundColor:c.group},
   detailRow:{minHeight:50,paddingHorizontal:16,paddingVertical:11,
     flexDirection:'row',alignItems:'center',gap:12},
-  text:{color:c.label,fontSize:15},
+  text:{color:c.label,fontSize:15,flexShrink:1,maxWidth:'45%'},
   detailValue:{color:c.secondary,fontSize:13,flex:1,textAlign:'right'},
   divider:{backgroundColor:c.divider,height:StyleSheet.hairlineWidth,marginLeft:16},
   note:{color:c.secondary,fontSize:13,lineHeight:19,marginHorizontal:11,marginBottom:14},

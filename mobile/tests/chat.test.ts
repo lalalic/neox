@@ -106,3 +106,22 @@ test('date and message presentation retain the native chat semantics', () => {
   assert.equal(messageTitle(report), 'Orchestrator · Attention');
   assert.equal(displayMessageText(report), '🔔 Notice');
 });
+
+test('four-character fences never stall parsing or activate examples as native previews',()=>{
+  const hash='b'.repeat(64);
+  const example='````md\n```mermaid\nA-->B\n```\nmarkcut://preview/'+hash+'\n````';
+  assert.deepEqual(parseChatContent(example),[{kind:'markdown',text:example}]);
+  assert.deepEqual(parseMarkdownBlocks(example),[{kind:'code',language:'md',text:'```mermaid\nA-->B\n```\nmarkcut://preview/'+hash}]);
+  const malformed='```ts`more\nexample\n```\nDone.';
+  assert.deepEqual(parseMarkdownBlocks(malformed).map(block=>block.kind),['code','paragraph']);
+  for(const text of ['`markcut://preview/'+hash+'`','markcut://preview/'+hash+'0','```markcut\nmediaHash: '+hash,'~~~js\nmarkcut://preview/'+hash+'\n~~~']){
+    assert.deepEqual(parseChatContent(text),[{kind:'markdown',text}]);
+  }
+  assert.deepEqual(parseChatContent(example+'\n[Preview](markcut://preview/'+hash+')').map(part=>part.kind),['markdown','markcut']);
+});
+
+test('CRLF diagrams and qualified Markcut blocks remain real previews',()=>{
+  const hash='A'.repeat(64);
+  assert.deepEqual(parseChatContent('```mermaid\r\nX-->Y\r\n```\r\n```markcut\r\nmediaHash: '+hash+'\r\n```'),
+    [{kind:'mermaid',source:'X-->Y'},{kind:'markcut',hash:hash.toLowerCase()}]);
+});
