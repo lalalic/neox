@@ -206,6 +206,7 @@ struct NeoMobileMasterReauthorization: View {
     @State private var verificationCode: String?
     @State private var showAdvanced = false
     @State private var pairingTask: Task<Void, Never>?
+    @State private var pairingGeneration = UUID()
     @State private var errorText: String?
 
     var body: some View {
@@ -302,30 +303,48 @@ struct NeoMobileMasterReauthorization: View {
     private func startPairing() {
         guard !isPairing, !isConnecting else { return }
         isPairing = true
+        let attempt = UUID()
+        pairingGeneration = attempt
         verificationCode = nil
         errorText = nil
         let task = Task { @MainActor in
-            defer { isPairing = false; pairingTask = nil }
+            defer {
+                if pairingGeneration == attempt {
+                    isPairing = false
+                    pairingTask = nil
+                }
+            }
             do {
-                try await master.pairWithMacApproval { code in verificationCode = code }
+                try await master.pairWithMacApproval { code in
+                    if pairingGeneration == attempt { verificationCode = code }
+                }
+                guard !Task.isCancelled, pairingGeneration == attempt else { return }
+                // Authenticated MCP and canonical Chat/Jobs are already verified
+                // inside RemoteMCPClient. Review sync is independent and must
+                // not turn successful pairing into another code-entry request.
+                await ReviewPushCoordinator.shared.retryRegistration()
                 await ReviewPushCoordinator.shared.syncPending()
-                guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
-                master.confirmCanonicalMasterRestored()
+                guard !Task.isCancelled, pairingGeneration == attempt else { return }
                 verificationCode = nil
                 accessCode = ""
                 dismiss()
             } catch is CancellationError {
-                verificationCode = nil
+                if pairingGeneration == attempt { verificationCode = nil }
             } catch {
-                verificationCode = nil
-                errorText = error.localizedDescription
+                if pairingGeneration == attempt {
+                    verificationCode = nil
+                    errorText = error.localizedDescription
+                }
             }
         }
         pairingTask = task
     }
 
     private func cancelPairing() {
+        pairingGeneration = UUID()
         pairingTask?.cancel()
+        pairingTask = nil
+        isPairing = false
         verificationCode = nil
     }
 }

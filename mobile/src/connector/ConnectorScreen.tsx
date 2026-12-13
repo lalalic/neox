@@ -113,21 +113,24 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
       onDismiss={props.transaction.state === 'active' ? undefined : () => dispatch('dismissTransaction', {id: props.transaction?.id})}/> : null}
 
     <Section title="Neo Master" testID={`connector-section-${sectionKeys[0]}`}>
-      {preferredMaster ? <Pressable accessibilityRole="button"
-        accessibilityLabel={`${preferredMaster.name}, ${masterStatus(Boolean(selectedIsNearby), credentialState)}. Open remote setup`}
-        testID="connectorPreferredMaster" onPress={() => dispatch('openRemoteSetup', {masterName: preferredMaster.name})} style={styles.row}>
-        <Icon name="checkmark.circle.fill" tint={color.blue}/>
-        <Icon name="desktopcomputer"/>
-        <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{preferredMaster.name}</Text>
-        <Text style={statusStyle(masterStatus(Boolean(selectedIsNearby), credentialState))}>{masterStatus(Boolean(selectedIsNearby), credentialState)}</Text>
-        <Icon name="chevron.right" size={14}/>
-      </Pressable> : nearbyBridges.length === 0 ? <View style={styles.row}>
+      {preferredMaster ? <View style={styles.row}>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={`${preferredMaster.name}, ${masterStatus(Boolean(selectedIsNearby), credentialState)}. Open remote setup`}
+          testID="connectorPreferredMaster" onPress={() => dispatch('openRemoteSetup', {masterName: preferredMaster.name})}
+          style={[styles.masterRow, styles.flex]}>
+          <Icon name="checkmark.circle.fill" tint={color.blue}/>
+          <Icon name="desktopcomputer"/>
+          <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{preferredMaster.name}</Text>
+          <Text style={statusStyle(masterStatus(Boolean(selectedIsNearby), credentialState))}>{masterStatus(Boolean(selectedIsNearby), credentialState)}</Text>
+        </Pressable>
+        {selectedIsNearby && !credentialState.authenticated ? <Pressable accessibilityRole="button"
+          accessibilityLabel="获取 Neo Master 访问授权" testID="connectorPairPreferredMaster"
+          onPress={() => dispatch('pairMaster', {masterName: preferredMaster.name})} style={styles.pairButton}>
+          <Text style={styles.actionText}>获取</Text>
+        </Pressable> : <Icon name="chevron.right" size={14}/>}
+      </View> : nearbyBridges.length === 0 ? <View style={styles.row}>
         <Icon name="desktopcomputer"/><Text style={styles.muted}>Looking for your Mac…</Text>
       </View> : null}
-      {selectedIsNearby ? <Pressable accessibilityRole="button" accessibilityLabel="Pair with nearby Mac"
-        testID="connectorPairPreferredMaster" onPress={() => dispatch('pairMaster', {masterName: preferredMaster.name})} style={styles.row}>
-        <Icon name="link" tint={color.blue}/><Text style={styles.actionText}>Pair with nearby Mac</Text>
-      </Pressable> : null}
       {nearbyBridges.filter(bridge => bridge.name !== preferredMaster?.name).map(bridge => <View key={bridge.name} style={styles.row}>
         <Pressable accessibilityRole="button" accessibilityLabel={`${bridge.displayName ?? bridge.name}, Nearby. Select this Master`}
           testID={`connectorNearbyMaster-${bridge.name}`} onPress={() => openMaster(bridge.name)} style={[styles.masterRow, styles.flex]}>
@@ -137,7 +140,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={`Pair with ${bridge.displayName ?? bridge.name}`}
           testID={`connectorPairMaster-${bridge.name}`} onPress={() => dispatch('pairMaster', {masterName: bridge.name})}
-          style={styles.pairButton}><Text style={styles.actionText}>Pair</Text></Pressable>
+          style={styles.pairButton}><Text style={styles.actionText}>获取</Text></Pressable>
       </View>)}
     </Section>
 

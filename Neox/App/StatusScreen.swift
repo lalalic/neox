@@ -141,25 +141,30 @@ struct StatusView: View {
         List {
             Section("Neo Master") {
                 if let preferred = bridge.preferredBridge {
-                    Button { showingRemote = true } label: {
-                        HStack {
-                            Image(systemName: "checkmark.circle.fill")
-                            Label(preferred, systemImage: "desktopcomputer")
-                            Spacer()
-                            Text(Self.masterStatus(nearby: bridge.discoveredBridges.contains { $0.name == preferred },
-                                                   authenticated: savedMaster.connected,
-                                                   checked: remoteChecked,
-                                                   hasCredential: savedMaster.hasCredential))
-                                .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button { showingRemote = true } label: {
+                            HStack {
+                                Image(systemName: "checkmark.circle.fill")
+                                Label(preferred, systemImage: "desktopcomputer")
+                                Spacer(minLength: 4)
+                                Text(Self.masterStatus(nearby: bridge.discoveredBridges.contains { $0.name == preferred },
+                                                       authenticated: savedMaster.connected,
+                                                       checked: remoteChecked,
+                                                       hasCredential: savedMaster.hasCredential))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        if bridge.discoveredBridges.contains(where: { $0.name == preferred }) &&
+                            (!savedMaster.connected || savedMaster.masterNeedsNewAuthorization) {
+                            Button("获取") { showingMasterPairing = true }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel("获取 Neo Master 访问授权")
+                                .accessibilityIdentifier("connectorGetAccessCode")
+                        } else {
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
-                        if bridge.discoveredBridges.contains(where: { $0.name == preferred }) {
-                            Button("Pair") { showingMasterPairing = true }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("connectorPairPreferredMaster")
-                        }
                 } else if bridge.discoveredBridges.isEmpty {
                     Label("Looking for your Mac…", systemImage: "desktopcomputer")
                         .foregroundStyle(.secondary)
@@ -180,7 +185,7 @@ struct StatusView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        Button("Pair") {
+                        Button("获取") {
                             bridge.preferredBridge = entry.name
                             savedMaster.selectMaster(name: entry.name, advertisedURL: entry.remoteURL, advertisedNodeID: entry.nodeID)
                             showingMasterPairing = true

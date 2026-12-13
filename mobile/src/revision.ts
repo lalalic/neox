@@ -1,1 +1,1 @@
-export const revision = 'all-tabs-v3';
+export const revision = 'pairing-v1';

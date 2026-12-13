@@ -44,3 +44,7 @@ BLOCKED: Existing Master reauthorization prevents live Chat/Jobs REST/SSE, real 
 NOT YET ACCEPTED: Public production OTA endpoint/certificate, native voice/camera/background flows, dark-mode on-device QA, accessibility/dynamic type and full removal of Swift protected review-detail UI.
 
 Do not claim a complete production cutover while these acceptance gates remain open. The opt-in build is the migrated trial; default Swift remains the trusted fallback.
+
+## Neo Master one-tap pairing (2026-12-13)
+
+From Connector, select the nearby Master and use **获取** at the right of the Access code field (or Pair in the nearby Master row). The phone displays a six-digit visual verification number and requests consent over the selected HTTPS OAuth origin. Neo.app shows a matching number in a native Allow/Deny alert. The one-time, 120-second voucher is exchanged through the **existing** OAuth PKCE endpoint and stored only as a per-origin Keychain grant; no Master core token is shown or copied. Verify the iPhone's authenticated MCP and canonical Chat/Jobs readback before clearing retired-origin notices. A failed Review sync is not an authentication failure. The long token remains in Advanced for operator recovery. A newly installed native bundle requires runtime `neo-mobile-native-5`; older JS bundles may not use this action.
