@@ -23,3 +23,9 @@ Digital Signature and Extended Key Usage Code Signing. Do not rotate a
 production key in place: native clients pin the certificate; use a distinct
 runtimeVersion, publish a compatible release and install an updated native
 build for a certificate rotation. Never commit private keys.
+
+## Validated physical iPhone OTA
+
+On 2026-12-13, Expo SDK 58 iOS Release native7 with an Expo-generated RSA certificate containing digitalSignature and codeSigning usages downloaded and applied a Neo Personal staging JS release (v3 embedded to v4 downloaded) without Xcode or app reinstall. The RN Connector update action, menu text, cold-start persistence and 11 real Jobs were checked via iPhoneHelm. The original plain OpenSSL certificate failed actual iOS Expo validation despite server-side RSA verification: never use it for new app signing.
+
+The native OTA bootstrap URL and pinned signing certificate are the recovery trust root. Do not enable disableAntiBrickingMeasures for JS endpoint override. Keep the stable Neo Personal URL and reroute its backend via the personal tunnel; regular JS service URLs remain OTA-updatable. Preserve signed integrity checks, per-App isolation and history for rollback.

@@ -119,3 +119,21 @@ Read-only physical iPhone 17 iPhoneHelm acceptance: list with no 获取 (no depr
 OTA belongs to Neo Personal, not Qili Cloud. Shared personal endpoint: https://my.neo.qili2.com/ota/v1/apps/neo-mobile/manifest. Each application has an independent pinned X509 certificate, signing key/publisher token, runtime, channel and rollback history. Neo Master alone holds private credentials.
 
 Neo Mobile needs a one-time native iOS build with Expo Updates public URL, staging channel, certificate and runtime neo-mobile-native-6. Future JS/RN layout/business-logic changes use cd mobile && npm run ota:publish:staging without Xcode. New Swift/Bridge/native module changes need a new signed native binary. See services/personal-ota/README.md.
+
+## Neo Personal signed OTA: physical iPhone Release E2E PASS (2026-12-13)
+
+Owner is Neo Personal on Neo Master, not Qili Cloud. Stable native bootstrap: https://my.neo.qili2.com/ota/v1/apps/neo-mobile/manifest.
+
+The first signed Release build (neo-mobile-native-6) passed real RN Connector/Jobs checks but rejected OTA because a bare self-signed OpenSSL cert lacked the Digital Signature and Code Signing usages required by Expo iOS. The embedded fallback remained available. The Neo Personal multi-app registration now uses Expo's official signing certificate generator and checks both required extensions. Each app has its own owner-only signing identity and publisher token. The old staging key was backed up privately; native compatibility runtime intentionally bumped to neo-mobile-native-7.
+
+A signed Release native7 binary was installed in place on iPhone 17, with pinned official Expo certificate, staging channel, matching personal manifest and native anti-bricking fallback enabled. The app launched as neo-personal-ota-v3-no-build / embedded / neo-mobile-native-7, with chengli Online, 11 real Jobs, and four RN Connector menus.
+
+After installation, ONLY TypeScript was changed: the JS revision became neo-personal-ota-v4-certified and the RN Connector Updates subtitle became Signed UI updates — verified OTA. Running npm run ota:publish:staging from mobile/ exported the JS bundle, signed on Neo Master, uploaded and verified manifest/assets over personal HTTPS. No Xcode, device install or native rebuild occurred between v3 and v4.
+
+The same installed iPhone Release app checked Connector > Updates > Check for UI Updates. It displayed Update downloaded. Restart to apply and exposed Restart to Apply. iPhoneHelm pressed Apply and verified UI neo-personal-ota-v4-certified / downloaded / neo-mobile-native-7 with 11 real Jobs. A separate cold startup retained the downloaded version, chengli Online, all four RN menu entries, the JS-owned Neo Personal URL shown under About, and the Privacy page. A screenshot visibly confirms the changed Updates subtitle. The title's accessibility selector currently omits the subtitle, hence an initial subtitle-only assertion was false although the displayed screen is correct.
+
+TypeScript typecheck and 33/33 JS tests passed. The personal OTA server and official certificate registration tests passed 2/2. An independent ota-smoke app published two signed releases, read back assets and rolled back to the first version. No message was sent, review approved or Job changed.
+
+Private evidence on Neo Master (do not commit screenshot/user metadata): ~/Workspace/.tmp/neo-personal-ota/runtime7-native/iphone-runtime7-baseline.log, iphone-v4-ota-fetch2.log, iphone-v4-apply.log, iphone-v4-cold-persist.log, v4-connector-menu-cold.png, v4-connector-about-cold.png, plus ~/Workspace/.tmp/neo-personal-ota/runtime7-v4-js-only-publish.log.
+
+Release boundaries: STAGING ONLY on a developer-signed physical iPhone Release configuration, not an App Store/TestFlight public rollout. Changes to Swift, native dependencies, permissions or native bridge need a new binary. The native OTA bootstrap URL and pinned certificate remain a trust anchor; Expo URL override needs disabling anti-bricking and is deliberately not used. Keep the personal manifest URL stable while rerouting its Neo Master tunnel backend. JS-owned business/UI URLs in mobile/src/config/endpoints.ts may change via OTA; existing Swift OAuth/Keychain endpoints remain native-managed until a supported bridge is implemented.
