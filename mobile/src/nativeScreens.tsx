@@ -125,6 +125,9 @@ export function ReactConnectorRoot(props:NativeProps) {
     case 'selectMaster':
       if(typeof payload.masterName==='string')dispatch(props.session,'connector','selectMaster',{masterName:payload.masterName});
       break;
+    case 'pairMaster':
+      if(typeof payload.masterName==='string')dispatch(props.session,'connector','pairMaster',{masterName:payload.masterName});
+      break;
     case 'openRemoteSetup':dispatch(props.session,'connector','showRemote');break;
     case 'createVlog':dispatch(props.session,'connector','createVlog');break;
     case 'clearTemp':dispatch(props.session,'connector','clearTemp');break;

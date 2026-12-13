@@ -28,7 +28,7 @@ struct NeoxApp: App {
                         Text("Neo Master moved to a new secure address.")
                             .font(.footnote)
                         Spacer(minLength: 0)
-                        Button("Reconnect") { showingMasterReauthorization = true }
+                        Button("Pair") { showingMasterReauthorization = true }
                             .font(.footnote.weight(.semibold))
                             .accessibilityIdentifier("neoRetiredMasterReconnect")
                     }
@@ -197,31 +197,68 @@ struct NeoxApp: App {
 /// One-time first-party hostname retirement: the old OAuth issuer was revoked.
 /// Do not silently move credentials between origins. Explicitly re-enroll
 /// through the canonical HTTPS host and verify read-only Chat + Jobs access.
-private struct NeoMobileMasterReauthorization: View {
+struct NeoMobileMasterReauthorization: View {
     @ObservedObject var master: RemoteMCPClient
     @Environment(\.dismiss) private var dismiss
     @State private var accessCode = ""
     @State private var isConnecting = false
+    @State private var isPairing = false
+    @State private var verificationCode: String?
+    @State private var showAdvanced = false
+    @State private var pairingTask: Task<Void, Never>?
     @State private var errorText: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Neo Master now uses my.neo.qili2.com. Its previous address and OAuth authorization were retired.")
-                    Text("Enter the Master Access Code shown in Neo.app on your Mac. The previous authorization cannot be reused.")
+                    if master.masterNeedsNewAuthorization {
+                        Text("Neo Master now uses my.neo.qili2.com. Its previous address and OAuth authorization were retired.")
+                    }
+                    Text("Approve this iPhone from Neo.app on your Mac to connect to \(master.selectedMasterName).")
                         .foregroundStyle(.secondary)
-                    SecureField("Master Access Code", text: $accessCode)
-                        .textContentType(.password)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("neoMasterReauthorizeCode")
+                    Button {
+                        startPairing()
+                    } label: {
+                        Label(isPairing ? "Waiting for Mac approval…" : "Pair with nearby Mac",
+                              systemImage: isPairing ? "hourglass" : "link")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .disabled(isPairing || isConnecting)
+                    .accessibilityIdentifier("neoMobilePairWithMac")
+                    if let verificationCode {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Match this number with the prompt on your Mac")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text(verificationCode)
+                                .font(.system(size: 34, weight: .bold, design: .monospaced))
+                                .accessibilityLabel("Verification number \(verificationCode)")
+                            Label("Waiting for approval on Mac…", systemImage: "hourglass")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("neoMobilePairPending")
+                    }
+                    if isPairing {
+                        Button("Cancel pairing", role: .cancel) { cancelPairing() }
+                            .accessibilityIdentifier("neoMobilePairCancel")
+                    }
                 }
                 Section {
-                    Button(isConnecting ? "Verifying…" : "Connect to Neo Master") {
-                        Task { await reconnect() }
+                    DisclosureGroup("Advanced: Enter access code manually", isExpanded: $showAdvanced) {
+                        Text("Use the Master Access Code shown in Neo.app on your Mac.")
+                            .foregroundStyle(.secondary)
+                        SecureField("Master Access Code", text: $accessCode)
+                            .textContentType(.password)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("neoMasterReauthorizeCode")
+                        Button(isConnecting ? "Verifying…" : "Connect with access code") {
+                            Task { await reconnectManually() }
+                        }
+                        .disabled(isConnecting || isPairing || accessCode.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("neoMasterReauthorizeSubmit")
                     }
-                    .disabled(isConnecting || accessCode.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("neoMasterReauthorizeSubmit")
+                }
+                Section {
                     if let errorText {
                         Text(errorText).foregroundStyle(.red).font(.footnote)
                             .accessibilityIdentifier("neoMasterReauthorizeError")
@@ -231,13 +268,14 @@ private struct NeoMobileMasterReauthorization: View {
             .navigationTitle("Reconnect Neo Master")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(isConnecting)
+                    Button("Close") { cancelPairing(); dismiss() }.disabled(isConnecting)
                 }
             }
+            .onDisappear { cancelPairing() }
         }
     }
 
-    private func reconnect() async {
+    private func reconnectManually() async {
         guard !isConnecting else { return }
         isConnecting = true
         errorText = nil
@@ -247,10 +285,10 @@ private struct NeoMobileMasterReauthorization: View {
             errorText = "Enter your Neo Master Access Code."; return
         }
         do {
-            try master.saveConfiguration(url: RemoteMCPClient.canonicalNeoEndpoint, token: input)
+            try master.saveConfiguration(url: master.endpoint, token: input)
             let connected = await master.connect()
             guard connected else { throw RemoteError.missingCredential }
-            try await master.verifyCanonicalBackendRoutes()
+            if master.masterNeedsNewAuthorization { try await master.verifyCanonicalBackendRoutes() }
             await ReviewPushCoordinator.shared.syncPending()
             guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
             master.confirmCanonicalMasterRestored()
@@ -259,5 +297,35 @@ private struct NeoMobileMasterReauthorization: View {
         } catch {
             errorText = "Could not verify Neo Master. Check the access code and try again."
         }
+    }
+
+    private func startPairing() {
+        guard !isPairing, !isConnecting else { return }
+        isPairing = true
+        verificationCode = nil
+        errorText = nil
+        let task = Task { @MainActor in
+            defer { isPairing = false; pairingTask = nil }
+            do {
+                try await master.pairWithMacApproval { code in verificationCode = code }
+                await ReviewPushCoordinator.shared.syncPending()
+                guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
+                master.confirmCanonicalMasterRestored()
+                verificationCode = nil
+                accessCode = ""
+                dismiss()
+            } catch is CancellationError {
+                verificationCode = nil
+            } catch {
+                verificationCode = nil
+                errorText = error.localizedDescription
+            }
+        }
+        pairingTask = task
+    }
+
+    private func cancelPairing() {
+        pairingTask?.cancel()
+        verificationCode = nil
     }
 }

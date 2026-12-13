@@ -124,13 +124,21 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
       </Pressable> : nearbyBridges.length === 0 ? <View style={styles.row}>
         <Icon name="desktopcomputer"/><Text style={styles.muted}>Looking for your Mac…</Text>
       </View> : null}
-      {nearbyBridges.filter(bridge => bridge.name !== preferredMaster?.name).map(bridge => <Pressable key={bridge.name}
-        accessibilityRole="button" accessibilityLabel={`${bridge.displayName ?? bridge.name}, Nearby. Select this Master`}
-        testID={`connectorNearbyMaster-${bridge.name}`} onPress={() => openMaster(bridge.name)} style={styles.row}>
-        <Icon name="circle"/><Icon name="desktopcomputer"/>
-        <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{bridge.displayName ?? bridge.name}</Text>
-        <Text style={styles.nearby}>Nearby</Text><Icon name="chevron.right" size={14}/>
-      </Pressable>)}
+      {selectedIsNearby ? <Pressable accessibilityRole="button" accessibilityLabel="Pair with nearby Mac"
+        testID="connectorPairPreferredMaster" onPress={() => dispatch('pairMaster', {masterName: preferredMaster.name})} style={styles.row}>
+        <Icon name="link" tint={color.blue}/><Text style={styles.actionText}>Pair with nearby Mac</Text>
+      </Pressable> : null}
+      {nearbyBridges.filter(bridge => bridge.name !== preferredMaster?.name).map(bridge => <View key={bridge.name} style={styles.row}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${bridge.displayName ?? bridge.name}, Nearby. Select this Master`}
+          testID={`connectorNearbyMaster-${bridge.name}`} onPress={() => openMaster(bridge.name)} style={[styles.masterRow, styles.flex]}>
+          <Icon name="circle"/><Icon name="desktopcomputer"/>
+          <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{bridge.displayName ?? bridge.name}</Text>
+          <Text style={styles.nearby}>Nearby</Text><Icon name="chevron.right" size={14}/>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Pair with ${bridge.displayName ?? bridge.name}`}
+          testID={`connectorPairMaster-${bridge.name}`} onPress={() => dispatch('pairMaster', {masterName: bridge.name})}
+          style={styles.pairButton}><Text style={styles.actionText}>Pair</Text></Pressable>
+      </View>)}
     </Section>
 
     <Section testID={`connector-section-${sectionKeys[1]}`}>
@@ -251,6 +259,8 @@ const styles = StyleSheet.create({
   sectionTitle: {color: color.secondary, fontSize: 13, fontWeight: '400', marginLeft: 16, marginBottom: 8},
   group: {backgroundColor: color.group, borderRadius: 11, overflow: 'hidden'},
   row: {minHeight: 50, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10},
+  masterRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8},
+  pairButton: {minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center'},
   rowTitle: {color: color.label, fontSize: 16},
   actionText: {color: color.blue, fontSize: 16},
   flex: {flex: 1, minWidth: 0},

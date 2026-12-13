@@ -11,6 +11,8 @@ React Native + Expo SDK 58 renders the four top-level tabs in the opt-in project
 | Review | Grouped inbox, metadata, version UI and validation | Idempotent review feedback queue, protected video playback, questionnaire and final approval |
 | Connector | Master status, Requests, Actions, Tools and Siri sections | OAuth/Bonjour, local server, Camera Capture Tour, files, device permissions |
 
+Connector offers an explicit **Pair with nearby Mac** action. Nearby discovery is not authentication: pairing starts only after the user taps Pair, uses the selected saved HTTPS OAuth origin, displays a short verification number for the Mac's approval prompt, and stores the origin-bound OAuth grant only after approval and PKCE exchange. The retired Master Access Code flow remains under Advanced as a recovery option. Selecting a nearby Mac alone never shares credentials or marks it Online.
+
 The narrow native bridges validate per-tab session and exact action types. JavaScript does not receive OAuth/Keychain secrets, private media paths or unrestricted filesystem/model tools. Approval/changes events only open the authoritative native review workflow.
 
 ## Build

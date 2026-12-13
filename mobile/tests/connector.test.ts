@@ -41,12 +41,21 @@ test('action gate rejects unavailable and unknown mutations', () => {
   assert.equal(isConnectorActionAllowed('openRemoteSetup', {...props, preferredMaster: null}), false);
   assert.equal(isConnectorActionAllowed('selectMaster', props, {masterName: 'Unknown Mac'}), false);
   assert.equal(isConnectorActionAllowed('selectMaster', props, {masterName: 'Travel Mac'}), true);
+  assert.equal(isConnectorActionAllowed('pairMaster', props, {masterName: 'Unknown Mac'}), false);
+  assert.equal(isConnectorActionAllowed('pairMaster', props, {masterName: 'Travel Mac'}), true);
   assert.equal(isConnectorActionAllowed('deleteEverything', props), false);
   assert.equal(isConnectorActionAllowed('createVlog', props), true);
   assert.equal(isConnectorActionAllowed('dismissTransaction', props), false);
   assert.equal(isConnectorActionAllowed('dismissTransaction', {...props, transaction: {
     id: 'finished', state: 'completed', label: 'Export', startedAt: 0, expiresAt: 10, endedAt: 5,
   }}), true);
+});
+
+test('selected nearby Master can be paired without treating discovery as authentication', () => {
+  const nearbyWithoutCredential = {...props, credentialState: {hasCredential: false, checked: false, authenticated: false}};
+  assert.equal(masterStatus(true, nearbyWithoutCredential.credentialState), 'Pair needed');
+  assert.equal(isConnectorActionAllowed('pairMaster', nearbyWithoutCredential, {masterName: 'Studio Mac'}), true);
+  assert.equal(masterStatus(true, {...nearbyWithoutCredential.credentialState, authenticated: false}), 'Pair needed');
 });
 
 test('temporary files and tour state enable only their matching actions', () => {

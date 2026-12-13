@@ -27,6 +27,7 @@ export type CaptureTourStatus = {
 export type ConnectorAction =
   | 'dismissTransaction'
   | 'selectMaster'
+  | 'pairMaster'
   | 'openRemoteSetup'
   | 'createVlog'
   | 'clearTemp'
@@ -73,6 +74,8 @@ export function isConnectorActionAllowed(
     case 'dismissTransaction':
       return props.transaction !== null && props.transaction.state !== 'active';
     case 'selectMaster':
+      return typeof payload?.masterName === 'string' && props.nearbyBridges.some(bridge => bridge.name === payload.masterName);
+    case 'pairMaster':
       return typeof payload?.masterName === 'string' && props.nearbyBridges.some(bridge => bridge.name === payload.masterName);
     case 'openRemoteSetup':
       return props.preferredMaster !== null;

@@ -11,6 +11,7 @@ struct StatusView: View {
     @State private var showingTourRunner = false
     @State private var showingVlogSubmission = false
     @State private var showingRemote = false
+    @State private var showingMasterPairing = false
     @State private var hasTemp = false
     @State private var clearingTemp = false
     @StateObject private var tours = CaptureTourStore.shared
@@ -62,6 +63,7 @@ struct StatusView: View {
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
+        .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
         .task {
             while !Task.isCancelled {
                 if !clearingTemp { hasTemp = bridge.hasTemporaryFiles }
@@ -153,24 +155,39 @@ struct StatusView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                        if bridge.discoveredBridges.contains(where: { $0.name == preferred }) {
+                            Button("Pair") { showingMasterPairing = true }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("connectorPairPreferredMaster")
+                        }
                 } else if bridge.discoveredBridges.isEmpty {
                     Label("Looking for your Mac…", systemImage: "desktopcomputer")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(bridge.discoveredBridges.filter { $0.name != bridge.preferredBridge }) { entry in
-                    Button {
-                        bridge.preferredBridge = entry.name
-                        showingRemote = true
-                    } label: {
-                        HStack {
+                    HStack {
+                        Button {
+                            bridge.preferredBridge = entry.name
+                            savedMaster.selectMaster(name: entry.name, advertisedURL: entry.remoteURL, advertisedNodeID: entry.nodeID)
+                            showingRemote = true
+                        } label: {
+                            HStack {
                             Image(systemName: "circle")
                             Label(entry.displayName, systemImage: "desktopcomputer")
                             Spacer()
                             Text("Nearby").font(.caption).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
+                        .buttonStyle(.plain)
+                        Button("Pair") {
+                            bridge.preferredBridge = entry.name
+                            savedMaster.selectMaster(name: entry.name, advertisedURL: entry.remoteURL, advertisedNodeID: entry.nodeID)
+                            showingMasterPairing = true
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("connectorPairMaster-" + entry.name)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 

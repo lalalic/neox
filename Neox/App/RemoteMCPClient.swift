@@ -520,6 +520,59 @@ final class RemoteMCPClient: ObservableObject {
         }
     }
 
+    /// Start an explicit Mac-approved OAuth enrollment on the selected HTTPS origin.
+    /// Bonjour data is never used as an authorization header or credential source.
+    func pairWithMacApproval(onVerificationCode: @MainActor @Sendable (String) -> Void) async throws {
+        let selected = endpoint
+        let masterName = selectedMasterName
+        let generation = credentialGeneration
+        guard !selected.isEmpty, (try? NeoMobileOAuth.origin(for: selected)) != nil else {
+            throw RemoteError.invalidEndpoint
+        }
+        guard !Task.isCancelled else { throw CancellationError() }
+        let grant = try await NeoMobileOAuth.pairWithMacApproval(
+            endpoint: selected, deviceID: Self.persistentDeviceID(),
+            isCurrent: { self.endpoint == selected && self.selectedMasterName == masterName && self.credentialGeneration == generation },
+            onVerificationCode: onVerificationCode
+        )
+        guard !Task.isCancelled, endpoint == selected, selectedMasterName == masterName,
+              credentialGeneration == generation, grant.origin == (try NeoMobileOAuth.origin(for: selected)) else {
+            try? await NeoMobileOAuth.revoke(grant)
+            throw CancellationError()
+        }
+        let revision = UUID()
+        credentialRevisions[selected] = revision
+        let encoded = try JSONEncoder().encode(grant)
+        try Self.saveSecret(String(decoding: encoded, as: UTF8.self), account: Self.oauthAccount(for: selected))
+        Self.deleteSecret(account: Self.credentialAccount(for: selected))
+        guard endpoint == selected, selectedMasterName == masterName, credentialGeneration == generation else {
+            Self.deleteSecret(account: Self.oauthAccount(for: selected))
+            throw CancellationError()
+        }
+        oauthGrant = grant
+        bearer = grant.accessToken
+        activeEndpoint = selected
+        connected = false
+        let success = await connect()
+        guard endpoint == selected, selectedMasterName == masterName, credentialGeneration == generation else {
+            throw CancellationError()
+        }
+        guard success else { throw RemoteError.missingCredential }
+        do {
+            try await verifyCanonicalBackendRoutesIfNeeded()
+            guard endpoint == selected, selectedMasterName == masterName, credentialGeneration == generation else {
+                throw CancellationError()
+            }
+        } catch {
+            disconnect()
+            throw error
+        }
+    }
+
+    private func verifyCanonicalBackendRoutesIfNeeded() async throws {
+        if masterNeedsNewAuthorization { try await verifyCanonicalBackendRoutes() }
+    }
+
     func startTerminal() async {
         guard !terminalTool.isEmpty else { return }
         let generation = sessionGeneration

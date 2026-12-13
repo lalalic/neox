@@ -10,6 +10,7 @@ struct ReactConnectorTab: View {
     @State private var session = UUID().uuidString
     @State private var usingNativeFallback = false
     @State private var showingRemote = false
+    @State private var showingMasterPairing = false
     @State private var showingVlogSubmission = false
     @State private var showingTourRunner = false
     @State private var hasTemp = false
@@ -29,6 +30,7 @@ struct ReactConnectorTab: View {
             }
         }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
+        .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
         .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
@@ -201,6 +203,12 @@ struct ReactConnectorTab: View {
               let action = info["action"] as? String else { return }
         let payload = info["payload"] as? [String: Any] ?? [:]
         switch action {
+        case "pairMaster" where !showingRemote && !showingVlogSubmission && !showingTourRunner && !showingMasterPairing:
+            guard let name = payload["masterName"] as? String,
+                  let selected = bridge.discoveredBridges.first(where: { $0.name == name }) else { return }
+            bridge.preferredBridge = selected.name
+            savedMaster.selectMaster(name: selected.name, advertisedURL: selected.remoteURL, advertisedNodeID: selected.nodeID)
+            showingMasterPairing = true
         case "selectMaster" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             guard let name = payload["masterName"] as? String,
                   bridge.discoveredBridges.contains(where: { $0.name == name }) else { return }
