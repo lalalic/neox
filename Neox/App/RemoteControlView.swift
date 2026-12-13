@@ -22,6 +22,9 @@ struct RemoteControlView: View {
     @State private var connecting = false
     @State private var connectionError: String?
     @State private var connectionAttempt = UUID()
+    @State private var pairingInProgress = false
+    @State private var pairingVerificationCode = ""
+    @State private var pairingTask: Task<Void, Never>?
 
     static func configurationRequired(hasAddress: Bool, hasAccessCode: Bool, hasMacLogin: Bool) -> Bool {
         !hasAddress || !hasAccessCode || !hasMacLogin
@@ -147,12 +150,45 @@ struct RemoteControlView: View {
                 if newValue == 1 { commandsOpened = true }
             }
             .onDisappear {
+                pairingTask?.cancel()
+                pairingTask = nil
+                pairingInProgress = false
                 connectionAttempt = UUID()
                 connectionReady = false
                 connecting = false
                 desktopViewer.disconnect()
                 desktopResources.close()
                 Task { await remote.closeTerminal() }
+            }
+        }
+    }
+
+    /// Enrollment is approved on the selected Mac. The long-lived operator
+    /// code never crosses Bonjour and is never copied into this field.
+    private func beginMacApprovedPairing() {
+        guard !pairingInProgress, remote.hasConfiguredAddress else { return }
+        pairingInProgress = true
+        pairingVerificationCode = ""
+        connectionError = nil
+        pairingTask = Task { @MainActor in
+            defer {
+                pairingTask = nil
+                pairingInProgress = false
+                pairingVerificationCode = ""
+            }
+            do {
+                try await remote.pairWithMacApproval { code in
+                    pairingVerificationCode = code
+                }
+                guard !Task.isCancelled else { return }
+                token = ""
+                // Desktop sign-in is independent of OAuth pairing. An
+                // authenticated gateway does not imply Mac login permission.
+                await prepareConnection()
+            } catch is CancellationError {
+                // User cancelled. Never claim that the device was approved.
+            } catch {
+                connectionError = error.localizedDescription
             }
         }
     }
@@ -228,9 +264,35 @@ struct RemoteControlView: View {
     private var configuration: some View {
         Form {
             Section {
-                SecureField(remote.hasSavedCredential(for: address) ? "Access code saved" : "Access code", text: $token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                HStack(spacing: 12) {
+                    SecureField(remote.hasSavedCredential(for: address) ? "Access code saved" : "Access code", text: $token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("neoMasterAccessCodeField")
+                    Button("获取") { beginMacApprovedPairing() }
+                        .disabled(pairingInProgress || !remote.hasConfiguredAddress)
+                        .accessibilityLabel("获取 Neo Master 访问授权")
+                        .accessibilityIdentifier("neoMasterGetAccessCode")
+                }
+                if pairingInProgress {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("请在 Neo Master 上点击允许")
+                                .font(.subheadline)
+                            if !pairingVerificationCode.isEmpty {
+                                Text(pairingVerificationCode)
+                                    .font(.title2.monospacedDigit().weight(.semibold))
+                                    .accessibilityIdentifier("neoMasterPairVerificationCode")
+                                Text("确认 Mac 与 iPhone 显示的数字一致，无需输入")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Button("取消") { pairingTask?.cancel() }
+                            .accessibilityIdentifier("neoMasterPairCancel")
+                    }
+                }
                 TextField("Mac account", text: $account)
                     .textInputAutocapitalization(.never)
                 SecureField(remote.hasSavedDesktopLogin ? "Mac password saved" : "Mac password", text: $password)
