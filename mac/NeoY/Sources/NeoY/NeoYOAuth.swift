@@ -20,7 +20,7 @@ struct NeoYOAuthHTTPResponse: Sendable {
 ///
 /// The existing NeoY Core token remains the operator consent secret and a valid
 /// Bearer credential for non-OAuth clients. OAuth access tokens are issued only
-/// after the operator proves possession of that token on /authorize.
+/// after /authorize receives the operator token or a narrowly scoped consent voucher.
 final class NeoYOAuthService: @unchecked Sendable {
     private struct PendingAuth {
         let clientID: String
@@ -35,6 +35,18 @@ final class NeoYOAuthService: @unchecked Sendable {
     private struct SetupAuthorization {
         let redirectURI: String
         let expiresAt: Date
+    }
+
+    private struct MobilePairing {
+        let id: String
+        let rid: String
+        let clientID: String
+        let deviceID: String
+        let verificationCode: String
+        let expiresAt: Date
+        var approved = false
+        var denied = false
+        var voucher: String?
     }
 
     private struct PendingCode {
@@ -96,6 +108,8 @@ final class NeoYOAuthService: @unchecked Sendable {
     private var pendingAuth: [String: PendingAuth] = [:]
     private var setupAuthorizations: [String: SetupAuthorization] = [:]
     private var codes: [String: PendingCode] = [:]
+    private var mobilePairings: [String: MobilePairing] = [:]
+    private var mobilePairingThrottle: [String: Date] = [:]
     private var access: [String: StoredToken] = [:]
     private var refresh: [String: StoredToken] = [:]
     private var clients: [String: RegisteredClient] = [:]
@@ -109,12 +123,21 @@ final class NeoYOAuthService: @unchecked Sendable {
     private let codeTTL: TimeInterval = 60
     private let authTTL: TimeInterval = 300
     private let setupAuthorizationTTL: TimeInterval = 120
+    private let mobilePairingTTL: TimeInterval
+    private let mobilePairingThrottleInterval: TimeInterval = 5
+    private let mobileClientPrefix = "Neo Mobile registered device: "
+    private let mobileCallback = "http://127.0.0.1:8765/neo/oauth/callback"
+    private let mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)?
 
-    init(clientID: String, consentToken: String, stateURL: URL, gatewayStateURL: URL? = nil) {
+    init(clientID: String, consentToken: String, stateURL: URL, gatewayStateURL: URL? = nil,
+         mobilePairingTTL: TimeInterval = 120,
+         mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
         self.clientID = clientID
         self.consentToken = consentToken
         self.tokenEpoch = Self.sha256(Self.sha256(consentToken))
         self.stateURL = stateURL
+        self.mobilePairingApproval = mobilePairingApproval
+        self.mobilePairingTTL = mobilePairingTTL
         self.redirectStore = NeoYOAuthRedirectStore(directory: stateURL.deletingLastPathComponent())
         loadStore()
         if let gatewayStateURL { importGatewayStoreIfNeeded(from: gatewayStateURL) }
@@ -261,6 +284,10 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
 
         switch (method, path) {
+        case ("POST", "/mobile/pair/request"):
+            return mobilePairRequest(body: body, headers: headers, origin: origin)
+        case ("GET", "/mobile/pair/status"):
+            return mobilePairStatus(requestTarget: requestTarget, headers: headers)
         case ("GET", "/authorize"):
             return authorizeGET(requestTarget: requestTarget, origin: origin)
         case ("POST", "/authorize"):
@@ -435,6 +462,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
         let presented = form["token"] ?? ""
         guard Self.constantTimeEqual(presented, consentToken)
+            || redeemMobilePairing(presented, rid: rid, pending: pending)
             || redeemSetupAuthorization(presented, pending: pending) else {
             return html(status: 403, title: "Authorization failed", body: "The Neo token did not match. Start the authorization flow again.")
         }
@@ -470,6 +498,137 @@ final class NeoYOAuthService: @unchecked Sendable {
             ])
         }
         return oauthRedirect(pending.redirectURI, params: params)
+    }
+
+    private func mobilePairRequest(body: Data?, headers: [String: String], origin: String) -> NeoYOAuthHTTPResponse {
+        guard headers["origin"] == nil, mobilePairingTransportAllowed(headers: headers) else {
+            return json(status: 403, ["error": "forbidden"], headers: ["Cache-Control": "no-store"])
+        }
+        guard let body, body.count <= 1024,
+              headers["content-type"]?.lowercased().hasPrefix("application/json") == true,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              object.count == 3,
+              let rid = object["rid"] as? String, !rid.isEmpty, rid.count <= 128,
+              let deviceID = object["device_id"] as? String,
+              let deviceUUID = UUID(uuidString: deviceID),
+              let verificationCode = object["verification_code"] as? String,
+              verificationCode.range(of: #"^[0-9]{6}$"#, options: .regularExpression) != nil else {
+            return json(status: 400, ["error": "invalid_request"], headers: ["Cache-Control": "no-store"])
+        }
+        let clientName = mobileClientPrefix + deviceID
+        let now = Date()
+        guard let pairingID = Self.secureRandomToken(bytes: 32) else {
+            return json(status: 503, ["error": "temporarily_unavailable"], headers: ["Cache-Control": "no-store"])
+        }
+        let pairing: MobilePairing? = lock.withLock {
+            sweepPendingLocked()
+            mobilePairings = mobilePairings.filter { $0.value.expiresAt > now }
+            mobilePairingThrottle = mobilePairingThrottle.filter { now.timeIntervalSince($0.value) < 60 }
+            guard let pending = pendingAuth[rid], pending.expiresAt > now,
+                  pending.issuer == origin,
+                  pending.redirectURI == mobileCallback,
+                  Self.validPKCE(pending.challenge),
+                  let client = clients[pending.clientID],
+                  client.clientName == clientName,
+                  client.redirectUris?.contains(mobileCallback) == true,
+                  let registeredUUID = UUID(uuidString: String(client.clientName.dropFirst(mobileClientPrefix.count))),
+                  registeredUUID == deviceUUID,
+                  mobilePairings.values.filter({ $0.expiresAt > now && !$0.denied && !$0.approved }).count < 3,
+                  mobilePairingThrottle[deviceID].map({ now.timeIntervalSince($0) >= mobilePairingThrottleInterval }) ?? true else {
+                return nil
+            }
+            mobilePairingThrottle[deviceID] = now
+            let created = MobilePairing(id: pairingID, rid: rid, clientID: pending.clientID,
+                deviceID: deviceID, verificationCode: verificationCode,
+                expiresAt: now.addingTimeInterval(mobilePairingTTL))
+            mobilePairings[pairingID] = created
+            return created
+        }
+        guard let pairing else {
+            return json(status: 429, ["error": "invalid_or_throttled_request"], headers: ["Cache-Control": "no-store"])
+        }
+        guard let mobilePairingApproval else {
+            resolveMobilePairing(id: pairing.id, allowed: false)
+            return json(status: 503, ["error": "operator_prompt_unavailable"], headers: ["Cache-Control": "no-store"])
+        }
+        Task { @MainActor in
+            mobilePairingApproval(pairing.id, pairing.deviceID, pairing.verificationCode) { [weak self] allowed in
+                self?.resolveMobilePairing(id: pairing.id, allowed: allowed)
+            }
+        }
+        return json(status: 202, ["id": pairing.id, "status": "pending"], headers: ["Cache-Control": "no-store"])
+    }
+
+    private func mobilePairStatus(requestTarget: String, headers: [String: String]) -> NeoYOAuthHTTPResponse {
+        guard headers["origin"] == nil, mobilePairingTransportAllowed(headers: headers) else {
+            return json(status: 403, ["error": "forbidden"], headers: ["Cache-Control": "no-store"])
+        }
+        guard let components = URLComponents(string: "http://localhost\(requestTarget)"),
+              let items = components.queryItems, items.count == 1,
+              items[0].name == "id", let id = items[0].value,
+              id.range(of: #"^[A-Za-z0-9_-]{43}$"#, options: .regularExpression) != nil else {
+            return json(status: 404, ["error": "not_found"], headers: ["Cache-Control": "no-store"])
+        }
+        let state: [String: Any]? = lock.withLock {
+            guard var pairing = mobilePairings[id] else { return nil }
+            if pairing.expiresAt <= Date() {
+                pairing.denied = true
+                pairing.approved = false
+                pairing.voucher = nil
+                mobilePairings[id] = pairing
+            }
+            let status = pairing.approved ? "approved" : (pairing.denied ? "denied" : "pending")
+            var value: [String: Any] = ["status": status]
+            if status == "approved", let voucher = pairing.voucher { value["voucher"] = voucher }
+            return value
+        }
+        guard let state else { return json(status: 404, ["error": "not_found"], headers: ["Cache-Control": "no-store"]) }
+        return json(status: 200, state, headers: ["Cache-Control": "no-store"])
+    }
+
+    private func resolveMobilePairing(id: String, allowed: Bool) {
+        lock.withLock {
+            guard var pairing = mobilePairings[id], pairing.expiresAt > Date(), !pairing.approved, !pairing.denied,
+                  pendingAuth[pairing.rid]?.clientID == pairing.clientID else { return }
+            if allowed {
+                guard let voucher = Self.secureRandomToken(bytes: 32) else {
+                    pairing.denied = true
+                    mobilePairings[id] = pairing
+                    return
+                }
+                pairing.approved = true
+                pairing.voucher = voucher
+            } else {
+                pairing.denied = true
+            }
+            mobilePairings[id] = pairing
+        }
+    }
+
+    private func redeemMobilePairing(_ value: String, rid: String, pending: PendingAuth) -> Bool {
+        let digest = Self.sha256(value)
+        return lock.withLock {
+            guard let entry = mobilePairings.first(where: { $0.value.voucher.map(Self.sha256) == digest }),
+                  var pairing = mobilePairings[entry.key], pairing.approved, !pairing.denied,
+                  pairing.expiresAt > Date(), pairing.rid == rid, pairing.clientID == pending.clientID,
+                  pending.redirectURI == mobileCallback else { return false }
+            pairing.voucher = nil
+            mobilePairings[entry.key] = pairing
+            return true
+        }
+    }
+
+    private func mobilePairingTransportAllowed(headers: [String: String]) -> Bool {
+        let host = headers["host"]?.lowercased() ?? ""
+        let isLoopbackHost = host == "localhost" || host.hasPrefix("localhost:")
+            || host == "127.0.0.1" || host.hasPrefix("127.0.0.1:")
+            || host == "[::1]" || host.hasPrefix("[::1]:")
+        if headers["x-neo-direct-loopback"] == "true" && isLoopbackHost {
+            return true
+        }
+        return headers["x-forwarded-proto"]?.lowercased() == "https"
+            && headers["x-neo-connection-loopback"] == "true"
+            && (headers["cf-ray"] != nil || headers["cf-connecting-ip"] != nil)
     }
 
     private func tokenPOST(body: Data?, headers: [String: String]) -> NeoYOAuthHTTPResponse {
@@ -910,6 +1069,13 @@ final class NeoYOAuthService: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: bytes)
         _ = SecRandomCopyBytes(kSecRandomDefault, buffer.count, &buffer)
         return Data(buffer).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func secureRandomToken(bytes: Int) -> String? {
+        var buffer = [UInt8](repeating: 0, count: bytes)
+        guard SecRandomCopyBytes(kSecRandomDefault, buffer.count, &buffer) == errSecSuccess else { return nil }
+        return Data(buffer).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
     private static func sha256(_ value: String) -> String {

@@ -221,9 +221,11 @@ public final class MCPServer {
     }
 
     public func configureOAuth(clientID: String, consentToken: String, stateURL: URL,
-                               gatewayStateURL: URL? = nil) {
+                               gatewayStateURL: URL? = nil,
+                               mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
         oauthService = NeoYOAuthService(clientID: clientID, consentToken: consentToken,
-                                        stateURL: stateURL, gatewayStateURL: gatewayStateURL)
+                                        stateURL: stateURL, gatewayStateURL: gatewayStateURL,
+                                        mobilePairingApproval: mobilePairingApproval)
         gatewayBrowserSessions.configure(file:stateURL.deletingLastPathComponent()
             .appendingPathComponent("dashboard-sessions.json"),operatorCredential:consentToken)
         refreshSnapshots()
@@ -532,7 +534,12 @@ public final class MCPServer {
             }
         let presentedToken = restRoute?.token ?? bearerToken ?? queryToken ?? wsToken
         let isCloudflareProxy = headers["cf-connecting-ip"] != nil || headers["cf-ray"] != nil
-        let isDirectLoopback = Self.isLoopback(connection.endpoint) && !isCloudflareProxy
+        let loopbackConnection = Self.isLoopback(connection.endpoint)
+        let isDirectLoopback = loopbackConnection && !isCloudflareProxy
+        // Internal transport fact for narrowly scoped OAuth pairing guards;
+        // overwrite any client-supplied value after parsing request headers.
+        headers["x-neo-direct-loopback"] = isDirectLoopback ? "true" : "false"
+        headers["x-neo-connection-loopback"] = loopbackConnection ? "true" : "false"
         let isPrivileged = isDirectLoopback ||
             (_snapshotPrivilegedAccessToken != nil && presentedToken == _snapshotPrivilegedAccessToken) ||
             (_snapshotOAuthService?.isAuthorizedBearer(presentedToken) == true)
@@ -836,7 +843,7 @@ public final class MCPServer {
 
         // Mobile device registration is protected by the Master Access Code.
         // Notification submission is strictly loopback-only. Neither is MCP.
-        if path.hasPrefix("/mobile/") {
+        if path.hasPrefix("/mobile/") && path != "/mobile/pair/request" && path != "/mobile/pair/status" {
             guard NeoYMobileDeviceNotifications.actions.contains(where: { $0.0 == method && $0.1 == path }) else {
                 sendHTTP(connection: connection, status: 404, body: nil)
                 return

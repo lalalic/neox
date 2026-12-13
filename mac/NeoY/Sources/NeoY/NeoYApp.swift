@@ -26,6 +26,13 @@ struct NeoYMenuVisibility {
 
 @MainActor
 final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private struct MobilePairPrompt {
+        let id: String
+        let deviceID: String
+        let verificationCode: String
+        let completion: @Sendable (Bool) -> Void
+    }
+
     private var legacyStatusItem: NSStatusItem?
     private var spriteMenuItem: NSMenuItem?
     private var roamingMenuItem: NSMenuItem?
@@ -49,6 +56,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var runtimeControl: NeoYRuntimeControl?
     private let coreNodes = NeoYNodeService()
     private var observers: [NSObjectProtocol] = []
+    private var mobilePairPrompts: [MobilePairPrompt] = []
+    private var showingMobilePairPrompt = false
 
     private func configureLegacyStatusMenu() {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -383,6 +392,41 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         startServer()
     }
 
+    private func enqueueMobilePairPrompt(id: String, deviceID: String, verificationCode: String,
+                                         completion: @escaping @Sendable (Bool) -> Void) {
+        mobilePairPrompts.append(MobilePairPrompt(id: id, deviceID: deviceID,
+            verificationCode: verificationCode, completion: completion))
+        showNextMobilePairPrompt()
+    }
+
+    private func showNextMobilePairPrompt() {
+        guard !showingMobilePairPrompt, !mobilePairPrompts.isEmpty else { return }
+        if setupWindow == nil && window == nil { showSetupWindow() }
+        guard let window = setupWindow ?? self.window else {
+            // A visible native consent surface is required; otherwise fail closed.
+            let failed = mobilePairPrompts.removeFirst()
+            failed.completion(false)
+            showNextMobilePairPrompt()
+            return
+        }
+        let prompt = mobilePairPrompts.removeFirst()
+        showingMobilePairPrompt = true
+        window.makeKeyAndOrderFront(nil)
+        let alert = NSAlert()
+        alert.messageText = "Neo Mobile wants to pair"
+        alert.informativeText = "Device: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare this code with the one shown on your iPhone before allowing."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Deny")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            // The completion is bound to this exact pairing ID; another sheet
+            // cannot accidentally approve a newer request.
+            prompt.completion(response == .alertFirstButtonReturn)
+            self?.showingMobilePairPrompt = false
+            self?.showNextMobilePairPrompt()
+        }
+    }
+
     private func startServer() {
         let deployment = NeoYDeploymentSettingsStore.load()
         let value = MCPServer(name: "Neo", version: NeoYCoreRuntime.version, port: deployment.mcpPort,
@@ -394,7 +438,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             clientID: oauthCredentials.clientID,
             consentToken: coreToken,
             stateURL: NeoYPaths.supportDirectory.appendingPathComponent("native-oauth-state.json"),
-            gatewayStateURL: NeoYPaths.supportDirectory.appendingPathComponent("oauth-state.json")
+            gatewayStateURL: NeoYPaths.supportDirectory.appendingPathComponent("oauth-state.json"),
+            mobilePairingApproval: { [weak self] id, deviceID, code, completion in
+                guard let self else { completion(false); return }
+                self.enqueueMobilePairPrompt(id: id, deviceID: deviceID,
+                    verificationCode: code, completion: completion)
+            }
         )
         value.setRemoteAllowedTools(NeoYRemoteToolCatalog.remoteTools(for: deployment.enabledRemoteTools))
         value.setRemoteAllowedProviders(deployment.enabledRemoteProviders)

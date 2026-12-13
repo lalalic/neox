@@ -4,6 +4,214 @@ import XCTest
 @testable import NeoY
 
 final class NeoYOAuthTests: XCTestCase {
+    func testMobilePairingRequiresExactPendingDeviceAndIssuesSingleUseOAuthVoucher() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-mobile-pair-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
+        let secret = "synthetic-master-secret-for-pairing-tests"
+        let service = NeoYOAuthService(clientID: "configured", consentToken: secret,
+            stateURL: directory.appendingPathComponent("oauth.json"),
+            mobilePairingApproval: { _, _, _, completion in completion(true) })
+        let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+
+        func postJSON(_ path: String, _ value: [String: Any]) throws -> NeoYOAuthHTTPResponse? {
+            service.handle(method: "POST", path: path, requestTarget: path, headers: headers,
+                body: try JSONSerialization.data(withJSONObject: value))
+        }
+        func register(_ name: String) throws -> String {
+            let response = try XCTUnwrap(postJSON("/register", ["client_name": name,
+                "redirect_uris": [callback], "token_endpoint_auth_method": "none"]))
+            XCTAssertEqual(response.status, 201)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(response.body)) as? [String: Any])
+            return try XCTUnwrap(object["client_id"] as? String)
+        }
+        func beginAuthorization(_ clientID: String) throws -> String {
+            var query = URLComponents()
+            query.path = "/authorize"
+            query.queryItems = [
+                URLQueryItem(name: "response_type", value: "code"),
+                URLQueryItem(name: "client_id", value: clientID),
+                URLQueryItem(name: "redirect_uri", value: callback),
+                URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+                URLQueryItem(name: "code_challenge_method", value: "S256"),
+            ]
+            let response = service.handle(method: "GET", path: "/authorize",
+                requestTarget: try XCTUnwrap(query.string), headers: headers, body: nil)
+            let page = String(decoding: try XCTUnwrap(response?.body), as: UTF8.self)
+            let start = try XCTUnwrap(page.range(of: "name=\"rid\" value=\""))
+            let end = try XCTUnwrap(page[start.upperBound...].firstIndex(of: "\""))
+            return String(page[start.upperBound..<end])
+        }
+        func status(_ id: String) throws -> [String: Any] {
+            let response = service.handle(method: "GET", path: "/mobile/pair/status",
+                requestTarget: "/mobile/pair/status?id=\(id)", headers: headers, body: nil)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(response?.body)) as? [String: Any])
+        }
+
+        let deviceID = UUID().uuidString
+        let clientID = try register("Neo Mobile registered device: \(deviceID)")
+        let rid = try beginAuthorization(clientID)
+        let insecureHeaders = headers.merging(["x-neo-direct-loopback": "false"]) { _, new in new }
+        XCTAssertEqual(service.handle(method: "POST", path: "/mobile/pair/request", requestTarget: "/mobile/pair/request",
+            headers: insecureHeaders, body: try JSONSerialization.data(withJSONObject: ["rid": rid, "device_id": deviceID,
+                "verification_code": "123456"]))?.status, 403,
+            "A remote cleartext peer cannot pass a forged loopback Host header.")
+        XCTAssertEqual(service.handle(method: "POST", path: "/mobile/pair/request", requestTarget: "/mobile/pair/request",
+            headers: headers, body: Data(repeating: 32, count: 1025))?.status, 400,
+            "Oversized request bodies must be rejected.")
+        XCTAssertEqual(try postJSON("/mobile/pair/request", ["rid": "unknown-rid", "device_id": deviceID,
+            "verification_code": "123456"])?.status, 429, "Unknown authorization requests must fail closed.")
+        XCTAssertEqual(try postJSON("/mobile/pair/request", ["rid": rid, "device_id": UUID().uuidString,
+            "verification_code": "123456"])?.status, 429, "A different device cannot claim this OAuth request.")
+        let requested = try XCTUnwrap(postJSON("/mobile/pair/request", ["rid": rid, "device_id": deviceID,
+            "verification_code": "123456"]))
+        XCTAssertEqual(requested.status, 202)
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(requested.body)) as? [String: Any])
+        let id = try XCTUnwrap(request["id"] as? String)
+        XCTAssertEqual(id.count, 43)
+        XCTAssertEqual(try postJSON("/mobile/pair/request", ["rid": rid, "device_id": deviceID,
+            "verification_code": "123456"])?.status, 429, "Repeated pairing requests are throttled.")
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let approved = try status(id)
+        XCTAssertEqual(approved["status"] as? String, "approved")
+        let voucher = try XCTUnwrap(approved["voucher"] as? String)
+        XCTAssertEqual(voucher.count, 43)
+
+        let otherProvider = try register("Claude")
+        let otherRID = try beginAuthorization(otherProvider)
+        let foreignVoucher = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
+            headers: headers, body: Data("rid=\(otherRID)&token=\(voucher)".utf8))
+        XCTAssertEqual(foreignVoucher?.status, 403, "Mobile voucher must be bound to its exact OAuth client and RID.")
+        let allowed = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
+            headers: headers, body: Data("rid=\(rid)&token=\(voucher)".utf8))
+        XCTAssertEqual(allowed?.status, 302)
+        let replay = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
+            headers: headers, body: Data("rid=\(rid)&token=\(voucher)".utf8))
+        XCTAssertEqual(replay?.status, 400, "Consumed OAuth request and voucher cannot be replayed.")
+
+        let unaffectedRID = try beginAuthorization(otherProvider)
+        let masterApproval = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
+            headers: headers, body: Data("rid=\(unaffectedRID)&token=\(secret)".utf8))
+        XCTAssertEqual(masterApproval?.status, 302, "Existing /authorize master-token approval remains available.")
+    }
+
+    func testMobilePairingExpiryAndDenialNeverReturnVoucher() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-mobile-pair-expiry-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
+        let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+        let service = NeoYOAuthService(clientID: "configured", consentToken: "synthetic-master-secret",
+            stateURL: directory.appendingPathComponent("oauth.json"), mobilePairingTTL: 0.01,
+            mobilePairingApproval: { _, _, _, _ in })
+        let deviceID = UUID().uuidString
+        let registration = service.handle(method: "POST", path: "/register", requestTarget: "/register",
+            headers: headers, body: try JSONSerialization.data(withJSONObject: ["client_name": "Neo Mobile registered device: \(deviceID)",
+                "redirect_uris": [callback], "token_endpoint_auth_method": "none"]))
+        let registrationObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(registration?.body)) as? [String: Any])
+        let clientID = try XCTUnwrap(registrationObject["client_id"] as? String)
+        var query = URLComponents()
+        query.path = "/authorize"
+        query.queryItems = [URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: clientID), URLQueryItem(name: "redirect_uri", value: callback),
+            URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+            URLQueryItem(name: "code_challenge_method", value: "S256")]
+        let page = service.handle(method: "GET", path: "/authorize", requestTarget: try XCTUnwrap(query.string), headers: headers, body: nil)
+        let html = String(decoding: try XCTUnwrap(page?.body), as: UTF8.self)
+        let start = try XCTUnwrap(html.range(of: "name=\"rid\" value=\""))
+        let end = try XCTUnwrap(html[start.upperBound...].firstIndex(of: "\""))
+        let rid = String(html[start.upperBound..<end])
+        let request = service.handle(method: "POST", path: "/mobile/pair/request", requestTarget: "/mobile/pair/request",
+            headers: headers, body: try JSONSerialization.data(withJSONObject: ["rid": rid, "device_id": deviceID,
+                "verification_code": "654321"]))
+        let requestObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request?.body)) as? [String: Any])
+        let id = try XCTUnwrap(requestObject["id"] as? String)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let expired = service.handle(method: "GET", path: "/mobile/pair/status", requestTarget: "/mobile/pair/status?id=\(id)",
+            headers: headers, body: nil)
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(expired?.body)) as? [String: Any])
+        XCTAssertEqual(state["status"] as? String, "denied", "Pair status payload: \(state)")
+        XCTAssertNil(state["voucher"])
+    }
+
+    func testMobilePairingDenialIsTerminalAndCredentialFree() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-mobile-pair-denied-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
+        let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+        let service = NeoYOAuthService(clientID: "configured", consentToken: "synthetic-master-secret",
+            stateURL: directory.appendingPathComponent("oauth.json"),
+            mobilePairingApproval: { _, _, _, completion in completion(false) })
+        let deviceID = UUID().uuidString
+        let registration = service.handle(method: "POST", path: "/register", requestTarget: "/register",
+            headers: headers, body: try JSONSerialization.data(withJSONObject: ["client_name": "Neo Mobile registered device: \(deviceID)",
+                "redirect_uris": [callback], "token_endpoint_auth_method": "none"]))
+        let registrationObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(registration?.body)) as? [String: Any])
+        let clientID = try XCTUnwrap(registrationObject["client_id"] as? String)
+        var query = URLComponents()
+        query.path = "/authorize"
+        query.queryItems = [URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: clientID), URLQueryItem(name: "redirect_uri", value: callback),
+            URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+            URLQueryItem(name: "code_challenge_method", value: "S256")]
+        let page = service.handle(method: "GET", path: "/authorize", requestTarget: try XCTUnwrap(query.string), headers: headers, body: nil)
+        let html = String(decoding: try XCTUnwrap(page?.body), as: UTF8.self)
+        let start = try XCTUnwrap(html.range(of: "name=\"rid\" value=\""))
+        let end = try XCTUnwrap(html[start.upperBound...].firstIndex(of: "\""))
+        let rid = String(html[start.upperBound..<end])
+        let request = service.handle(method: "POST", path: "/mobile/pair/request", requestTarget: "/mobile/pair/request",
+            headers: headers, body: try JSONSerialization.data(withJSONObject: ["rid": rid, "device_id": deviceID,
+                "verification_code": "654321"]))
+        let requestObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request?.body)) as? [String: Any])
+        let id = try XCTUnwrap(requestObject["id"] as? String)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let response = service.handle(method: "GET", path: "/mobile/pair/status", requestTarget: "/mobile/pair/status?id=\(id)",
+            headers: headers, body: nil)
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(response?.body)) as? [String: Any])
+        XCTAssertEqual(state["status"] as? String, "denied", "Pair status payload: \(state)")
+        XCTAssertNil(state["voucher"])
+    }
+
+    func testMobilePairingCapsOutstandingOperatorPromptsAtThree() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("neo-mobile-pair-cap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
+        let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+        let service = NeoYOAuthService(clientID: "configured", consentToken: "synthetic-master-secret",
+            stateURL: directory.appendingPathComponent("oauth.json"),
+            mobilePairingApproval: { _, _, _, _ in })
+        for index in 0..<4 {
+            let deviceID = UUID().uuidString
+            let registration = service.handle(method: "POST", path: "/register", requestTarget: "/register",
+                headers: headers, body: try JSONSerialization.data(withJSONObject: ["client_name": "Neo Mobile registered device: \(deviceID)",
+                    "redirect_uris": [callback], "token_endpoint_auth_method": "none"]))
+            let registrationObject = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(registration?.body)) as? [String: Any])
+            let clientID = try XCTUnwrap(registrationObject["client_id"] as? String)
+            var query = URLComponents()
+            query.path = "/authorize"
+            query.queryItems = [URLQueryItem(name: "response_type", value: "code"),
+                URLQueryItem(name: "client_id", value: clientID), URLQueryItem(name: "redirect_uri", value: callback),
+                URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+                URLQueryItem(name: "code_challenge_method", value: "S256")]
+            let page = service.handle(method: "GET", path: "/authorize", requestTarget: try XCTUnwrap(query.string), headers: headers, body: nil)
+            let html = String(decoding: try XCTUnwrap(page?.body), as: UTF8.self)
+            let start = try XCTUnwrap(html.range(of: "name=\"rid\" value=\""))
+            let end = try XCTUnwrap(html[start.upperBound...].firstIndex(of: "\""))
+            let rid = String(html[start.upperBound..<end])
+            let request = service.handle(method: "POST", path: "/mobile/pair/request", requestTarget: "/mobile/pair/request",
+                headers: headers, body: try JSONSerialization.data(withJSONObject: ["rid": rid, "device_id": deviceID,
+                    "verification_code": "10000\(index)"]))
+            XCTAssertEqual(request?.status, index < 3 ? 202 : 429)
+        }
+    }
+
     func testOneTimeSetupSecretIsProviderBoundAndNotAnMCPBearer() throws {
         let directory=FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-short-consent-\(UUID().uuidString)",isDirectory:true)
