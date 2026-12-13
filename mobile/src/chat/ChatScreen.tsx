@@ -20,6 +20,7 @@ import {
   displayMessageText,
   parseChatContent,
   parseInlineMarkdown,
+  parseMarkdownBlocks,
 } from './model';
 import type { ChatAttachment, ChatDictationState, ChatItem, ChatVoiceState } from './model';
 
@@ -57,7 +58,9 @@ export function ChatScreen({
   const [submitting, setSubmitting] = useState(false);
   const draftRef = useRef(draft);
   const sendPending = useRef(false);
+  const sendUnlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const nearBottom = useRef(true);
   const attachmentKey = useMemo(() => attachments.map(({ id }) => id).join('\u0000'), [attachments]);
 
   useEffect(() => {
@@ -65,13 +68,18 @@ export function ChatScreen({
     setLocalDraft(draft);
     sendPending.current = false;
     setSubmitting(false);
+    if (sendUnlockTimer.current) clearTimeout(sendUnlockTimer.current);
   }, [draft]);
   useEffect(() => {
     sendPending.current = false;
     setSubmitting(false);
+    if (sendUnlockTimer.current) clearTimeout(sendUnlockTimer.current);
   }, [attachmentKey]);
+  useEffect(() => () => {
+    if (sendUnlockTimer.current) clearTimeout(sendUnlockTimer.current);
+  }, []);
   useEffect(() => {
-    if (items.length) scroll.current?.scrollToEnd({ animated: true });
+    if (items.length && nearBottom.current) scroll.current?.scrollToEnd({ animated: true });
   }, [items.length]);
 
   const voiceBusy = voiceState.phase === 'starting' || voiceState.phase === 'listening' ||
@@ -94,6 +102,12 @@ export function ChatScreen({
     sendPending.current = true;
     setSubmitting(true);
     onAction(action.send);
+    // Native validation/persistence can reject without changing the draft prop.
+    // Release the duplicate-tap guard so the owner can correct or retry.
+    sendUnlockTimer.current = setTimeout(() => {
+      sendPending.current = false;
+      setSubmitting(false);
+    }, 2500);
   }
 
   function chooseAttachment(source: 'photo' | 'file') {
@@ -108,7 +122,12 @@ export function ChatScreen({
         style={styles.transcript}
         contentContainerStyle={styles.transcriptContent}
         keyboardShouldPersistTaps="handled"
-        onContentSizeChange={() => { if (items.length) scroll.current?.scrollToEnd({ animated: true }); }}
+        onScroll={event => {
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 72;
+        }}
+        scrollEventThrottle={100}
+        onContentSizeChange={() => { if (items.length && nearBottom.current) scroll.current?.scrollToEnd({ animated: true }); }}
       >
         {items.map(item => <MessageBubble key={item.id} item={item} onAction={onAction} />)}
       </ScrollView>
@@ -262,11 +281,7 @@ function MessageBubble({ item, onAction }: { item: ChatItem; onAction: ChatScree
                 ><Text style={styles.previewLink}>▶  Markcut video preview</Text></Pressable>
               );
             }
-            // Rich-content boundaries already add spacing via the container.
-            // Trim fence-adjacent blank lines instead of reserving multiple
-            // Text line boxes above/below the native Mermaid component.
-            const text = part.text.trim();
-            return text ? <MarkdownText key={`markdown-${index}`} text={text} /> : null;
+            return <MarkdownText key={`markdown-${index}`} text={part.text} />;
           })}
         </View>
         {item.jobId ? (
@@ -280,32 +295,49 @@ function MessageBubble({ item, onAction }: { item: ChatItem; onAction: ChatScree
 
 function MarkdownText({ text }: { text: string }) {
   return (
-    <Text selectable style={styles.messageText}>
-      {text.split('\n').map((line, index) => {
-        const heading = line.match(/^#{1,6}\s+(.*)$/);
-        const list = line.match(/^\s*[-*+]\s+(.*)$/);
-        const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
-        const value = heading?.[1] ?? list?.[1] ?? numbered?.[1] ?? line;
-        const prefix = list ? '• ' : numbered ? `${line.match(/^\s*(\d+[.)])/)?.[1]} ` : '';
-        return (
-          <React.Fragment key={index}>
-            {index > 0 ? '\n' : null}{prefix}
-            {parseInlineMarkdown(value).map((token, tokenIndex) => (
-              <Text
-                key={`${index}-${tokenIndex}`}
-                style={[
-                  token.style === 'bold' || heading ? styles.bold : null,
-                  token.style === 'italic' ? styles.italic : null,
-                  token.style === 'strike' ? styles.strike : null,
-                  token.style === 'code' ? styles.inlineCode : null,
-                ]}
-              >{token.text}</Text>
-            ))}
-          </React.Fragment>
+    <View style={styles.markdown}>
+      {parseMarkdownBlocks(text).map((block, blockIndex) => {
+        if (block.kind === 'space') return <View key={`space-${blockIndex}`} style={styles.blankLine} />;
+        if (block.kind === 'code') return (
+          <View key={`code-${blockIndex}`} style={styles.codeBlock}>
+            {block.language ? <Text style={styles.codeLanguage}>{block.language}</Text> : null}
+            <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator style={styles.codeScroll}>
+              <Text selectable style={styles.code}>{block.text || ' '}</Text>
+            </ScrollView>
+          </View>
         );
+        if (block.kind === 'list') return (
+          <View key={`list-${blockIndex}`} style={styles.list}>
+            {block.items.map((item, itemIndex) => (
+              <View key={`item-${itemIndex}`} style={[styles.listItem, { paddingLeft: Math.min(item.depth, 8) * 16 }]}>
+                <Text style={styles.listMarker}>{item.checked !== undefined ? item.checked ? '☑' : '☐' : item.ordered ? item.marker : '•'}</Text>
+                <Text selectable style={styles.messageText}>{renderInline(item.text)}</Text>
+              </View>
+            ))}
+          </View>
+        );
+        if (block.kind === 'quote') return (
+          <View key={`quote-${blockIndex}`} style={styles.quote}>
+            <Text selectable style={styles.quoteText}>{renderInline(block.text)}</Text>
+          </View>
+        );
+        const headingStyle = block.kind === 'heading' ? styles[`heading${block.level}` as keyof typeof styles] : null;
+        return <Text key={`text-${blockIndex}`} selectable style={[styles.messageText, headingStyle]}>{renderInline(block.text)}</Text>;
       })}
-    </Text>
+    </View>
   );
+}
+
+function renderInline(text: string) {
+  return parseInlineMarkdown(text).map((token, tokenIndex) => (
+    <Text key={tokenIndex} style={[
+      token.style === 'bold' ? styles.bold : null,
+      token.style === 'italic' ? styles.italic : null,
+      token.style === 'strike' ? styles.strike : null,
+      token.style === 'code' ? styles.inlineCode : null,
+      token.style === 'link' ? styles.link : null,
+    ]}>{token.text}</Text>
+  ));
 }
 
 const styles = StyleSheet.create({
@@ -319,13 +351,30 @@ const styles = StyleSheet.create({
   ownerBubble: { backgroundColor: PlatformColor('tertiarySystemFill') },
   otherBubble: { backgroundColor: PlatformColor('secondarySystemGroupedBackground') },
   pending: { opacity: 0.65 },
-  richContent: { gap: 8 },
-  messageText: { color: PlatformColor('label'), fontSize: 16, lineHeight: 22 },
+  richContent: { gap: 0, flexShrink: 1 },
+  markdown: { gap: 0, flexShrink: 1 },
+  blankLine: { height: 10 },
+  heading1: { fontSize: 26, lineHeight: 32, fontWeight: '700', marginVertical: 5 },
+  heading2: { fontSize: 23, lineHeight: 29, fontWeight: '700', marginVertical: 4 },
+  heading3: { fontSize: 20, lineHeight: 26, fontWeight: '700', marginVertical: 3 },
+  heading4: { fontSize: 18, lineHeight: 24, fontWeight: '700' },
+  heading5: { fontSize: 17, lineHeight: 23, fontWeight: '700' },
+  heading6: { fontSize: 16, lineHeight: 22, fontWeight: '700' },
+  list: { gap: 3, paddingVertical: 2 },
+  listItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, maxWidth: '100%' },
+  listMarker: { minWidth: 18, color: PlatformColor('secondaryLabel'), fontSize: 15, lineHeight: 22 },
+  quote: { borderLeftWidth: 3, borderLeftColor: PlatformColor('systemGray3'), paddingLeft: 10, marginVertical: 3 },
+  quoteText: { color: PlatformColor('secondaryLabel'), fontSize: 15, lineHeight: 22, flexShrink: 1 },
+  messageText: { color: PlatformColor('label'), fontSize: 16, lineHeight: 22, flexShrink: 1 },
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },
   strike: { textDecorationLine: 'line-through' },
-  inlineCode: { fontFamily: 'Courier', backgroundColor: '#0000000D' },
-  code: { color: PlatformColor('secondaryLabel'), fontSize: 12, fontFamily: 'Courier', lineHeight: 17 },
+  inlineCode: { fontFamily: 'Courier', backgroundColor: PlatformColor('tertiarySystemFill') },
+  link: { color: PlatformColor('systemBlue'), textDecorationLine: 'underline' },
+  codeBlock: { borderRadius: 8, backgroundColor: PlatformColor('secondarySystemBackground'), overflow: 'hidden', marginVertical: 3 },
+  codeLanguage: { color: PlatformColor('secondaryLabel'), fontSize: 11, paddingHorizontal: 10, paddingTop: 8, textTransform: 'uppercase' },
+  codeScroll: { maxWidth: '100%', padding: 10 },
+  code: { color: PlatformColor('label'), fontSize: 12, fontFamily: 'Courier', lineHeight: 17 },
   previewCard: { gap: 7, borderRadius: 10, padding: 10, backgroundColor: PlatformColor('systemBackground'), borderWidth: StyleSheet.hairlineWidth, borderColor: '#D1D1D6' },
   previewTitle: { color: '#007AFF', fontSize: 14, fontWeight: '600' },
   previewButton: { paddingVertical: 4 },

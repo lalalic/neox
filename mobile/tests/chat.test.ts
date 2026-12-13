@@ -10,6 +10,7 @@ import {
   messageTitle,
   parseChatContent,
   parseInlineMarkdown,
+  parseMarkdownBlocks,
 } from '../src/chat/model.ts';
 import type { ChatItem } from '../src/chat/model.ts';
 
@@ -44,6 +45,45 @@ test('inline Markdown emits style tokens without interpreting HTML', () => {
     { text: 'code', style: 'code' },
     { text: ' <script>', style: 'plain' },
   ]);
+});
+
+test('block Markdown preserves headings, paragraphs, nested lists, tasks and quotes', () => {
+  const blocks = parseMarkdownBlocks('# 标题\n\n第一段\n第二行\n\n1. 顺序\n  - [x] 已完成\n  - [ ] 未完成\n\n> 引用\n> 第二行');
+  assert.deepEqual(blocks.map(block => block.kind), ['heading', 'space', 'paragraph', 'space', 'list', 'space', 'quote']);
+  assert.deepEqual(blocks[0], { kind: 'heading', level: 1, text: '标题' });
+  assert.deepEqual(blocks[2], { kind: 'paragraph', text: '第一段\n第二行' });
+  assert.deepEqual(blocks[4], { kind: 'list', items: [
+    { depth: 0, marker: '1.', ordered: true, text: '顺序' },
+    { depth: 1, marker: '-', ordered: false, checked: true, text: '已完成' },
+    { depth: 1, marker: '-', ordered: false, checked: false, text: '未完成' },
+  ] });
+  assert.deepEqual(blocks[6], { kind: 'quote', text: '引用\n第二行' });
+});
+
+test('fenced code keeps language and multiline body, including unknown languages', () => {
+  assert.deepEqual(parseMarkdownBlocks('```typescript\nconst hi = "你好";\nsecond line\n```'), [
+    { kind: 'code', language: 'typescript', text: 'const hi = "你好";\nsecond line' },
+  ]);
+  assert.deepEqual(parseChatContent('before\n\n```python\nprint("安全")\n```\n\nafter').map(part => part.kind), ['markdown']);
+});
+
+test('inline parser leaves escaped syntax literal and shows inert explicit link destinations', () => {
+  assert.deepEqual(parseInlineMarkdown('\\*literal\\* [站点](https://example.test/a) <img src=x onerror=alert(1)>'), [
+    { text: '*literal* ', style: 'plain' },
+    { text: '站点 (https://example.test/a)', style: 'link' },
+    { text: ' <img src=x onerror=alert(1)>', style: 'plain' },
+  ]);
+  assert.deepEqual(parseInlineMarkdown('[run](javascript:alert(1))'), [
+    { text: 'run (javascript:alert(1)', style: 'link' },
+    { text: ')', style: 'plain' },
+  ]);
+});
+
+test('long multiline content is not truncated by the pure Markdown model', () => {
+  const longText = `${'很长的内容。\n'.repeat(12_000)}tail`;
+  const blocks = parseMarkdownBlocks(longText);
+  assert.equal(blocks[0].kind, 'paragraph');
+  assert.equal(blocks[0].kind === 'paragraph' ? blocks[0].text.endsWith('tail') : false, true);
 });
 
 test('composer validation mirrors native length and attachment rules', () => {

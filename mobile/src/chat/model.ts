@@ -85,25 +85,120 @@ function parseMarkcutLinks(source: string): ChatContentPart[] {
   return parts;
 }
 
-export type InlineToken = { text: string; style: 'plain' | 'bold' | 'italic' | 'strike' | 'code' };
+export type InlineToken = { text: string; style: 'plain' | 'bold' | 'italic' | 'strike' | 'code' | 'link' };
+
+export type MarkdownListItem = {
+  depth: number;
+  marker: string;
+  ordered: boolean;
+  checked?: boolean;
+  text: string;
+};
+
+export type MarkdownBlock =
+  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'code'; language: string; text: string }
+  | { kind: 'list'; items: MarkdownListItem[] }
+  | { kind: 'quote'; text: string }
+  | { kind: 'space' };
+
+/** Parse a deliberately small, non-HTML Markdown block subset for native Text views. */
+export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: MarkdownBlock[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      blocks.push({ kind: 'space' });
+      index++;
+      continue;
+    }
+    const fence = line.match(/^\s*```([^`]*)$/);
+    if (fence) {
+      const body: string[] = [];
+      index++;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) body.push(lines[index++]);
+      if (index < lines.length) index++;
+      blocks.push({ kind: 'code', language: fence[1].trim(), text: body.join('\n') });
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,6})\s+(.*?)(?:\s+#+\s*)?$/);
+    if (heading) {
+      blocks.push({ kind: 'heading', level: heading[1].length, text: heading[2] });
+      index++;
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      const quote: string[] = [];
+      while (index < lines.length && /^\s*>/.test(lines[index])) {
+        quote.push(lines[index++].replace(/^\s*> ?/, ''));
+      }
+      blocks.push({ kind: 'quote', text: quote.join('\n') });
+      continue;
+    }
+    const listMatch = line.match(/^(\s*)([-+*]|\d+[.)])\s+(.*)$/);
+    if (listMatch) {
+      const items: MarkdownListItem[] = [];
+      while (index < lines.length) {
+        const current = lines[index].match(/^(\s*)([-+*]|\d+[.)])\s+(.*)$/);
+        if (!current) break;
+        const marker = current[2];
+        const text = current[3];
+        const task = text.match(/^\[([ xX])\]\s+(.*)$/);
+        items.push({
+          depth: Math.floor(current[1].replace(/\t/g, '    ').length / 2),
+          marker,
+          ordered: /^\d/.test(marker),
+          ...(task ? { checked: task[1].toLowerCase() === 'x', text: task[2] } : { text }),
+        });
+        index++;
+      }
+      blocks.push({ kind: 'list', items });
+      continue;
+    }
+    const paragraph: string[] = [];
+    while (index < lines.length && lines[index].trim() &&
+      !/^\s*```/.test(lines[index]) && !/^\s*>/.test(lines[index]) &&
+      !/^\s*#{1,6}\s+/.test(lines[index]) && !/^(\s*)([-+*]|\d+[.)])\s+/.test(lines[index])) {
+      paragraph.push(lines[index++]);
+    }
+    blocks.push({ kind: 'paragraph', text: paragraph.join('\n') });
+  }
+  return blocks;
+}
 
 /** Small, non-HTML Markdown inline formatter used by React Native Text. */
 export function parseInlineMarkdown(source: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  const syntax = /(\*\*|__)(.+?)\1|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)|`([^`\n]+)`/g;
+  const syntax = /\\([\\`*_{}\[\]()#+.!|>~-])|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(.+?)\4|~~(.+?)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<!_)_([^_\n]+)_(?!_)|`([^`\n]+)`/g;
   let cursor = 0;
   for (const match of source.matchAll(syntax)) {
     const index = match.index ?? 0;
     if (index > cursor) tokens.push({ text: source.slice(cursor, index), style: 'plain' });
-    const style: InlineToken['style'] = match[3] !== undefined ? 'strike'
-      : match[4] !== undefined || match[5] !== undefined ? 'italic'
-        : match[6] !== undefined ? 'code' : 'bold';
-    const text = match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6] ?? '';
-    tokens.push({ text, style });
+    if (match[1] !== undefined) {
+      tokens.push({ text: match[1], style: 'plain' });
+    } else if (match[2] !== undefined) {
+      // Keep the destination visible because this screen has no authorized URL-opening action.
+      tokens.push({ text: `${match[2]} (${match[3]})`, style: 'link' });
+    } else {
+      const style: InlineToken['style'] = match[6] !== undefined ? 'strike'
+        : match[7] !== undefined || match[8] !== undefined ? 'italic'
+          : match[9] !== undefined ? 'code' : 'bold';
+      const text = match[5] ?? match[6] ?? match[7] ?? match[8] ?? match[9] ?? '';
+      tokens.push({ text, style });
+    }
     cursor = index + match[0].length;
   }
   if (cursor < source.length) tokens.push({ text: source.slice(cursor), style: 'plain' });
-  return tokens.length ? tokens : [{ text: source, style: 'plain' }];
+  const merged: InlineToken[] = [];
+  for (const token of tokens) {
+    const previous = merged[merged.length - 1];
+    if (previous?.style === token.style) previous.text += token.text;
+    else merged.push({ ...token });
+  }
+  return merged.length ? merged : [{ text: source, style: 'plain' }];
 }
 
 export function composerCanSend(draft: string, attachmentCount: number): boolean {
