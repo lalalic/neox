@@ -30,6 +30,32 @@ final class ReactPilotDetailUITests: XCTestCase {
     }
 
     @MainActor
+    func testReactChatRendersRichMarkdownAndNativeMarkcutPreview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-neo-chat-rich-fixture"]
+        app.launch()
+
+        let chat = app.buttons["neoTopTabChat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 20))
+        chat.tap()
+        XCTAssertTrue(app.staticTexts["RN Markdown Heading"].waitForExistence(timeout: 12),
+                      "Markdown heading must be rendered, not stripped to plain text")
+        XCTAssertTrue(app.staticTexts["let answer = 42"].waitForExistence(timeout: 8),
+                      "Fenced code must survive the native-to-React bridge")
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 12),
+                      "Mermaid diagram should retain its restricted WKWebView")
+        let preview = app.buttons["neoChatMarkcutPreview"]
+        if !preview.isHittable { app.swipeUp() }
+        XCTAssertTrue(preview.waitForExistence(timeout: 9),
+                      "RN must expose a semantic Markcut preview action")
+        preview.tap()
+        XCTAssertTrue(app.navigationBars["Markcut preview"].waitForExistence(timeout: 10),
+                      "Protected Markcut preview remains a native sheet")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["neoChatMarkcutPreview"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testReactReviewDetailRevisionAndProtectedNativePreviewReturn() {
         let app = XCUIApplication()
         app.launchArguments = ["-markcut-review-ui-fixture"]
