@@ -184,14 +184,12 @@ struct RemoteControlView: View {
                 }
                 guard !Task.isCancelled else { return }
                 token = ""
-                // Desktop sign-in is independent of OAuth pairing. The
-                // device is already authorized for Chat/Jobs at this point.
-                if remote.connected { onAuthenticated?() }
-                if remote.hasSavedDesktopLogin {
-                    await prepareConnection()
-                } else {
-                    connectionError = "Neo Master paired. Mac sign-in is only needed for Desktop."
-                }
+                // 获取 completes OAuth pairing, not a Desktop login flow.
+                // The selected Master is now authenticated. Close the current
+                // popup instead of navigating to a second Desktop/settings popup.
+                guard remote.connected else { throw RemoteError.missingCredential }
+                onAuthenticated?()
+                dismiss()
             } catch is CancellationError {
                 // User cancelled. Never claim that the device was approved.
             } catch {

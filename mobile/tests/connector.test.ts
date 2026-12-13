@@ -82,6 +82,7 @@ test('Connector shows 获取 only inside the pairing popup, never next to Master
   const pairing = readFileSync('../Neox/App/NeoxApp.swift', 'utf8');
   const reactBridge = readFileSync('../Neox/App/ReactConnectorTab.swift', 'utf8');
   const staged = readFileSync('../Neox/App/StagedMasterPresentation.swift', 'utf8');
+  const remotePopup = readFileSync('../Neox/App/RemoteControlView.swift', 'utf8');
   assert.doesNotMatch(screen, /connectorPairPreferredMaster|connectorPairMaster-/);
   assert.doesNotMatch(nativeFallback, /Button\("获取"\)|connectorGetAccessCode/);
   assert.match(screen, /onPress=\{\(\) => dispatch\('openRemoteSetup'/);
@@ -92,4 +93,9 @@ test('Connector shows 获取 only inside the pairing popup, never next to Master
   assert.match(reactBridge, /pendingMaster = nil/);
   assert.match(staged, /if candidate\.hasCredential/);
   assert.match(staged, /NeoMobileMasterReauthorization\(master: candidate, onConnected:/);
+  const obtainCallback = remotePopup.split('private func beginMacApprovedPairing()')[1]?.split('private func prepareConnection(')[0] ?? '';
+  assert.match(obtainCallback, /onAuthenticated\?\(\)/);
+  assert.match(obtainCallback, /dismiss\(\)/);
+  assert.doesNotMatch(obtainCallback, /await prepareConnection\(/,
+    'successful 获取 must close the existing popup instead of entering Desktop setup');
 });
