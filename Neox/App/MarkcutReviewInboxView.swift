@@ -50,6 +50,9 @@ struct MarkcutReviewInboxView: View {
     @State private var jobTitles: [String: String] = [:]
     @State private var taskTitles: [String: String] = [:]
     private var sessions: [[String: Any]] { fixtureSessions ?? inbox.groupedSessions }
+    // Only the RN one-off preview owns a dismissible full-screen destination.
+    // Standalone notification/deep-link Review keeps its existing Inbox routing.
+    private var isDirectPreview: Bool { requestedPreviewID != nil && dismissAfterRequestedPreview }
 
     // One row per Relay Job/Task. Executions/revisions remain exclusively in
     // the phone's existing local inbox and are selectable in the detail sheet.
@@ -103,7 +106,7 @@ struct MarkcutReviewInboxView: View {
 
     var body: some View {
         Group {
-            if requestedPreviewID != nil {
+            if isDirectPreview {
                 // A request from React Review already identifies exactly one
                 // native revision. Never render the Swift Inbox underneath it:
                 // that extra List used to appear as a second popup before the
@@ -223,7 +226,7 @@ struct MarkcutReviewInboxView: View {
             }
         // Only the user-visible native Inbox pushes a review sheet. A direct
         // request renders reviewSheet in the root above, with no nested popup.
-        .sheet(item: requestedPreviewID == nil ? $selectedGroup : .constant(nil),
+        .sheet(item: isDirectPreview ? .constant(nil) : $selectedGroup,
                onDismiss: clearSelection) { group in
             reviewSheet(group)
         }
@@ -586,15 +589,17 @@ struct MarkcutReviewInboxView: View {
 
     private func openRequestedPreviewIfAvailable() {
         let tappedID = reviewPush.tappedRequestID
-        guard let id = tappedID ?? requestedPreviewID,
-              // Notification taps are one-shot. A standalone caller's stable
-              // requestedPreviewID must also not replay after the sheet closes.
-              tappedID != nil || handledRequestedPreviewID != id,
+        // An explicit row selection must always win over an unrelated pending
+        // notification; otherwise a different review can open unexpectedly.
+        guard let id = requestedPreviewID ?? tappedID,
+              // Notification taps are one-shot; a stable request must also
+              // not reopen after the user closes it.
+              handledRequestedPreviewID != id,
               let group = groups.first(where: { group in
                   group.sessions.contains { $0.reviewSessionID == id }
               }) else { return }
         handledRequestedPreviewID = id
-        reviewPush.consumeTappedRequest(id)
+        if tappedID == id { reviewPush.consumeTappedRequest(id) }
         open(group, preferredSessionID: id)
     }
 
