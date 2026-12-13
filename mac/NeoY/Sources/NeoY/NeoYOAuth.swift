@@ -238,6 +238,27 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
     }
 
+    /// Only Mac-approved, registered Neo Mobile grants may read the canonical,
+    /// repository-scoped and credential-redacted Job timeline. Arbitrary OAuth
+    /// clients, the consent token, expired and revoked mobile grants must fail.
+    func isEnrolledMobileBearer(_ token: String?) -> Bool {
+        guard let token, !token.isEmpty else { return false }
+        let digest = Self.sha256(token), now = Date().timeIntervalSince1970
+        return lock.withLock {
+            sweepLocked(now: now)
+            guard let current = access[digest], current.expiresAt > now,
+                  clientAllowedLocked(current.clientID),
+                  let name = clients[current.clientID]?.clientName,
+                  name.hasPrefix("Neo Mobile registered device: "),
+                  UUID(uuidString: String(name.dropFirst("Neo Mobile registered device: ".count))) != nil,
+                  let grantID = current.grantID else { return false }
+            return refresh.values.contains {
+                $0.clientID == current.clientID && $0.grantID == grantID &&
+                $0.audience == current.audience && $0.expiresAt > now
+            }
+        }
+    }
+
     func challengeHeaders(origin: String) -> [String: String] {
         [
             "WWW-Authenticate": "Bearer resource_metadata=\"\(origin)/.well-known/oauth-protected-resource/mcp\", scope=\"\(scope)\"",

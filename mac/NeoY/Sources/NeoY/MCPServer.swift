@@ -780,8 +780,9 @@ public final class MCPServer {
             }
             if path == "/relay/api/events" && !gatewayBrowser {
                 guard method == "GET",
-                      UnifiedGatewayMobileHistory.isMasterOwnerBearer(bearerToken,
-                        masterToken: _snapshotPrivilegedAccessToken) else {
+                      UnifiedGatewayMobileHistory.canReadCanonicalHistory(bearerToken,
+                        masterToken: _snapshotPrivilegedAccessToken,
+                        enrolledMobile: _snapshotOAuthService?.isEnrolledMobileBearer(bearerToken) == true) else {
                     sendHTTP(connection: connection, status: 403, body: nil,
                              extraHeaders: ["Cache-Control": "no-store"])
                     return

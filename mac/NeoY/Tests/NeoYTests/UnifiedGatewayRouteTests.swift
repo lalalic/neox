@@ -150,6 +150,11 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         XCTAssertEqual(UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/events",
             browserAuthorized: true, bearerAuthorized: false)?.path, "/api/events",
             "Existing browser session routing remains available")
+        XCTAssertTrue(UnifiedGatewayMobileHistory.canReadCanonicalHistory("owner-token", masterToken: "owner-token", enrolledMobile: false))
+        XCTAssertTrue(UnifiedGatewayMobileHistory.canReadCanonicalHistory("registered-mobile", masterToken: "owner-token", enrolledMobile: true))
+        XCTAssertFalse(UnifiedGatewayMobileHistory.canReadCanonicalHistory("generic-oauth", masterToken: "owner-token", enrolledMobile: false))
+        XCTAssertFalse(UnifiedGatewayMobileHistory.canReadCanonicalHistory(nil, masterToken: "owner-token", enrolledMobile: true))
+        XCTAssertFalse(UnifiedGatewayMobileHistory.canReadCanonicalHistory("", masterToken: "owner-token", enrolledMobile: true))
         XCTAssertTrue(UnifiedGatewayMobileHistory.isMasterOwnerBearer("owner-token", masterToken: "owner-token"))
         XCTAssertFalse(UnifiedGatewayMobileHistory.isMasterOwnerBearer("oauth-token", masterToken: "owner-token"))
         XCTAssertFalse(UnifiedGatewayMobileHistory.isMasterOwnerBearer(nil, masterToken: "owner-token"))

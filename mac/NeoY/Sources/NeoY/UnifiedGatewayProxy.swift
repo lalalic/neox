@@ -107,6 +107,12 @@ enum UnifiedGatewayMobileHistory {
         return bearer == masterToken
     }
 
+    static func canReadCanonicalHistory(_ bearer: String?, masterToken: String?,
+                                        enrolledMobile: Bool) -> Bool {
+        isMasterOwnerBearer(bearer, masterToken: masterToken) ||
+            (bearer?.isEmpty == false && enrolledMobile)
+    }
+
     static func matchesJob(_ response: [String: Any], job: String, repository: String) -> Bool {
         response["id"] as? String == job && response["repository"] as? String == repository
     }

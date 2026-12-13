@@ -991,6 +991,9 @@ final class NeoYOAuthTests: XCTestCase {
         let mobileClient=try register("Neo Mobile registered device: "+deviceID)
         let mobile=try enroll(mobileClient)
         XCTAssertTrue(service.isRegisteredMobileBearer(mobile["access_token"] as? String,deviceID:deviceID))
+        XCTAssertTrue(service.isEnrolledMobileBearer(mobile["access_token"] as? String))
+        XCTAssertFalse(service.isEnrolledMobileBearer(otherAccess), "Registered node grant is not a mobile grant")
+        XCTAssertFalse(service.isEnrolledMobileBearer(secret), "Owner consent is not an enrolled mobile grant")
         XCTAssertFalse(service.isRegisteredMobileBearer(mobile["access_token"] as? String,deviceID:UUID().uuidString))
         XCTAssertTrue(NeoYMobileDeviceNotifications.allowed(path:NeoYMobileDeviceNotifications.registration,isLocal:false,headers:[:],
             masterAccessCode:secret,registeredMobileBearer:true))
