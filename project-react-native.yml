@@ -9,6 +9,9 @@ targets:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEO_RN_PILOT"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Override stale CocoaPods hermes-engine podspec paths from removed worktrees.
+        # The opt-in RN target must bind hermesc to its own installed node_modules.
+        HERMES_CLI_PATH: "$(PROJECT_DIR)/mobile/node_modules/hermes-compiler/hermesc/osx-bin/hermesc"
     postCompileScripts:
       - name: Bundle Neo React Native
         script: |
