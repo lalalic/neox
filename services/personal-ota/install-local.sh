@@ -28,9 +28,29 @@ cat > "$file" <<PLIST
 </dict></plist>
 PLIST
 chmod 600 "$file"
-launchctl bootout "gui/$(id -u)/com.neo.personal-ota" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$(id -u)" "$file"
-launchctl enable "gui/$(id -u)/com.neo.personal-ota"
+plutil -lint "$file" >/dev/null
+domain="gui/$(id -u)"
+service="$domain/com.neo.personal-ota"
+launchctl bootout "$service" >/dev/null 2>&1 || true
+# macOS launchd can briefly return error 5 while bootout finishes. Do not
+# leave the OTA tunnel with a dead backend after a normal re-deploy.
+started=0
+for attempt in 1 2 3 4 5; do
+  if launchctl bootstrap "$domain" "$file" >/dev/null 2>&1; then
+    started=1
+    break
+  fi
+  if launchctl print "$service" >/dev/null 2>&1; then
+    started=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$started" -ne 1 ]]; then
+  echo "Neo Personal OTA launchd bootstrap failed after retries" >&2
+  exit 1
+fi
+launchctl enable "$service"
 for i in $(seq 1 20); do
   if curl -fsS --max-time 2 http://127.0.0.1:8778/ota/v1/health | grep -q 'neo-personal'; then
     echo "NEO_PERSONAL_OTA_LAUNCHD_READY on localhost:8778"
