@@ -127,7 +127,7 @@ final class ChatGatewayStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-neo-chat-rich-fixture") {
             let hash = String(repeating: "a", count: 64)
             let sample = """
-# RN Markdown Heading
+            # RN Markdown Heading
 
             **Summary**: Orchestrator uses native Codex turns and delivers through SSE + ACK.
 
