@@ -102,64 +102,86 @@ struct MarkcutReviewInboxView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let syncError = reviewPush.syncError {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label(syncError, systemImage: reviewPush.syncErrorIcon)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier("markcutReviewSyncError")
-                            Button("Retry review sync") {
-                                Task { await reviewPush.syncPending() }
+        Group {
+            if requestedPreviewID != nil {
+                // A request from React Review already identifies exactly one
+                // native revision. Never render the Swift Inbox underneath it:
+                // that extra List used to appear as a second popup before the
+                // requested review sheet was presented.
+                if let selectedGroup {
+                    reviewSheet(selectedGroup)
+                        .accessibilityIdentifier("markcutReviewDirectPreview")
+                } else {
+                    VStack(spacing: 16) {
+                        ProgressView("Opening review…")
+                            .accessibilityIdentifier("markcutReviewDirectLoading")
+                        Button("Close") { dismiss() }
+                            .accessibilityIdentifier("markcutReviewDirectCancel")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                NavigationStack {
+                    List {
+                        if let syncError = reviewPush.syncError {
+                            Section {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(syncError, systemImage: reviewPush.syncErrorIcon)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("markcutReviewSyncError")
+                                    Button("Retry review sync") {
+                                        Task { await reviewPush.syncPending() }
+                                    }
+                                    .accessibilityIdentifier("markcutReviewSyncRetry")
+                                }
                             }
-                            .accessibilityIdentifier("markcutReviewSyncRetry")
+                        }
+                        ForEach(groups) { group in
+                            Button { open(group) } label: { ReviewGroupRow(group: group, subtitle: reviewSubtitle(for: group)) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("markcutReviewGroup")
+                                .appCopilotAction(
+                                    id: "neox.review.group.\(group.id)",
+                                    label: "Open \(group.title)",
+                                    isVisible: isPilotActive && selectedGroup == nil
+                                ) { open(group) }
+                            .listRowInsets(EdgeInsets())
+                            .swipeActions {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    removeGroup(group)
+                                }
+                                .accessibilityIdentifier("markcutReviewRemoveGroup")
+                                .disabled(queuedFeedback(in: group))
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .refreshable {
+                        await reviewPush.syncPending()
+                        await refreshJobTitles()
+                        openRequestedPreviewIfAvailable()
+                    }
+                    .toolbar(.hidden, for: .navigationBar)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if !asTab {
+                            HStack {
+                                Button { dismiss() } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel("Close")
+                                .accessibilityIdentifier("markcutReviewInboxClose")
+                                Spacer()
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 8)
+                            .background(Color(uiColor: .systemBackground))
                         }
                     }
                 }
-                ForEach(groups) { group in
-                    Button { open(group) } label: { ReviewGroupRow(group: group, subtitle: reviewSubtitle(for: group)) }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("markcutReviewGroup")
-                        .appCopilotAction(
-                            id: "neox.review.group.\(group.id)",
-                            label: "Open \(group.title)",
-                            isVisible: isPilotActive && selectedGroup == nil
-                        ) { open(group) }
-                    .listRowInsets(EdgeInsets())
-                    .swipeActions {
-                        Button("Remove", systemImage: "trash", role: .destructive) {
-                            removeGroup(group)
-                        }
-                        .accessibilityIdentifier("markcutReviewRemoveGroup")
-                        .disabled(queuedFeedback(in: group))
-                    }
-                }
             }
-            .listStyle(.plain)
-            .refreshable {
-                await reviewPush.syncPending()
-                await refreshJobTitles()
-                openRequestedPreviewIfAvailable()
-            }
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !asTab {
-                    HStack {
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Close")
-                        .accessibilityIdentifier("markcutReviewInboxClose")
-                        Spacer()
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 8)
-                    .background(Color(uiColor: .systemBackground))
-                }
-            }
-            .task(id: inbox.feedbackQueue.count) {
+        }
+        .task(id: inbox.feedbackQueue.count) {
                 // Do not block an already-tapped notification behind Master sync.
                 // A slow network can otherwise leave the target revision unselected.
                 #if DEBUG
@@ -199,27 +221,21 @@ struct MarkcutReviewInboxView: View {
                     openRequestedPreviewIfAvailable()
                 }
             }
-            .sheet(item: $selectedGroup, onDismiss: {
-                clearSelection()
-                // The RN detail owns this one-off protected preview. Closing
-                // the inner review sheet must also dismiss its native host,
-                // otherwise a full-screen inbox overlays the RN back button.
-                if dismissAfterRequestedPreview && requestedPreviewID != nil {
-                    dismiss()
-                }
-            }) { group in
-                reviewSheet(group)
-            }
-            .onChange(of: inbox.requests, initial: true) { _, _ in
-                openRequestedPreviewIfAvailable()
-            }
-            .onChange(of: requestedPreviewID) { _, _ in
-                openRequestedPreviewIfAvailable()
-            }
-            .onChange(of: reviewPush.tappedRequestID) { _, _ in
-                openRequestedPreviewIfAvailable()
-            }
+        // Only the user-visible native Inbox pushes a review sheet. A direct
+        // request renders reviewSheet in the root above, with no nested popup.
+        .sheet(item: requestedPreviewID == nil ? $selectedGroup : .constant(nil),
+               onDismiss: clearSelection) { group in
+            reviewSheet(group)
         }
+        .onChange(of: inbox.requests, initial: true) { _, _ in
+                openRequestedPreviewIfAvailable()
+            }
+        .onChange(of: requestedPreviewID) { _, _ in
+                openRequestedPreviewIfAvailable()
+            }
+        .onChange(of: reviewPush.tappedRequestID) { _, _ in
+                openRequestedPreviewIfAvailable()
+            }
     }
 
     private func queuedFeedback(in group: MarkcutReviewGroup) -> Bool {
@@ -315,7 +331,16 @@ struct MarkcutReviewInboxView: View {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 HStack(spacing: 8) {
-                    Button { selectedGroup = nil } label: {
+                    Button {
+                        if requestedPreviewID != nil && dismissAfterRequestedPreview {
+                            // The review itself is the full-screen destination;
+                            // closing it returns to the RN Review list.
+                            clearSelection()
+                            dismiss()
+                        } else {
+                            selectedGroup = nil
+                        }
+                    } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Close")

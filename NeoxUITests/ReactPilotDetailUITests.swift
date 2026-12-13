@@ -70,6 +70,11 @@ final class ReactPilotDetailUITests: XCTestCase {
         let nativeClose = app.buttons["markcutReviewPreviewClose"]
         XCTAssertTrue(nativeClose.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["markcutReviewReturn"].exists)
+        // Direct requests must not construct a second full-screen Swift Inbox.
+        XCTAssertTrue(app.otherElements["markcutReviewDirectPreview"].exists ||
+                      app.navigationBars["markcutReviewDirectPreview"].exists,
+                      "The native review itself must be the requested destination")
+        XCTAssertFalse(app.buttons["markcutReviewInboxClose"].exists)
         nativeClose.tap()
         let interactable = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "hittable == true"), object: row)
