@@ -1,1 +1,1 @@
-export const revision = 'neo-personal-embedded-0';
+export const revision = 'neo-personal-ota-v1';
