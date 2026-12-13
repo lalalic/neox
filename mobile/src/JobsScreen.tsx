@@ -1,10 +1,7 @@
 import React, {useMemo, useRef, useState, useEffect} from 'react';
-import * as Updates from 'expo-updates';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import {ActivityIndicator, Animated, FlatList, NativeModules, PanResponder, PlatformColor, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {identity, visibleActivity, visibleJobs, rowActions, statusPresentation, activityView, jobBridgePayload, type JobRow, type JobBridgeAction, type Job, type JobActivityEvent, type JobActivitySnapshot} from './jobs';
-import {revision} from './revision';
-import {useSignedUpdate} from './connector/useSignedUpdate';
 
 const colors = {
   bg: PlatformColor('systemBackground'), text: PlatformColor('label'),
@@ -18,7 +15,7 @@ const actionConfig = {
   pause:{title:'Pause',symbol:'pause.circle',tint:colors.orange},
   recover:{title:'Recover',symbol:'play.circle',tint:colors.green},
 } as const;
-type Props = {session:string; jobs:JobRow[]; selectedJob?:JobActivitySnapshot|null; total:number; hasMore:boolean; loading:boolean; loadingMore:boolean; loadError:string; reduceMotion:boolean; qa:boolean};
+type Props = {session:string; jobs:JobRow[]; selectedJob?:JobActivitySnapshot|null; total:number; hasMore:boolean; loading:boolean; loadingMore:boolean; loadError:string; reduceMotion:boolean};
 type Dispatch = (action:JobBridgeAction, job?:Job) => void;
 
 function Icon({name,size=20,tint=colors.secondary}: {name:string;size?:number;tint?:typeof colors.secondary}) {
@@ -152,7 +149,7 @@ function RetryActivity({dispatch,job}:{dispatch:Dispatch;job:Job}) {
 function Meta({label,value}:{label:string;value:string}) {
   return <View style={styles.metaRow}><Text style={styles.caption}>{label}</Text><Text style={styles.metaValue}>{value}</Text></View>;
 }
-export function JobsScreen({session='',jobs=[],selectedJob:bridgeSnapshot=null,total=0,hasMore=false,loading=false,loadingMore=false,loadError='',reduceMotion=false,qa=false}:Partial<Props>) {
+export function JobsScreen({session='',jobs=[],selectedJob:bridgeSnapshot=null,total=0,hasMore=false,loading=false,loadingMore=false,loadError='',reduceMotion=false}:Partial<Props>) {
   const [opened,setOpened]=useState<string|null>(null);
   const [bridgeMissing,setBridgeMissing]=useState(false);
   const rows=useMemo(()=>visibleJobs(jobs,'all','') as JobRow[],[jobs]);
@@ -208,18 +205,6 @@ export function JobsScreen({session='',jobs=[],selectedJob:bridgeSnapshot=null,t
         <Text style={styles.caption}>{loadingMore?'Loading 20 more Jobs':rows.length+' / '+total+' · Swipe up for 20 more'}</Text>
       </View>:undefined}
       renderItem={({item})=><Row job={item} opened={opened===identity(item)} open={()=>setOpened(identity(item))} close={()=>setOpened(null)} dispatch={dispatch} reduceMotion={reduceMotion}/>}/>
-    {qa?<QAUpdateFooter fallback={()=>dispatch('fallback')}/>:null}
-  </View>;
-}
-function QAUpdateFooter({fallback}:{fallback:()=>void}) {
-  const update=useSignedUpdate();
-  return <View style={styles.qa}>
-    <Text testID="neoReactRevision" style={styles.caption}>UI {revision} · {!Updates.isEnabled?'disabled':Updates.isEmbeddedLaunch?'embedded':'downloaded'} · {Updates.runtimeVersion??'disabled'}</Text>
-    <Pressable testID="neoReactCheckUpdate" accessibilityRole="button" disabled={!update.canCheck} onPress={()=>{void update.check();}}>
-      <Text style={styles.link}>{update.busy?'Checking…':'Check for UI update'}</Text>
-    </Pressable>
-    {!!update.message&&<Text testID="neoReactUpdateStatus" style={styles.caption}>{update.message}</Text>}
-    <Pressable testID="neoReactNativeFallback" accessibilityRole="button" onPress={fallback}><Text style={styles.link}>Native comparison</Text></Pressable>
   </View>;
 }
 const styles=StyleSheet.create({
@@ -247,5 +232,4 @@ const styles=StyleSheet.create({
   eventRow:{flexDirection:'row',alignItems:'flex-start',gap:10,paddingHorizontal:16,paddingVertical:10,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:colors.line},
   eventIcon:{width:18,paddingTop:2,alignItems:'center'},eventText:{flex:1,gap:5},eventDescription:{fontSize:15,color:colors.text,lineHeight:20},
   eventMetadata:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},eventSpacer:{flex:1},
-  qa:{padding:8,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.line}
 });
