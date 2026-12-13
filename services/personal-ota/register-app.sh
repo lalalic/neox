@@ -1,20 +1,46 @@
 #!/usr/bin/env bash
-# Neo Personal owner-local registration; works for any Expo-supported app.
+# Neo Personal: every registered Expo-compatible app gets a separate trusted
+# code-signing certificate and owner-only publisher identity.
 set -euo pipefail
 umask 077
+if [[ "$#" -ne 1 ]]; then echo "Usage: register-app.sh <app-id>" >&2; exit 2; fi
 app="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
 if ! [[ "$app" =~ ^[a-z][a-z0-9-]{1,62}$ ]]; then echo "Invalid App ID" >&2; exit 2; fi
-dir="$HOME/.neo/secrets/personal-ota/apps/$app"
-if [[ -e "$dir/key.pem" || -e "$dir/cert.pem" || -e "$dir/publisher-token" ]]; then
-  echo "App already registered; refusing to rotate signing identity: $app" >&2
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+generator="$repo/mobile/node_modules/.bin/expo-updates"
+if [[ ! -x "$generator" ]]; then
+  echo "Expo signing-certificate generator is missing. Install Neo Mobile Node dependencies first." >&2
+  exit 4
+fi
+apps="$HOME/.neo/secrets/personal-ota/apps"
+dir="$apps/$app"
+mkdir -p "$apps"
+chmod 700 "$apps"
+if [[ -e "$dir" ]]; then
+  echo "App already registered; refusing to rotate its signing identity: $app" >&2
   exit 3
 fi
-mkdir -p "$dir"
-chmod 700 "$dir"
-openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 825 \
-  -subj "/CN=Neo Personal OTA $app" -keyout "$dir/key.pem" -out "$dir/cert.pem" > /dev/null 2>&1
-openssl rand -hex 32 > "$dir/publisher-token"
-chmod 600 "$dir/key.pem" "$dir/cert.pem" "$dir/publisher-token"
+stage="$(mktemp -d "$apps/.register-$app.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$stage/keys" "$stage/certs"
+"$generator" codesigning:generate \
+  --key-output-directory "$stage/keys" \
+  --certificate-output-directory "$stage/certs" \
+  --certificate-validity-duration-years 2 \
+  --certificate-common-name "Neo Personal OTA $app" > /dev/null
+mv "$stage/keys/private-key.pem" "$stage/key.pem"
+mv "$stage/certs/certificate.pem" "$stage/cert.pem"
+openssl rand -hex 32 > "$stage/publisher-token"
+usage="$(openssl x509 -in "$stage/cert.pem" -noout -text)"
+if ! grep -q 'Digital Signature' <<< "$usage" || ! grep -q 'Code Signing' <<< "$usage"; then
+  echo "Expo certificate lacks required digitalSignature or codeSigning EKU" >&2
+  exit 5
+fi
+openssl x509 -in "$stage/cert.pem" -checkend 86400 -noout >/dev/null
+chmod 600 "$stage/key.pem" "$stage/cert.pem" "$stage/publisher-token"
+rm -rf "$stage/keys" "$stage/certs"
+mv "$stage" "$dir"
+trap - EXIT
 echo "NEO_PERSONAL_OTA_APP_REGISTERED $app"
 echo "Update URL: https://my.neo.qili2.com/ota/v1/apps/$app/manifest"
-echo "Private signing key and publisher token stored under ~/.neo/secrets/personal-ota/apps/$app; never copy into App or Git."
+echo "Owner-only signing key and publisher token: ~/.neo/secrets/personal-ota/apps/$app"

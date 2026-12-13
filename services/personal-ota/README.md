@@ -15,3 +15,11 @@ Run services/personal-ota/install-local.sh on Neo Master to install the launchd 
 Neo.app watches the owner-managed ingress and reloads on valid edits.
 
 For Neo Mobile, cd mobile && npm run ota:publish:staging exports the JS/Hermes bundle, signs locally, posts via HTTPS and verifies the signed manifest plus asset hashes. npm run ota:prepare:staging prepares but does not publish. For any other Expo app use mobile/ota/publish-personal.mjs with that App ID, runtime, channel, exported Expo metadata and its own signing certificate/token. Native Swift, entitlements and bridge changes still require a native App release.
+
+
+Certificate registration uses Expo's official code-signing generator, not a bare
+self-signed TLS certificate. Every app's X.509 certificate must have Key Usage
+Digital Signature and Extended Key Usage Code Signing. Do not rotate a
+production key in place: native clients pin the certificate; use a distinct
+runtimeVersion, publish a compatible release and install an updated native
+build for a certificate rotation. Never commit private keys.
