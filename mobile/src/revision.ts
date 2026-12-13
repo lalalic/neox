@@ -1,1 +1,1 @@
-export const revision = 'pairing-v1';
+export const revision = 'neo-personal-embedded-0';
