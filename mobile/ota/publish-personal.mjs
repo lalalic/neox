@@ -1,6 +1,6 @@
 import {createHash,createSign,createVerify,randomUUID,X509Certificate} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
-import {dirname,resolve,relative,extname,join} from 'node:path';
+import {readFileSync,writeFileSync,mkdirSync,realpathSync,statSync} from 'node:fs';
+import {dirname,resolve,relative,extname,join,isAbsolute,sep} from 'node:path';
 
 const appPath=app=>'/ota/v1/apps/'+app;
 const manifestPath=app=>appPath(app)+'/manifest';
@@ -14,16 +14,33 @@ const json=(value)=>JSON.stringify(value);
 function argErr(){throw Error('Usage: prepare DIST RELEASE_JSON HTTPS_ORIGIN KEY_PEM RUNTIME CHANNEL APP | publish RELEASE_JSON HTTPS_ORIGIN TOKEN_FILE APP | verify RELEASE_JSON HTTPS_ORIGIN X509_CERT APP | rollback HTTPS_ORIGIN RUNTIME CHANNEL RELEASE_ID TOKEN_FILE APP [X509_CERT]');}
 function originFrom(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Expected root HTTPS origin, with no path, query or userinfo');return u.origin;}
 function safeFile(root,file){
- if(typeof file!=='string'||!file)throw Error('Invalid asset file name');
- const rootAbs=resolve(root), full=resolve(root,file);
- if(!relative(rootAbs,full)||relative(rootAbs,full).startsWith('..')||relative(rootAbs,full).startsWith('/')||full===rootAbs)throw Error('Asset path escapes export directory');
- const bytes=readFileSync(full);
- if(!bytes.length||bytes.length>6*1024*1024)throw Error('Invalid or oversized asset');
- return bytes;
+ if(typeof file!=='string'||!file.trim()||isAbsolute(file)||/[\\:\x00-\x1f]/.test(file)||
+    file.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('Invalid asset file name');
+ const full=realpathSync(join(root,file)),rel=relative(root,full);
+ if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Asset path escapes export directory');
+ const info=statSync(full);
+ if(!info.isFile()||!info.size||info.size>6*1024*1024)throw Error('Invalid or oversized asset');
+ return readFileSync(full);
 }
-function fileType(file){
- const e=extname(file).toLowerCase();
- return {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.otf':'font/otf','.woff':'font/woff','.woff2':'font/woff2','.hbc':'application/javascript','.js':'application/javascript','.json':'application/json'}[e]??'application/octet-stream';
+function assetInfo(raw){
+ // Expo SDK 58 exports extensionless Metro filenames and a separate ext.
+ // Keep the legacy string form for earlier export tooling.
+ const file=typeof raw==='string'?raw:raw?.path;
+ if(typeof file!=='string')throw Error('Unsupported Expo metadata asset format');
+ const suffix=extname(file).toLowerCase();
+ if(suffix&&!/^\.[a-z0-9]{1,16}$/.test(suffix))throw Error('Invalid asset suffix');
+ if(typeof raw==='string')return {file,ext:suffix};
+ if(typeof raw.ext!=='string'||!/^\.?[a-zA-Z0-9]{1,16}$/.test(raw.ext))throw Error('Invalid asset extension');
+ const ext='.'+raw.ext.replace(/^\./,'').toLowerCase();
+ if(suffix&&suffix!==ext)throw Error('Conflicting asset extension');
+ return {file,ext};
+}
+function fileType(ext){
+ return {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
+  '.gif':'image/gif','.avif':'image/avif','.svg':'image/svg+xml','.ttf':'font/ttf','.otf':'font/otf',
+  '.woff':'font/woff','.woff2':'font/woff2','.mp3':'audio/mpeg','.m4a':'audio/mp4','.wav':'audio/wav',
+  '.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm','.hbc':'application/javascript',
+  '.js':'application/javascript','.json':'application/json'}[ext]??'application/octet-stream';
 }
 function signedCheck(payload,sig,cert){
  const publicKey=new X509Certificate(readFileSync(cert)).publicKey;
@@ -66,22 +83,27 @@ if(task==='prepare'){
  if(!validApp(app))throw Error('Invalid app ID');
  const origin=originFrom(url);
  if(!validApp(app)||!runtimes.test(runtime)||!channels.has(channel))throw Error('Invalid runtime/channel');
- const metadata=JSON.parse(readFileSync(join(dist,'metadata.json'),'utf8')).fileMetadata?.ios;
- if(!metadata?.bundle||!Array.isArray(metadata.assets))throw Error('Expo iOS metadata missing');
+ const root=realpathSync(dist);
+ const metadata=JSON.parse(safeFile(root,'metadata.json').toString('utf8')).fileMetadata?.ios;
+ if(typeof metadata?.bundle!=='string'||!Array.isArray(metadata.assets))throw Error('Expo iOS metadata missing');
  const all=[metadata.bundle,...metadata.assets];
  if(all.length>512)throw Error('Too many assets');
- const assets=[], declared=[],seen=new Set();
- for(const f of all){
-  // Expo metadata fileMetadata.ios.assets contains relative asset paths.
-  if(typeof f!=='string')throw Error('Unsupported Expo metadata asset format');
-  const bytes=safeFile(dist,f);
-  const hash=digest(bytes),key=b64url(hash);
-  if(seen.has(key))continue;
-  seen.add(key);
-  const entry={hash:key,key,contentType:fileType(f),url:origin+assetPath(app)+key};
-  if(f!==metadata.bundle && extname(f))entry.fileExtension=extname(f).toLowerCase();
+ const assets=[],declared=[],seen=new Set();
+ let dataSize=0;
+ for(const [index,raw] of all.entries()){
+  const {file,ext}=assetInfo(raw),bytes=safeFile(root,file),hash=b64url(digest(bytes));
+  if(seen.has(hash))continue;
+  seen.add(hash);
+  if(seen.size>256)throw Error('Too many unique assets for Neo Personal');
+  // iOS resolves Metro's asset key separately from the signed SHA-256 digest.
+  const key=index===0?hash:createHash('md5').update(bytes).digest('hex');
+  const entry={hash,key,contentType:index===0?'application/javascript':fileType(ext),url:origin+assetPath(app)+hash};
+  if(index!==0)entry.fileExtension=ext;
   declared.push(entry);
-  assets.push({hash:entry.hash,data:bytes.toString('base64')});
+  const data=bytes.toString('base64');
+  dataSize+=data.length;
+  if(dataSize>12*1024*1024)throw Error('OTA body exceeds Neo Personal limit');
+  assets.push({hash,data});
  }
  if(!declared.length)throw Error('No launch asset');
  const manifest={id:randomUUID(),createdAt:new Date().toISOString(),runtimeVersion:runtime,launchAsset:declared[0],assets:declared.slice(1),metadata:{},extra:{}};
@@ -89,6 +111,7 @@ if(task==='prepare'){
  const signature=createSign('RSA-SHA256').update(payload).end().sign(readFileSync(keyPath),'base64');
  const publish={platform:'ios',runtimeVersion:runtime,channel,payload,signature,assets};
  const output={...publish,releaseId:manifest.id};
+ if(Buffer.byteLength(json(publish))>12*1024*1024)throw Error('OTA body exceeds Neo Personal limit');
  mkdirSync(dirname(resolve(out)),{recursive:true,mode:0o700});
  writeFileSync(out,json(output),{mode:0o600});
  console.log('SIGNED_RELEASE_PREPARED',manifest.id,'assets',assets.length,'bytes',Buffer.byteLength(json(publish)));
