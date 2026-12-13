@@ -7,7 +7,9 @@
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "export:ios": "expo export --platform ios",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "ota:publish:staging": "bash ota/publish-staging.sh",
+    "ota:prepare:staging": "bash ota/publish-staging.sh --prepare-only"
   },
   "dependencies": {
     "expo": "58.1.3",
