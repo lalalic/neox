@@ -711,12 +711,23 @@ struct RelayJobsView: View {
                 #endif
             }
             #if NEO_RN_PILOT
-            .navigationDestination(item: $reactSelectedJob) { job in
-                RelayJobDetailView(job: job, store: store, master: master)
-                    .id("\(job.repository)#\(job.id)")
-            }
             .onReceive(NotificationCenter.default.publisher(for: .init("NeoReactJobsAction"))) { event in
                 handleReactAction(event)
+            }
+            .onChange(of: store.liveRevision) { _, _ in
+                guard let selected = reactSelectedJob else { return }
+                let current = store.currentJob(matching: selected)
+                Task { await store.refreshActivity(for: current, from: master) }
+            }
+            .onChange(of: store.jobs.map { "\($0.repository)#\($0.id):\($0.status):\($0.title):\($0.createdAt):\($0.updatedAt)" }) { _, _ in
+                guard let selected = reactSelectedJob else { return }
+                guard let current = store.jobs.first(where: { $0.id == selected.id && $0.repository == selected.repository }) else {
+                    reactSelectedJob = nil
+                    return
+                }
+                guard current.status != selected.status || current.updatedAt != selected.updatedAt else { return }
+                reactSelectedJob = current
+                Task { await store.refreshActivity(for: current, from: master) }
             }
             .task(id: isActive) {
                 if isActive { reactRuntime.start() }
@@ -766,6 +777,10 @@ struct RelayJobsView: View {
             }
         }
         .task(id: master.endpoint) {
+            #if NEO_RN_PILOT
+            reactSelectedJob = nil
+            reactSession = UUID().uuidString
+            #endif
             // The user may pair/select Neo Master after Jobs was initially
             // created by TabView. Always refresh on a selected Master change.
             #if DEBUG
@@ -908,6 +923,34 @@ struct RelayJobsView: View {
                     "busy": store.isCancelling(job)
                 ] as [String: Any]
             },
+            "selectedJob": reactSelectedJob.map { selected in
+                let job = store.currentJob(matching: selected)
+                let isLoading = store.isActivityLoading(job)
+                let error = store.activityError(for: job) ?? ""
+                let events = store.activity(for: job)?.map { event -> [String: Any] in
+                    let tint = store.activityIconTint(for: event, job: job)
+                    var row: [String: Any] = [
+                        "id": event.id, "title": event.title,
+                        "content": store.activityDescription(for: event, job: job),
+                        "timestamp": RelayTimestamp.activityDisplay(event.date),
+                        "symbol": event.symbol,
+                        "tint": tint == .red ? "red" : (tint == .green ? "green" : "secondary")
+                    ]
+                    if let caption = store.activityTaskCaption(for: event, job: job) { row["taskCaption"] = caption }
+                    return row
+                }
+                var snapshot: [String: Any] = [
+                    "job": [
+                        "id": job.id, "title": job.title, "repository": job.repository,
+                        "status": job.status, "updatedAt": job.updatedAt, "createdAt": job.createdAt,
+                        "creationDisplay": RelayTimestamp.creationDisplay(job.createdAt) ?? "Date unavailable"
+                    ] as [String: Any],
+                    "state": isLoading ? "loading" : (!error.isEmpty ? "error" : (events != nil ? "loaded" : "notRequested")),
+                    "error": error
+                ]
+                if let events { snapshot["events"] = events }
+                return snapshot
+            } as Any? ?? NSNull(),
             "total": store.total, "hasMore": store.hasMore, "loading": store.isLoading || !store.hasLoaded,
             "loadingMore": store.isLoadingMore, "loadError": store.loadError ?? "",
             "reduceMotion": reduceMotion,
@@ -932,15 +975,25 @@ struct RelayJobsView: View {
             return
         default: break
         }
-        guard reactSelectedJob == nil, jelJob == nil, confirmationJob == nil,
-              let id = payload["jobID"] as? String,
-              let repo = payload["repository"] as? String,
-              let job = store.jobs.first(where: { $0.id == id && $0.repository == repo }) else { return }
+        guard let id = payload["jobID"] as? String, !id.isEmpty,
+              let repo = payload["repository"] as? String, !repo.isEmpty else { return }
+        if action == "close", reactSelectedJob.map({ $0.id == id && $0.repository == repo }) == true {
+            reactSelectedJob = nil
+            return
+        }
+        guard let job = store.jobs.first(where: { $0.id == id && $0.repository == repo }) else { return }
         switch action {
-        case "open": reactSelectedJob = job
-        case "jel" where job.canOpenJEL: jelJob = job
-        case "cancel" where store.canCancel(job) && !store.isCancelling(job): confirmationJob = job
-        case "pause", "recover":
+        case "open" where reactSelectedJob == nil && jelJob == nil && confirmationJob == nil:
+            reactSelectedJob = job
+            Task { await store.refreshActivity(for: job, from: master) }
+        case "activityRefresh" where reactSelectedJob.map({ $0.id == id && $0.repository == repo }) == true:
+            Task {
+                let current = store.currentJob(matching: job)
+                await store.refreshActivity(for: current, from: master)
+            }
+        case "jel" where reactSelectedJob == nil && job.canOpenJEL: jelJob = job
+        case "cancel" where reactSelectedJob == nil && store.canCancel(job) && !store.isCancelling(job): confirmationJob = job
+        case "pause", "recover" where reactSelectedJob == nil:
             guard let operation = RelayJobPauseAction(rawValue: action),
                   store.canPerform(operation, on: job), !store.isCancelling(job) else { return }
             Task {
@@ -1124,7 +1177,8 @@ private struct RelayJobDetailView: View {
             await store.refreshActivity(for: job, from: master)
         }
         .onChange(of: store.liveRevision) { _, _ in
-            Task { await store.refreshActivity(for: job, from: master) }
+            let current = store.currentJob(matching: job)
+            Task { await store.refreshActivity(for: current, from: master) }
         }
     }
 }

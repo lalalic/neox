@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {identity,visibleJobs,type Job} from '../src/jobs.ts';
+import {identity,visibleJobs,type Job,selectedJob,activityView,jobBridgePayload,type JobActivitySnapshot} from '../src/jobs.ts';
 const row=(id:string,status:string,updatedAt:string,repository='neo'):Job=>({id,status,updatedAt,repository,title:'Job '+id,createdAt:'2026-11-12'});
 const rows=[row('3','COMPLETED','2026-12-12'),row('1','RUNNING','2026-12-10'),row('2','PAUSED','2026-12-11'),row('4','CANCELLED','2026-12-12'),row('5','UNKNOWN','2026-12-13')];
 test('active first; canceled hidden; durable update ordering',()=>assert.deepEqual(visibleJobs(rows,'all','').map(j=>j.id),['2','1','5','3']));
@@ -20,4 +20,38 @@ test('actions are based on native capability receipts, not guessed from status',
   assert.deepEqual(rowActions({...job,canCancel:true,canPause:true}),['cancel','pause']);
   assert.deepEqual(rowActions({...job,canRecover:true}),['recover']);
   assert.deepEqual(rowActions({...job,canOpenJEL:true}),['jel']);
+});
+
+test('detail selection uses repository and job ID, including colliding IDs',()=>{
+  const first=row('782','RUNNING','2026-12-12','neo');
+  const second=row('782','COMPLETED','2026-12-11','vlog');
+  assert.equal(selectedJob([first,second],'vlog','782'),second);
+  assert.equal(selectedJob([first,second],'stale','782'),undefined);
+  assert.equal(selectedJob([first,second],'neo','missing'),undefined);
+});
+
+test('detail bridge actions carry session and exact job identity',()=>{
+  const job=row('782','RUNNING','','vlog');
+  assert.deepEqual(jobBridgePayload('session-1','open',job),{
+    session:'session-1',action:'open',repository:'vlog',jobID:'782'
+  });
+  assert.deepEqual(jobBridgePayload('session-1','activityRefresh',job),{
+    session:'session-1',action:'activityRefresh',repository:'vlog',jobID:'782'
+  });
+  assert.deepEqual(jobBridgePayload('session-1','refresh'),{
+    session:'session-1',action:'refresh',repository:'',jobID:''
+  });
+});
+
+test('activity empty state requires a completed successful history read',()=>{
+  const job=row('782','RUNNING','','neo');
+  assert.equal(activityView({job,state:'notRequested',error:''}),'loading');
+  assert.equal(activityView({job,state:'loading',error:''}),'loading');
+  assert.equal(activityView({job,state:'error',error:'retry'}),'error');
+  assert.equal(activityView({job,state:'loaded',error:'',events:[]}),'empty');
+  const previous:JobActivitySnapshot={job,state:'error',error:'transient',events:[{
+    id:'evt-1',title:'Task started',content:'Worker started',timestamp:'10:12 AM',taskCaption:'4: Build',symbol:'play.circle',tint:'secondary'
+  }]};
+  assert.equal(activityView(previous),'events');
+  assert.equal(previous.events?.[0].content,'Worker started');
 });

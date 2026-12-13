@@ -1,6 +1,6 @@
 export type Job = {
   id: string; repository: string; title: string; status: string;
-  updatedAt: string; createdAt: string;
+  updatedAt: string; createdAt: string; creationDisplay?: string;
 };
 export type Filter = 'all' | 'active' | 'finished';
 const active = new Set(['PLANNING','QUEUED','DRAFT','ACTIVE','IDLE','WAITING','RUNNING','REVIEWING','MERGE_PENDING','PAUSED','AWAITING_DECISION','BLOCKED']);
@@ -23,10 +23,35 @@ export function visibleJobs(jobs: readonly Job[], filter: Filter, query: string)
 }
 
 export type JobAction = 'open' | 'jel' | 'cancel' | 'pause' | 'recover';
+export type JobBridgeAction = JobAction|'refresh'|'more'|'fallback'|'close'|'activityRefresh';
+export function jobBridgePayload(session:string, action:JobBridgeAction, job?:Pick<Job,'repository'|'id'>) {
+  return {session,action,repository:job?.repository??'',jobID:job?.id??''};
+}
 export type JobRow = Job & {
   creationDisplay: string; canCancel: boolean; canPause: boolean;
   canRecover: boolean; canOpenJEL: boolean; busy: boolean;
 };
+
+export type JobActivityEvent = {
+  id: string; title: string; content: string; timestamp: string;
+  taskCaption?: string; symbol: string; tint: 'secondary'|'red'|'green';
+};
+export type JobActivityState = 'notRequested'|'loading'|'loaded'|'error';
+export type JobActivitySnapshot = {
+  job: Job; state: JobActivityState; error: string; events?: JobActivityEvent[];
+};
+
+/** Select only the current repository + job pair; Relay IDs can collide across repositories. */
+export function selectedJob(jobs: readonly Job[], repository: string, id: string): Job | undefined {
+  return jobs.find(job => job.repository === repository && job.id === id);
+}
+
+/** A nil event list means no successful history read has completed. */
+export function activityView(snapshot: JobActivitySnapshot): 'loading'|'error'|'empty'|'events' {
+  if (snapshot.events !== undefined) return snapshot.events.length ? 'events' : 'empty';
+  if (snapshot.state === 'loading' || snapshot.state === 'notRequested') return 'loading';
+  return 'error';
+}
 export function rowActions(job: JobRow): JobAction[] {
   return [
     ...(job.canOpenJEL ? ['jel' as const] : []),
