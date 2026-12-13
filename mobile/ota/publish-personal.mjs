@@ -55,7 +55,7 @@ async function verify(release,origin,cert,app){
   const assetResp=await fetch(u,{signal:AbortSignal.timeout(20000)});
   if(assetResp.status!==200)throw Error('Asset readback HTTP '+assetResp.status);
   const bytes=Buffer.from(await assetResp.arrayBuffer());
-  if(digest(bytes).toString('base64')!==asset.hash)throw Error('Asset integrity check failed');
+  if(digest(bytes).toString('base64url')!==asset.hash)throw Error('Asset integrity check failed');
  }
  console.log('SIGNED_HTTPS_OTA_READBACK_OK',manifest.id,release.channel,release.runtimeVersion);
 }
@@ -78,7 +78,8 @@ if(task==='prepare'){
   const hash=digest(bytes),key=b64url(hash);
   if(seen.has(key))continue;
   seen.add(key);
-  const entry={hash:hash.toString('base64'),key,contentType:fileType(f),url:origin+assetPath(app)+key};
+  const entry={hash:key,key,contentType:fileType(f),url:origin+assetPath(app)+key};
+  if(f!==metadata.bundle && extname(f))entry.fileExtension=extname(f).toLowerCase();
   declared.push(entry);
   assets.push({hash:entry.hash,data:bytes.toString('base64')});
  }

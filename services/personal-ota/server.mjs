@@ -57,9 +57,10 @@ function validateManifest(manifest,app,runtime,origin,assets) {
   for(const entry of targets){
     if(!entry||typeof entry.url!=='string'||typeof entry.hash!=='string'||
        typeof entry.contentType!=='string'||entry.contentType.length>120)throw Error('invalid_manifest_asset');
-    const hash=Buffer.from(entry.hash,'base64');
-    if(hash.length!==32||hash.toString('base64')!==entry.hash)throw Error('invalid_asset_hash');
-    const short=hash.toString('base64url');
+    if(!ASSET_RE.test(entry.hash))throw Error('invalid_asset_hash');
+    const hash=Buffer.from(entry.hash,'base64url');
+    if(hash.length!==32||hash.toString('base64url')!==entry.hash)throw Error('invalid_asset_hash');
+    const short=entry.hash;
     if(entry.url!==origin+assetPath(app,short)||!ASSET_RE.test(short))throw Error('invalid_asset_url');
   }
   return created;
@@ -114,7 +115,13 @@ export function createOTAHandler({dataRoot=join(homedir(),'.neo/data/personal-ot
         let bytes;
         try{bytes=await readFile(join(storage,'assets',hash));}catch{return fail(res,404,'asset_not_found');}
         if(bytes.length>MAX_ASSET||sha(bytes).toString('base64url')!==hash)return fail(res,503,'asset_integrity_failure');
-        return response(res,200,req.method==='HEAD'?null:bytes,'application/octet-stream',{
+        let type='application/octet-stream';
+        try {
+          const metadata=JSON.parse(await readFile(join(storage,'assets',hash+'.metadata.json'),'utf8'));
+          if(typeof metadata.contentType==='string' && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(metadata.contentType))
+            type=metadata.contentType;
+        }catch{}
+        return response(res,200,req.method==='HEAD'?null:bytes,type,{
           'cache-control':'public, max-age=31536000, immutable',
           'content-length':String(bytes.length),'etag':'"'+hash+'"'
         });
@@ -135,6 +142,7 @@ export function createOTAHandler({dataRoot=join(homedir(),'.neo/data/personal-ot
            !(await verifySignature(payload,release.signature,app,secretsRoot)))return fail(res,503,'invalid_release');
         return response(res,200,Buffer.from(payload),'application/expo+json; charset=utf-8',{
           'expo-protocol-version':'1','expo-sfv-version':'0',
+          'expo-manifest-filters':'','expo-server-defined-headers':'',
           'expo-signature':'sig="'+release.signature+'", keyid="main", alg="rsa-v1_5-sha256"'
         });
       }
@@ -166,8 +174,8 @@ export function createOTAHandler({dataRoot=join(homedir(),'.neo/data/personal-ot
               if(typeof a?.data!=='string'||typeof a.hash!=='string'||a.hash!==declared.hash)return fail(res,400,'invalid_asset_declaration');
               const bytes=Buffer.from(a.data,'base64');
               if(!bytes.length||bytes.length>MAX_ASSET||bytes.toString('base64')!==a.data||
-                 sha(bytes).toString('base64')!==a.hash)return fail(res,400,'asset_hash_mismatch');
-              buffers.push({hash:sha(bytes).toString('base64url'),bytes});
+                 sha(bytes).toString('base64url')!==a.hash)return fail(res,400,'asset_hash_mismatch');
+              buffers.push({hash:sha(bytes).toString('base64url'),bytes,contentType:declared.contentType});
             }
             // Protect the release pointer against accidental downgrades.
             let previous=null;
@@ -180,6 +188,8 @@ export function createOTAHandler({dataRoot=join(homedir(),'.neo/data/personal-ot
             for(const item of buffers){
               const file=join(storage,'assets',item.hash);
               if(!existsSync(file))await atomic(file,item.bytes);
+              const typeFile=join(storage,'assets',item.hash+'.metadata.json');
+              if(!existsSync(typeFile))await atomic(typeFile,json({contentType:item.contentType}));
             }
             await atomic(join(base,'releases',manifest.id+'.json'),json({
               platform:'ios',channel,runtimeVersion:runtime,payload,signature:sig

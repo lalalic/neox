@@ -12,7 +12,7 @@ const origin='https://my.neo.qili2.com';
 const base=app=>'/ota/v1/apps/'+app;
 const makeAsset=(app,bytes)=>{
  const dig=h(bytes);
- return {hash:dig.toString('base64'),url:origin+base(app)+'/assets/'+dig.toString('base64url'),contentType:'application/javascript'};
+ return {hash:dig.toString('base64url'),key:dig.toString('base64url'),url:origin+base(app)+'/assets/'+dig.toString('base64url'),contentType:'application/javascript'};
 };
 test('Neo Personal signed OTA isolates apps, runtimes, channels, token and rollback',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'neo-personal-ota-'));
@@ -70,7 +70,7 @@ test('Neo Personal signed OTA isolates apps, runtimes, channels, token and rollb
  const asset=(await JSON.parse(one.payload)).launchAsset;
  const got=await get(new URL(asset.url).pathname);
  assert.equal(got.status,200);
- assert.equal(h(Buffer.from(await got.arrayBuffer())).toString('base64'),asset.hash);
+ assert.equal(h(Buffer.from(await got.arrayBuffer())).toString('base64url'),asset.hash);
  assert.equal((await get(new URL(asset.url).pathname,{method:'HEAD'})).status,200);
  const second=envelope('neo-mobile',new Date(Date.now()+1000),'neo-mobile-native-6','staging','console.log("version 2")');
  assert.equal((await publish('neo-mobile',second)).status,201);
