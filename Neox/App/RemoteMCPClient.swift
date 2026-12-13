@@ -150,7 +150,7 @@ final class RemoteMCPClient: ObservableObject {
         savedMacs = urls.map { SavedMac(url: $0) }
         if !endpoint.isEmpty {
             let account = Self.credentialAccount(for: endpoint)
-            if Self.readSecret(account: account) == nil,
+            if persistSelection, Self.readSecret(account: account) == nil,
                let old = Self.readSecret(account: legacyCredentialKey) {
                 if (try? Self.saveSecret(old, account: account)) != nil {
                     Self.deleteSecret(account: legacyCredentialKey)
