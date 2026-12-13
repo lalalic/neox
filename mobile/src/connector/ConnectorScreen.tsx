@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {ConnectorSettingsScreen,connectorSettingsPages,type ConnectorSettingsPage} from './ConnectorSettingsScreen';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import {PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
@@ -78,6 +79,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
   const [requestsExpanded, setRequestsExpanded] = useState(false);
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [shortcutsExpanded, setShortcutsExpanded] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<ConnectorSettingsPage|null>(null);
   const {preferredMaster, nearbyBridges, credentialState, captureTour} = props;
   const [now, setNow] = useState(Date.now());
   const sectionKeys = connectorSectionKeys();
@@ -108,6 +110,13 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     else dispatch('selectMaster', {masterName: name, openRemoteSetup: true});
   }
 
+  if (settingsPage) return <ConnectorSettingsScreen page={settingsPage}
+    onBack={()=>setSettingsPage(null)}
+    master={preferredMaster?.name??''}
+    authenticated={credentialState.authenticated}
+    hasTemporaryFiles={props.hasTemporaryFiles}
+    onClearTemp={()=>dispatch('clearTemp')}/>;
+
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
     {props.transaction && transactionBannerVisible(props.transaction, now) ? <TransactionBanner snapshot={props.transaction} now={now}
       onDismiss={props.transaction.state === 'active' ? undefined : () => dispatch('dismissTransaction', {id: props.transaction?.id})}/> : null}
@@ -137,6 +146,22 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
       </View>)}
     </Section>
 
+    <Section title="Settings" testID="connectorSettingsMenu">
+      {connectorSettingsPages.map((item,index)=><React.Fragment key={item.key}>
+        {index?<View style={styles.separator}/>:null}
+        <Pressable accessibilityRole="button" accessibilityLabel={item.title}
+          testID={`connectorMenu-${item.key}`} onPress={()=>setSettingsPage(item.key)}
+          style={styles.settingsRow}>
+          <Icon name={item.icon} tint={color.blue}/>
+          <View style={styles.flex}>
+            <Text style={styles.rowTitle}>{item.title}</Text>
+            <Text style={styles.muted}>{item.hint}</Text>
+          </View>
+          <Icon name="chevron.right" size={14}/>
+        </Pressable>
+      </React.Fragment>)}
+    </Section>
+
     <Section testID={`connector-section-${sectionKeys[1]}`}>
       <Disclosure title="Requests" count={props.requestsLog.length} expanded={requestsExpanded}
         onPress={() => setRequestsExpanded(value => !value)} testID="connectorRequestsDisclosure">
@@ -148,10 +173,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     <Section title="Actions" testID={`connector-section-${sectionKeys[2]}`}>
       <ActionRow title="Create Vlog" symbol="film.stack" onPress={() => dispatch('createVlog')}
         testID="connectorCreateVlog" accessibilityLabel="Create a vlog using the native Photos workflow"/>
-      <View style={styles.separator}/>
-      <ActionRow title="Clear Temp" symbol="trash" disabled={!props.hasTemporaryFiles}
-        onPress={() => dispatch('clearTemp')} testID="connectorClearTemp"
-        accessibilityLabel={props.hasTemporaryFiles ? 'Clear temporary exported files' : 'Clear temporary exported files, unavailable because no files exist'}/>
+
     </Section>
 
     {captureTour.state !== 'none' && captureTour.state !== 'completed' && captureTour.state !== 'cancelled' ? <>
@@ -256,6 +278,8 @@ const styles = StyleSheet.create({
   group: {backgroundColor: color.group, borderRadius: 11, overflow: 'hidden'},
   row: {minHeight: 50, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10},
   masterRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8},
+  settingsRow: {minHeight: 62, paddingHorizontal: 16, paddingVertical: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 11},
   pairButton: {minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center'},
   rowTitle: {color: color.label, fontSize: 16},
   actionText: {color: color.blue, fontSize: 16},
