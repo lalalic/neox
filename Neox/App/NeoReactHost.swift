@@ -1,9 +1,18 @@
 #if NEO_RN_PILOT
 import SwiftUI
+
 @preconcurrency internal import Expo
 @preconcurrency internal import EXUpdates
 @preconcurrency import React
 @preconcurrency import ReactAppDependencyProvider
+
+/// Stable module names from mobile/index.tsx. Keep them compatible with signed OTA bundles.
+enum NeoReactScreen: String {
+    case jobs = "main"
+    case chat = "NeoChat"
+    case review = "NeoReview"
+    case connector = "NeoConnector"
+}
 
 /// One runtime, one update controller, no replacement of the SwiftUI window.
 /// The React application receives display-only snapshots, never credentials.
@@ -28,13 +37,13 @@ final class NeoReactRuntime: NSObject, ObservableObject, @preconcurrency AppCont
         controller.start()
     }
 
-    func appController(_ appController: AppControllerInterface, didStartWithSuccess success: Bool) {
+    func appController(_ appController: AppControllerInterface, didStartWithSuccess _: Bool) {
         ready = factoryDelegate.bundleURL() != nil
         failed = !ready
     }
 
-    func view(module: String = "main", props: [AnyHashable: Any]) -> UIView {
-        factory.rootViewFactory.view(withModuleName: module, initialProperties: props, launchOptions: nil)
+    func view(screen: NeoReactScreen, props: [AnyHashable: Any]) -> UIView {
+        factory.rootViewFactory.view(withModuleName: screen.rawValue, initialProperties: props, launchOptions: nil)
     }
 }
 
@@ -45,14 +54,14 @@ private final class NeoReactFactoryDelegate: ExpoReactNativeFactoryDelegate {
     }
 }
 
-struct ReactJobsHost: UIViewControllerRepresentable {
+struct NeoReactHost: UIViewControllerRepresentable {
+    let screen: NeoReactScreen
     let props: [AnyHashable: Any]
     let onUnsupported: () -> Void
-    var module: String = "main"
 
     func makeUIViewController(context: Context) -> UIViewController {
         let controller = UIViewController()
-        controller.view = NeoReactRuntime.shared.view(module: module, props: props)
+        controller.view = NeoReactRuntime.shared.view(screen: screen, props: props)
         context.coordinator.lastProps = NSDictionary(dictionary: props)
         return controller
     }
@@ -60,7 +69,7 @@ struct ReactJobsHost: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     final class Coordinator {
         var lastProps: NSDictionary?
-        var failed = false
+        var didRequestFallback = false
     }
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {
@@ -70,8 +79,8 @@ struct ReactJobsHost: UIViewControllerRepresentable {
             view.appProperties = props
         } else if let view = controller.view as? RCTRootView {
             view.appProperties = props
-        } else if !context.coordinator.failed {
-            context.coordinator.failed = true
+        } else if !context.coordinator.didRequestFallback {
+            context.coordinator.didRequestFallback = true
             Task { @MainActor in onUnsupported() }
         }
         context.coordinator.lastProps = incoming

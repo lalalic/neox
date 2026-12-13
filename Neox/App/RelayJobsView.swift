@@ -702,7 +702,7 @@ struct RelayJobsView: View {
             Group {
                 #if NEO_RN_PILOT
                 if reactRuntime.ready && !reactUsingFallback {
-                    ReactJobsHost(props: reactProps, onUnsupported: { reactUsingFallback = true })
+                    NeoReactHost(screen: .jobs, props: reactProps, onUnsupported: { reactUsingFallback = true })
                 } else {
                     nativeJobsList
                 }
@@ -953,8 +953,7 @@ struct RelayJobsView: View {
             } as Any? ?? NSNull(),
             "total": store.total, "hasMore": store.hasMore, "loading": store.isLoading || !store.hasLoaded,
             "loadingMore": store.isLoadingMore, "loadError": store.loadError ?? "",
-            "reduceMotion": reduceMotion,
-            "qa": ProcessInfo.processInfo.arguments.contains("-neo-rn-qa")
+            "reduceMotion": reduceMotion
         ]
     }
 
@@ -969,9 +968,6 @@ struct RelayJobsView: View {
             return
         case "more":
             Task { await store.loadMore(from: master) }
-            return
-        case "fallback":
-            reactUsingFallback = true
             return
         default: break
         }

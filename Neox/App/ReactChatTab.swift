@@ -34,7 +34,7 @@ struct ReactChatTab: View {
             if runtime.failed || useSwiftFallback {
                 ChatGatewayView(master: master, isActive: isActive, store: store)
             } else if runtime.ready {
-                ReactJobsHost(props: props, onUnsupported: { useSwiftFallback = true }, module: "NeoChat")
+                NeoReactHost(screen: .chat, props: props, onUnsupported: { useSwiftFallback = true })
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -21,9 +21,8 @@ struct ReactConnectorTab: View {
     var body: some View {
         Group {
             if runtime.ready && !runtime.failed && !usingNativeFallback {
-                ReactJobsHost(props: reactProps,
-                              onUnsupported: { usingNativeFallback = true },
-                              module: "NeoConnector")
+                NeoReactHost(screen: .connector, props: reactProps,
+                             onUnsupported: { usingNativeFallback = true })
             } else if runtime.failed || usingNativeFallback {
                 StatusView()
             } else {

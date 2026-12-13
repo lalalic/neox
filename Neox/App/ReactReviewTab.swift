@@ -96,7 +96,7 @@ public struct ReactReviewTab: View {
                 )
                 .environmentObject(remote)
             } else if runtime.ready {
-                ReactJobsHost(props: props, onUnsupported: { usingFallback = true }, module: "NeoReview")
+                NeoReactHost(screen: .review, props: props, onUnsupported: { usingFallback = true })
             } else {
                 ProgressView("Loading Review…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

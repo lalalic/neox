@@ -23,7 +23,7 @@ export function visibleJobs(jobs: readonly Job[], filter: Filter, query: string)
 }
 
 export type JobAction = 'open' | 'jel' | 'cancel' | 'pause' | 'recover';
-export type JobBridgeAction = JobAction|'refresh'|'more'|'fallback'|'close'|'activityRefresh';
+export type JobBridgeAction = JobAction|'refresh'|'more'|'close'|'activityRefresh';
 export function jobBridgePayload(session:string, action:JobBridgeAction, job?:Pick<Job,'repository'|'id'>) {
   return {session,action,repository:job?.repository??'',jobID:job?.id??''};
 }
