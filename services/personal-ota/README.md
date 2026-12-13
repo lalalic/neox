@@ -29,3 +29,31 @@ build for a certificate rotation. Never commit private keys.
 On 2026-12-13, Expo SDK 58 iOS Release native7 with an Expo-generated RSA certificate containing digitalSignature and codeSigning usages downloaded and applied a Neo Personal staging JS release (v3 embedded to v4 downloaded) without Xcode or app reinstall. The RN Connector update action, menu text, cold-start persistence and 11 real Jobs were checked via iPhoneHelm. The original plain OpenSSL certificate failed actual iOS Expo validation despite server-side RSA verification: never use it for new app signing.
 
 The native OTA bootstrap URL and pinned signing certificate are the recovery trust root. Do not enable disableAntiBrickingMeasures for JS endpoint override. Keep the stable Neo Personal URL and reroute its backend via the personal tunnel; regular JS service URLs remain OTA-updatable. Preserve signed integrity checks, per-App isolation and history for rollback.
+
+## Rolling back or retiring a runtime
+
+Run a single launchd listener for the store. Publish and rollback share an
+app lock; overlapping writes return HTTP 409 and must be retried explicitly.
+Release IDs are immutable. Rollback preserves the publication high-water mark:
+new publications must be newer than the latest prior publish, not just the
+currently selected version. The rollback endpoint checks the selected release,
+signature, app URLs and every stored asset before changing the server pointer.
+**Changing the pointer does not downgrade phones already running a newer build.**
+The iOS Expo loader compares commit times. To restore older behavior on those
+phones, export the known-good JS again and sign it with a fresh UUID and a
+`createdAt` later than the latest affected update, on the same compatible
+runtime/channel. Check the installed revision after a cold launch.
+
+If a staging signer was retired and the old native runtime cannot use the new
+certificate, leave the old binary on its embedded or cached update. Preserve the
+public certificate under `~/.neo/secrets/personal-ota/retired/NAME/cert.pem`.
+From the repository root, verify the **exact** active release without writing:
+
+    node services/personal-ota/retire-release.mjs APP RUNTIME CHANNEL ACTIVE_ID NAME
+
+Only after confirming the scope, add `--apply` to create a local, exclusive
+retirement marker. This neither deletes a release nor serves old signing keys or
+unsigned JavaScript. The marked manifest alone returns Expo v1 HTTP 204 while
+its archived signature, pointer, scope and asset digests still verify. A missing
+marker or corrupt record continues to fail closed. A newer valid release is
+unaffected. No public API can create the marker.
