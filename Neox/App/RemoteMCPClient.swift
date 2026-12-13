@@ -9,6 +9,9 @@ import Network
 @MainActor
 final class RemoteMCPClient: ObservableObject {
     static let shared = RemoteMCPClient()
+    /// Candidate Desktop sessions must never rewrite the active Master or
+    /// its address while the user is just inspecting a nearby Mac.
+    private var persistSelection = true
     struct SavedMac: Codable, Identifiable, Equatable {
         let url: String
         var name: String { URL(string: url)?.host ?? url }
@@ -90,7 +93,7 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     func confirmCanonicalMasterRestored() {
-        guard endpoint == Self.canonicalNeoEndpoint, connected else { return }
+        guard persistSelection, endpoint == Self.canonicalNeoEndpoint, connected else { return }
         UserDefaults.standard.removeObject(forKey: Self.migrationKey)
         objectWillChange.send()
     }
@@ -137,10 +140,11 @@ final class RemoteMCPClient: ObservableObject {
         return MacScreenCredentials.load(for: endpoint)
     }
 
-    init() {
+    init(persistSelection: Bool = true) {
+        self.persistSelection = persistSelection
         // Correct the actual historic first-party origin before Keychain
         // lookup. Never read the retired issuer's OAuth grant for new host.
-        Self.migrateRetiredNeoPreferences(.standard)
+        if persistSelection { Self.migrateRetiredNeoPreferences(.standard) }
         endpoint = UserDefaults.standard.string(forKey: "remoteMCPURL") ?? ""
         let urls = UserDefaults.standard.stringArray(forKey: savedMacsKey) ?? []
         savedMacs = urls.map { SavedMac(url: $0) }
@@ -197,15 +201,15 @@ final class RemoteMCPClient: ObservableObject {
         let selectionChanged = selectedMasterName != name
         if selectionChanged { verifiedNode = nil }
         var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
-        let firstBinding = selectedMasterName == "Neo Master" && known.isEmpty
+        let firstBinding = persistSelection && selectedMasterName == "Neo Master" && known.isEmpty
         if firstBinding, !endpoint.isEmpty { known[name] = endpoint }
         selectedMasterName = name
-        UserDefaults.standard.set(name, forKey: "neox.selectedMasterName")
+        if persistSelection { UserDefaults.standard.set(name, forKey: "neox.selectedMasterName") }
         // Bonjour may still advertise the retired URL. Never reconnect to
         // it or send the previously issued bearer to a different origin.
         if known[name].map(Self.isRetiredNeoEndpoint) == true {
             known[name] = Self.canonicalNeoEndpoint
-            UserDefaults.standard.set(known, forKey: namedMastersKey)
+            if persistSelection { UserDefaults.standard.set(known, forKey: namedMastersKey) }
         }
         let advertised = (pinnedNodeID == nil || advertisedNodeID == pinnedNodeID)
             ? advertisedURL.flatMap(Self.validEndpoint) : nil
@@ -232,9 +236,11 @@ final class RemoteMCPClient: ObservableObject {
         }
         if pinnedNodeID == nil || known[name] == target {
             known[name] = target
-            UserDefaults.standard.set(known, forKey: namedMastersKey)
-            UserDefaults.standard.set(target, forKey: "remoteMCPURL")
-        } else if let previous = known[name] {
+            if persistSelection {
+                UserDefaults.standard.set(known, forKey: namedMastersKey)
+                UserDefaults.standard.set(target, forKey: "remoteMCPURL")
+            }
+        } else if let previous = known[name], persistSelection {
             UserDefaults.standard.set(previous, forKey: "neox.retiredNodeAddress." + name)
         }
     }
@@ -320,9 +326,9 @@ final class RemoteMCPClient: ObservableObject {
             if canonical == selected {
                 var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
                 known[name] = canonical
-                UserDefaults.standard.set(known, forKey: namedMastersKey)
+                if persistSelection { UserDefaults.standard.set(known, forKey: namedMastersKey) }
                 rememberCurrentMac()
-                if let obsolete, obsolete != selected {
+                if let obsolete, obsolete != selected, persistSelection {
                     Self.deleteSecret(account: Self.oauthAccount(for: obsolete))
                     Self.deleteSecret(account: Self.credentialAccount(for: obsolete))
                     savedMacs.removeAll { $0.url == obsolete }
@@ -334,7 +340,7 @@ final class RemoteMCPClient: ObservableObject {
             // An authenticated server may declare a different current URL.
             // Move the selection, never the issuer-bound bearer.
             obsolete = selected
-            UserDefaults.standard.set(selected, forKey: retiredKey)
+            if persistSelection { UserDefaults.standard.set(selected, forKey: retiredKey) }
             endpoint = canonical
             activeEndpoint = nil
             localEndpoint = nil
@@ -343,8 +349,10 @@ final class RemoteMCPClient: ObservableObject {
             disconnect()
             var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
             known[name] = canonical
-            UserDefaults.standard.set(known, forKey: namedMastersKey)
-            UserDefaults.standard.set(canonical, forKey: "remoteMCPURL")
+            if persistSelection {
+                UserDefaults.standard.set(known, forKey: namedMastersKey)
+                UserDefaults.standard.set(canonical, forKey: "remoteMCPURL")
+            }
         }
         throw RemoteError.invalidEndpoint
     }
@@ -419,10 +427,12 @@ final class RemoteMCPClient: ObservableObject {
         guard !bearer.isEmpty else { throw RemoteError.missingCredential }
         endpoint = normalized
         activeEndpoint = nil
-        UserDefaults.standard.set(normalized, forKey: "remoteMCPURL")
-        var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
-        known[selectedMasterName] = normalized
-        UserDefaults.standard.set(known, forKey: namedMastersKey)
+        if persistSelection {
+            UserDefaults.standard.set(normalized, forKey: "remoteMCPURL")
+            var known = UserDefaults.standard.dictionary(forKey: namedMastersKey) as? [String: String] ?? [:]
+            known[selectedMasterName] = normalized
+            UserDefaults.standard.set(known, forKey: namedMastersKey)
+        }
         connected = false
     }
 
@@ -438,8 +448,10 @@ final class RemoteMCPClient: ObservableObject {
     private func rememberCurrentMac() {
         savedMacs.removeAll { $0.url == endpoint }
         savedMacs.insert(SavedMac(url: endpoint), at: 0)
-        UserDefaults.standard.set(savedMacs.map(\.url), forKey: savedMacsKey)
-        UserDefaults.standard.set(endpoint, forKey: "remoteMCPURL")
+        if persistSelection {
+            UserDefaults.standard.set(savedMacs.map(\.url), forKey: savedMacsKey)
+            UserDefaults.standard.set(endpoint, forKey: "remoteMCPURL")
+        }
     }
 
     func disconnect() {
@@ -450,6 +462,12 @@ final class RemoteMCPClient: ObservableObject {
     }
 
     func forgetCredential() async {
+        // A candidate preview is not allowed to revoke or erase a credential
+        // while the active Master still owns it.
+        guard persistSelection else {
+            error = "Close this preview before forgetting a Master."
+            return
+        }
         let selected=endpoint,generation=credentialGeneration
         busy=true
         defer{busy=false}

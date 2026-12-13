@@ -11,6 +11,7 @@ struct ReactConnectorTab: View {
     @State private var usingNativeFallback = false
     @State private var showingRemote = false
     @State private var showingMasterPairing = false
+    @State private var pendingMaster: StagedMasterDestination?
     @State private var showingVlogSubmission = false
     @State private var showingTourRunner = false
     @State private var hasTemp = false
@@ -31,6 +32,19 @@ struct ReactConnectorTab: View {
         }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
         .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
+        .sheet(item: $pendingMaster) { candidate in
+            StagedMasterPresentation(destination: candidate) { staged in
+                guard pendingMaster?.id == candidate.id, staged.connected,
+                      staged.selectedMasterName == candidate.name else { return }
+                // Commit only after the candidate's own authenticated MCP
+                // connection succeeds. The active Chat/Jobs/Review client was
+                // never modified by opening a nearby Master's view or pairing.
+                savedMaster.selectMaster(name: candidate.name,
+                    advertisedURL: staged.endpoint, advertisedNodeID: candidate.nodeID)
+                bridge.preferredBridge = candidate.name
+            }
+            .environmentObject(bridge)
+        }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
         .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
@@ -45,9 +59,9 @@ struct ReactConnectorTab: View {
                 catch { return }
             }
         }
-        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(pendingMaster != nil)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
             guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
-            guard !showingRemote else { return }
+            guard !showingRemote && pendingMaster == nil else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
                 do { try await Task.sleep(for: .seconds(30)) }
@@ -203,17 +217,24 @@ struct ReactConnectorTab: View {
               let action = info["action"] as? String else { return }
         let payload = info["payload"] as? [String: Any] ?? [:]
         switch action {
-        case "pairMaster" where !showingRemote && !showingVlogSubmission && !showingTourRunner && !showingMasterPairing:
+        case "pairMaster" where !showingRemote && pendingMaster == nil &&
+            !showingVlogSubmission && !showingTourRunner && !showingMasterPairing:
             guard let name = payload["masterName"] as? String,
                   let selected = bridge.discoveredBridges.first(where: { $0.name == name }) else { return }
-            bridge.preferredBridge = selected.name
-            savedMaster.selectMaster(name: selected.name, advertisedURL: selected.remoteURL, advertisedNodeID: selected.nodeID)
-            showingMasterPairing = true
-        case "selectMaster" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
+            if selected.name == bridge.preferredBridge {
+                showingMasterPairing = true
+            } else {
+                pendingMaster = StagedMasterDestination(entry: selected, mode: .pair)
+            }
+        case "selectMaster" where !showingRemote && pendingMaster == nil &&
+            !showingVlogSubmission && !showingTourRunner:
             guard let name = payload["masterName"] as? String,
-                  bridge.discoveredBridges.contains(where: { $0.name == name }) else { return }
-            bridge.preferredBridge = name
-            showingRemote = true
+                  let selected = bridge.discoveredBridges.first(where: { $0.name == name }) else { return }
+            if selected.name == bridge.preferredBridge {
+                showingRemote = true
+            } else {
+                pendingMaster = StagedMasterDestination(entry: selected, mode: .remote)
+            }
         case "showRemote" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingRemote = true
         case "createVlog" where !showingRemote && !showingVlogSubmission && !showingTourRunner:

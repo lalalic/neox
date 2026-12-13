@@ -38,6 +38,10 @@ test('queued revisions remain queued and expose only an explicit protected nativ
   assert.equal(revisionHasQueuedFeedback(group.revisions[0],['queued']),true);
   assert.deepEqual(nativeReviewTarget(groups,group.id,'queued'),{groupId:group.id,revisionId:'queued'});
   const screen=readFileSync('src/review/ReviewScreen.tsx',{encoding:'utf8'});
+  assert.match(screen,/p\.onAction\('openNativeReview',\{groupId:item\.id,revisionId:newest\.id\}\)/,
+    'tapping the row requests the protected native preview directly');
+  assert.match(screen,/onPress=\{\(\)=>selectGroup\(item\)\}/);
+  assert.match(screen,/markcutReviewVersions-/,'multi-revision history remains an explicit secondary action');
   assert.match(screen,/Open video & review/);
   assert.doesNotMatch(screen,/<Modal\b|onAction\(['"](?:approve|requestChanges|questionsSubmit)['"]/);
   const bridge=readFileSync('src/nativeScreens.tsx',{encoding:'utf8'});

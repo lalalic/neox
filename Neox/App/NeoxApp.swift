@@ -199,6 +199,7 @@ struct NeoxApp: App {
 /// through the canonical HTTPS host and verify read-only Chat + Jobs access.
 struct NeoMobileMasterReauthorization: View {
     @ObservedObject var master: RemoteMCPClient
+    var onConnected: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var accessCode = ""
     @State private var isConnecting = false
@@ -290,9 +291,12 @@ struct NeoMobileMasterReauthorization: View {
             let connected = await master.connect()
             guard connected else { throw RemoteError.missingCredential }
             if master.masterNeedsNewAuthorization { try await master.verifyCanonicalBackendRoutes() }
-            await ReviewPushCoordinator.shared.syncPending()
-            guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
+            if onConnected == nil {
+                await ReviewPushCoordinator.shared.syncPending()
+                guard ReviewPushCoordinator.shared.syncError == nil else { throw GatewayRESTError.invalidResponse }
+            }
             master.confirmCanonicalMasterRestored()
+            onConnected?()
             accessCode = ""
             dismiss()
         } catch {
@@ -322,9 +326,12 @@ struct NeoMobileMasterReauthorization: View {
                 // Authenticated MCP and canonical Chat/Jobs are already verified
                 // inside RemoteMCPClient. Review sync is independent and must
                 // not turn successful pairing into another code-entry request.
-                await ReviewPushCoordinator.shared.retryRegistration()
-                await ReviewPushCoordinator.shared.syncPending()
+                if onConnected == nil {
+                    await ReviewPushCoordinator.shared.retryRegistration()
+                    await ReviewPushCoordinator.shared.syncPending()
+                }
                 guard !Task.isCancelled, pairingGeneration == attempt else { return }
+                onConnected?()
                 verificationCode = nil
                 accessCode = ""
                 dismiss()

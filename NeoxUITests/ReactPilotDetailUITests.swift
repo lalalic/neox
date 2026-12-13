@@ -65,23 +65,15 @@ final class ReactPilotDetailUITests: XCTestCase {
         let row = app.buttons["markcutReviewGroup"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
-        let back = app.buttons["markcutReviewReturn"]
-        XCTAssertTrue(back.waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["markcutReviewOpenNative"].exists)
-        XCTAssertTrue(app.scrollViews["markcutReviewDetails"].exists ||
-                      app.otherElements["markcutReviewDetails"].exists,
-                      "Revision detail must be RN, not the old SwiftUI modal")
-        // Protected preview still belongs to native Swift, not JavaScript.
-        app.buttons["markcutReviewOpenNative"].tap()
+        // Primary row action opens the protected real video/review directly.
+        // The RN revision-history intermediate must not be required.
         let nativeClose = app.buttons["markcutReviewPreviewClose"]
         XCTAssertTrue(nativeClose.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["markcutReviewReturn"].exists)
         nativeClose.tap()
-        XCTAssertTrue(back.waitForExistence(timeout: 10))
-        // Must be truly hittable, not merely present behind the native inbox.
         let interactable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "hittable == true"), object: back)
-        XCTAssertEqual(XCTWaiter.wait(for: [interactable], timeout: 10), .completed)
-        back.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+            predicate: NSPredicate(format: "hittable == true"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [interactable], timeout: 12), .completed)
+        XCTAssertTrue(row.exists)
     }
 }

@@ -12,6 +12,7 @@ struct StatusView: View {
     @State private var showingVlogSubmission = false
     @State private var showingRemote = false
     @State private var showingMasterPairing = false
+    @State private var pendingMaster: StagedMasterDestination?
     @State private var hasTemp = false
     @State private var clearingTemp = false
     @StateObject private var tours = CaptureTourStore.shared
@@ -64,6 +65,16 @@ struct StatusView: View {
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
         .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
+        .sheet(item: $pendingMaster) { candidate in
+            StagedMasterPresentation(destination: candidate) { staged in
+                guard pendingMaster?.id == candidate.id, staged.connected,
+                      staged.selectedMasterName == candidate.name else { return }
+                savedMaster.selectMaster(name: candidate.name,
+                    advertisedURL: staged.endpoint, advertisedNodeID: candidate.nodeID)
+                bridge.preferredBridge = candidate.name
+            }
+            .environmentObject(bridge)
+        }
         .task {
             while !Task.isCancelled {
                 if !clearingTemp { hasTemp = bridge.hasTemporaryFiles }
@@ -74,8 +85,8 @@ struct StatusView: View {
                 }
             }
         }
-        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)") {
-            guard !showingRemote else { return }
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(pendingMaster != nil)") {
+            guard !showingRemote && pendingMaster == nil else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
                 do { try await Task.sleep(for: .seconds(30)) }
@@ -172,9 +183,7 @@ struct StatusView: View {
                 ForEach(bridge.discoveredBridges.filter { $0.name != bridge.preferredBridge }) { entry in
                     HStack {
                         Button {
-                            bridge.preferredBridge = entry.name
-                            savedMaster.selectMaster(name: entry.name, advertisedURL: entry.remoteURL, advertisedNodeID: entry.nodeID)
-                            showingRemote = true
+                            pendingMaster = StagedMasterDestination(entry: entry, mode: .remote)
                         } label: {
                             HStack {
                             Image(systemName: "circle")
@@ -186,9 +195,7 @@ struct StatusView: View {
                         }
                         .buttonStyle(.plain)
                         Button("获取") {
-                            bridge.preferredBridge = entry.name
-                            savedMaster.selectMaster(name: entry.name, advertisedURL: entry.remoteURL, advertisedNodeID: entry.nodeID)
-                            showingMasterPairing = true
+                            pendingMaster = StagedMasterDestination(entry: entry, mode: .pair)
                         }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("connectorPairMaster-" + entry.name)

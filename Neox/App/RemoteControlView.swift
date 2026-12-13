@@ -25,6 +25,8 @@ struct RemoteControlView: View {
     @State private var pairingInProgress = false
     @State private var pairingVerificationCode = ""
     @State private var pairingTask: Task<Void, Never>?
+    var candidateMasterName: String? = nil
+    var onAuthenticated: (() -> Void)? = nil
 
     static func configurationRequired(hasAddress: Bool, hasAccessCode: Bool, hasMacLogin: Bool) -> Bool {
         !hasAddress || !hasAccessCode || !hasMacLogin
@@ -126,7 +128,7 @@ struct RemoteControlView: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
-            .task(id: bridge.preferredBridge) {
+            .task(id: candidateMasterName ?? bridge.preferredBridge ?? "") {
                 connectionAttempt = UUID()
                 connectionReady = false
                 connecting = false
@@ -184,6 +186,7 @@ struct RemoteControlView: View {
                 token = ""
                 // Desktop sign-in is independent of OAuth pairing. The
                 // device is already authorized for Chat/Jobs at this point.
+                if remote.connected { onAuthenticated?() }
                 if remote.hasSavedDesktopLogin {
                     await prepareConnection()
                 } else {
@@ -228,8 +231,10 @@ struct RemoteControlView: View {
             let success = await remote.connect()
             guard !Task.isCancelled, connectionAttempt == attempt, remote.endpoint == selected else { return }
             connectionReady = success
-            if success { showSettings = false }
-            else { connectionError = remote.error ?? "Could not authenticate to your Mac." }
+            if success {
+                showSettings = false
+                onAuthenticated?()
+            } else { connectionError = remote.error ?? "Could not authenticate to your Mac." }
         } catch {
             guard !Task.isCancelled, connectionAttempt == attempt, remote.selectedMasterName == name else { return }
             address = remote.endpoint
@@ -242,15 +247,16 @@ struct RemoteControlView: View {
     private func syncSelectedMaster() {
         token = ""
         password = ""
-        let selected = bridge.discoveredBridges.first { $0.name == bridge.preferredBridge }
-            ?? (bridge.preferredBridge == nil ? bridge.discoveredBridges.first : nil)
+        let name = candidateMasterName ?? bridge.preferredBridge
+        let selected = bridge.discoveredBridges.first { $0.name == name }
+            ?? (name == nil ? bridge.discoveredBridges.first : nil)
         if let selected {
             remote.selectMaster(name: selected.name, advertisedURL: selected.remoteURL, advertisedNodeID: selected.nodeID)
             // The saved origin, not an unauthenticated Bonjour IP, owns
             // the Desktop bearer and Mac sign-in.
             remote.useLocalEndpoint(ip: nil, port: nil)
             remote.preferPublicForDesktop()
-        } else if let preferred = bridge.preferredBridge {
+        } else if let preferred = name {
             remote.selectMaster(name: preferred, advertisedURL: nil)
             remote.useLocalEndpoint(ip: nil, port: nil)
             remote.preferPublicForDesktop()
@@ -328,7 +334,7 @@ struct RemoteControlView: View {
                             token = ""
                             password = ""
                         }
-                    if remote.hasCredential {
+                    if remote.hasCredential && candidateMasterName == nil {
                         Button("Forget this Mac", role: .destructive) {
                             Task { await remote.forgetCredential(); address = remote.endpoint; account = "" }
                         }
