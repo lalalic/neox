@@ -64,7 +64,12 @@ struct StatusView: View {
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
-        .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
+        .sheet(isPresented: $showingMasterPairing) {
+            NeoMobileMasterReauthorization(master: savedMaster, onConnected: {
+                remoteChecked = true
+                showingMasterPairing = false
+            })
+        }
         .sheet(item: $pendingMaster) { candidate in
             StagedMasterPresentation(destination: candidate) { staged in
                 guard pendingMaster?.id == candidate.id, staged.connected,
@@ -72,6 +77,8 @@ struct StatusView: View {
                 savedMaster.selectMaster(name: candidate.name,
                     advertisedURL: staged.endpoint, advertisedNodeID: candidate.nodeID)
                 bridge.preferredBridge = candidate.name
+                remoteChecked = true
+                pendingMaster = nil
             }
             .environmentObject(bridge)
         }
@@ -85,8 +92,8 @@ struct StatusView: View {
                 }
             }
         }
-        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(pendingMaster != nil)") {
-            guard !showingRemote && pendingMaster == nil else { return }
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(showingMasterPairing)|\(pendingMaster != nil)") {
+            guard !showingRemote && !showingMasterPairing && pendingMaster == nil else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
                 do { try await Task.sleep(for: .seconds(30)) }
@@ -108,7 +115,8 @@ struct StatusView: View {
     }
 
     private func checkSavedMaster() async {
-        guard !showingRemote, !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
+        guard !showingRemote, !showingMasterPairing, pendingMaster == nil,
+              !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
         let advertised = bridge.discoveredBridges.first { $0.name == preferred }
         savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL, advertisedNodeID: advertised?.nodeID)
         // Missing credentials are a setup state, not proof that the Mac is offline.
@@ -127,9 +135,11 @@ struct StatusView: View {
             }
             if !savedMaster.hasCredential { remoteChecked = false; return }
         }
-        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        guard !Task.isCancelled, !showingRemote, !showingMasterPairing,
+              pendingMaster == nil, bridge.preferredBridge == preferred else { return }
         await savedMaster.connect()
-        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        guard !Task.isCancelled, !showingRemote, !showingMasterPairing,
+              pendingMaster == nil, bridge.preferredBridge == preferred else { return }
         if savedMaster.connected {
             await ReviewPushCoordinator.shared.retryRegistration()
             await ReviewPushCoordinator.shared.syncPending()
@@ -153,7 +163,13 @@ struct StatusView: View {
             Section("Neo Master") {
                 if let preferred = bridge.preferredBridge {
                     HStack(spacing: 8) {
-                        Button { showingRemote = true } label: {
+                        Button {
+                            if savedMaster.connected && !savedMaster.masterNeedsNewAuthorization {
+                                showingRemote = true
+                            } else {
+                                showingMasterPairing = true
+                            }
+                        } label: {
                             HStack {
                                 Image(systemName: "checkmark.circle.fill")
                                 Label(preferred, systemImage: "desktopcomputer")
@@ -166,15 +182,7 @@ struct StatusView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        if bridge.discoveredBridges.contains(where: { $0.name == preferred }) &&
-                            (!savedMaster.connected || savedMaster.masterNeedsNewAuthorization) {
-                            Button("获取") { showingMasterPairing = true }
-                                .buttonStyle(.bordered)
-                                .accessibilityLabel("获取 Neo Master 访问授权")
-                                .accessibilityIdentifier("connectorGetAccessCode")
-                        } else {
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
                 } else if bridge.discoveredBridges.isEmpty {
                     Label("Looking for your Mac…", systemImage: "desktopcomputer")
@@ -194,11 +202,7 @@ struct StatusView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        Button("获取") {
-                            pendingMaster = StagedMasterDestination(entry: entry, mode: .pair)
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("connectorPairMaster-" + entry.name)
+                        // The single Master row opens a popup containing 获取.
                     }
                 }
             }

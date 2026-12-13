@@ -31,7 +31,13 @@ struct ReactConnectorTab: View {
             }
         }
         .sheet(isPresented: $showingRemote) { RemoteControlView() }
-        .sheet(isPresented: $showingMasterPairing) { NeoMobileMasterReauthorization(master: savedMaster) }
+        .sheet(isPresented: $showingMasterPairing) {
+            NeoMobileMasterReauthorization(master: savedMaster, onConnected: {
+                remoteChecked = true
+                // Do not present another setup or Desktop popup after 获取.
+                showingMasterPairing = false
+            })
+        }
         .sheet(item: $pendingMaster) { candidate in
             StagedMasterPresentation(destination: candidate) { staged in
                 guard pendingMaster?.id == candidate.id, staged.connected,
@@ -42,6 +48,8 @@ struct ReactConnectorTab: View {
                 savedMaster.selectMaster(name: candidate.name,
                     advertisedURL: staged.endpoint, advertisedNodeID: candidate.nodeID)
                 bridge.preferredBridge = candidate.name
+                remoteChecked = true
+                pendingMaster = nil
             }
             .environmentObject(bridge)
         }
@@ -59,9 +67,9 @@ struct ReactConnectorTab: View {
                 catch { return }
             }
         }
-        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(pendingMaster != nil)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(showingMasterPairing)|\(pendingMaster != nil)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
             guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
-            guard !showingRemote && pendingMaster == nil else { return }
+            guard !showingRemote && !showingMasterPairing && pendingMaster == nil else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
                 do { try await Task.sleep(for: .seconds(30)) }
@@ -175,7 +183,8 @@ struct ReactConnectorTab: View {
     }
 
     private func checkSavedMaster() async {
-        guard !showingRemote, !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
+        guard !showingRemote, !showingMasterPairing, pendingMaster == nil,
+              !Task.isCancelled, let preferred = bridge.preferredBridge else { return }
         let advertised = bridge.discoveredBridges.first { $0.name == preferred }
         savedMaster.selectMaster(name: preferred, advertisedURL: advertised?.remoteURL, advertisedNodeID: advertised?.nodeID)
         guard savedMaster.hasCredential && savedMaster.hasConfiguredAddress else {
@@ -191,9 +200,11 @@ struct ReactConnectorTab: View {
             }
             if !savedMaster.hasCredential { remoteChecked = false; return }
         }
-        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        guard !Task.isCancelled, !showingRemote, !showingMasterPairing,
+              pendingMaster == nil, bridge.preferredBridge == preferred else { return }
         await savedMaster.connect()
-        guard !Task.isCancelled, !showingRemote, bridge.preferredBridge == preferred else { return }
+        guard !Task.isCancelled, !showingRemote, !showingMasterPairing,
+              pendingMaster == nil, bridge.preferredBridge == preferred else { return }
         if savedMaster.connected {
             await ReviewPushCoordinator.shared.retryRegistration()
             await ReviewPushCoordinator.shared.syncPending()
@@ -217,6 +228,15 @@ struct ReactConnectorTab: View {
               let action = info["action"] as? String else { return }
         let payload = info["payload"] as? [String: Any] ?? [:]
         switch action {
+        case "openRemoteSetup" where !showingRemote && pendingMaster == nil &&
+            !showingVlogSubmission && !showingTourRunner && !showingMasterPairing:
+            guard let name = payload["masterName"] as? String,
+                  name == bridge.preferredBridge else { return }
+            if savedMaster.connected && !savedMaster.masterNeedsNewAuthorization {
+                showingRemote = true
+            } else {
+                showingMasterPairing = true
+            }
         case "pairMaster" where !showingRemote && pendingMaster == nil &&
             !showingVlogSubmission && !showingTourRunner && !showingMasterPairing:
             guard let name = payload["masterName"] as? String,

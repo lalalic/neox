@@ -123,11 +123,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
           <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{preferredMaster.name}</Text>
           <Text style={statusStyle(masterStatus(Boolean(selectedIsNearby), credentialState))}>{masterStatus(Boolean(selectedIsNearby), credentialState)}</Text>
         </Pressable>
-        {selectedIsNearby && !credentialState.authenticated ? <Pressable accessibilityRole="button"
-          accessibilityLabel="获取 Neo Master 访问授权" testID="connectorPairPreferredMaster"
-          onPress={() => dispatch('pairMaster', {masterName: preferredMaster.name})} style={styles.pairButton}>
-          <Text style={styles.actionText}>获取</Text>
-        </Pressable> : <Icon name="chevron.right" size={14}/>}
+        <Icon name="chevron.right" size={14}/>
       </View> : nearbyBridges.length === 0 ? <View style={styles.row}>
         <Icon name="desktopcomputer"/><Text style={styles.muted}>Looking for your Mac…</Text>
       </View> : null}
@@ -138,9 +134,6 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
           <Text numberOfLines={1} style={[styles.rowTitle, styles.flex]}>{bridge.displayName ?? bridge.name}</Text>
           <Text style={styles.nearby}>Nearby</Text><Icon name="chevron.right" size={14}/>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Pair with ${bridge.displayName ?? bridge.name}`}
-          testID={`connectorPairMaster-${bridge.name}`} onPress={() => dispatch('pairMaster', {masterName: bridge.name})}
-          style={styles.pairButton}><Text style={styles.actionText}>获取</Text></Pressable>
       </View>)}
     </Section>
 

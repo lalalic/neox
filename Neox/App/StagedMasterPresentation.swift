@@ -30,10 +30,16 @@ struct StagedMasterPresentation: View {
             if ready {
                 switch destination.mode {
                 case .remote:
-                    RemoteControlView(candidateMasterName: destination.name, onAuthenticated: {
-                        if candidate.connected { onAuthenticated(candidate) }
-                    })
-                    .environmentObject(candidate)
+                    if candidate.hasCredential {
+                        RemoteControlView(candidateMasterName: destination.name, onAuthenticated: {
+                            if candidate.connected { onAuthenticated(candidate) }
+                        })
+                        .environmentObject(candidate)
+                    } else {
+                        NeoMobileMasterReauthorization(master: candidate, onConnected: {
+                            if candidate.connected { onAuthenticated(candidate) }
+                        })
+                    }
                 case .pair:
                     NeoMobileMasterReauthorization(master: candidate, onConnected: {
                         if candidate.connected { onAuthenticated(candidate) }

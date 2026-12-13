@@ -222,7 +222,7 @@ struct NeoMobileMasterReauthorization: View {
                     Button {
                         startPairing()
                     } label: {
-                        Label(isPairing ? "Waiting for Mac approval…" : "Pair with nearby Mac",
+                        Label(isPairing ? "等待 Mac 批准…" : "获取",
                               systemImage: isPairing ? "hourglass" : "link")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -267,7 +267,7 @@ struct NeoMobileMasterReauthorization: View {
                     }
                 }
             }
-            .navigationTitle("Reconnect Neo Master")
+            .navigationTitle(master.selectedMasterName)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { cancelPairing(); dismiss() }.disabled(isConnecting)

@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
   connectorSectionKeys,
   isConnectorActionAllowed,
@@ -72,4 +73,23 @@ test('transaction banner follows the native active and release lifetimes', () =>
   assert.equal(transactionBannerVisible(done, 14_999), true);
   assert.equal(transactionBannerVisible(done, 15_000), false);
   assert.equal(transactionPresentation('failed').tint, 'red');
+});
+
+
+test('Connector shows 获取 only inside the pairing popup, never next to Master rows', () => {
+  const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
+  const nativeFallback = readFileSync('../Neox/App/StatusScreen.swift', 'utf8');
+  const pairing = readFileSync('../Neox/App/NeoxApp.swift', 'utf8');
+  const reactBridge = readFileSync('../Neox/App/ReactConnectorTab.swift', 'utf8');
+  const staged = readFileSync('../Neox/App/StagedMasterPresentation.swift', 'utf8');
+  assert.doesNotMatch(screen, /connectorPairPreferredMaster|connectorPairMaster-/);
+  assert.doesNotMatch(nativeFallback, /Button\("获取"\)|connectorGetAccessCode/);
+  assert.match(screen, /onPress=\{\(\) => dispatch\('openRemoteSetup'/);
+  assert.match(screen, /onPress=\{\(\) => openMaster\(bridge\.name\)/);
+  assert.match(pairing, /Label\(isPairing \? "等待 Mac 批准…" : "获取"/);
+  assert.match(reactBridge, /case "openRemoteSetup" where/);
+  assert.match(reactBridge, /showingMasterPairing = false/);
+  assert.match(reactBridge, /pendingMaster = nil/);
+  assert.match(staged, /if candidate\.hasCredential/);
+  assert.match(staged, /NeoMobileMasterReauthorization\(master: candidate, onConnected:/);
 });
