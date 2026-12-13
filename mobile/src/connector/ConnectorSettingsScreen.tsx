@@ -8,7 +8,7 @@ import {revision} from '../revision';
 export type ConnectorSettingsPage = 'updates' | 'privacy' | 'storage' | 'about';
 
 export const connectorSettingsPages = [
-  {key: 'updates', title: 'Updates', hint: 'Signed JS updates — no App Store rebuild', icon: 'arrow.down.circle'},
+  {key: 'updates', title: 'Updates', hint: 'Signed UI updates — verified OTA', icon: 'arrow.down.circle'},
   {key: 'privacy', title: 'Privacy & Permissions', hint: 'Privacy controls and access', icon: 'hand.raised'},
   {key: 'storage', title: 'Storage', hint: 'Temporary exported files', icon: 'externaldrive'},
   {key: 'about', title: 'About', hint: 'Versions and service information', icon: 'info.circle'},

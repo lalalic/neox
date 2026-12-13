@@ -1,1 +1,1 @@
-export const revision = 'neo-personal-ota-v3-no-build';
+export const revision = 'neo-personal-ota-v4-certified';
