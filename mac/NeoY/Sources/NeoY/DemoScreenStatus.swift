@@ -6,8 +6,13 @@ import CoreGraphics
 enum DemoScreenStatus {
     static func snapshot(session: [String: Any]?, activeDisplays: UInt32, cgResult: CGError) -> [String: Any] {
         let locked = (session?["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue
-        let onConsole = (session?["kCGSessionOnConsoleKey"] as? NSNumber)?.boolValue
-        let ready = locked == false && onConsole == true && cgResult == .success && activeDisplays > 0
+        // CGSessionCopyCurrentDictionary uses kCGSSessionOnConsoleKey (two S's)
+        // and omits CGSSessionScreenIsLocked when the normal user desktop is
+        // unlocked. Requiring an explicit false incorrectly rejects that case.
+        let onConsole = (session?["kCGSSessionOnConsoleKey"] as? NSNumber)?.boolValue
+        let loginDone = (session?["kCGSessionLoginDoneKey"] as? NSNumber)?.boolValue
+        let ready = locked != true && onConsole == true && loginDone == true
+            && cgResult == .success && activeDisplays > 0
         return [
             "ready": ready,
             "unlocked": ready,
