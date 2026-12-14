@@ -38,6 +38,12 @@ final class DemoRecorder: NSObject {
         guard state != "recording" else { return statusJSON() }
         if state == "completed" || state == "error" { reset() }
         recordingMode = mode
+        // The API must never record a login/lock screen just because Chrome
+        // automation still reports a foreground browser Tab.
+        guard DemoScreenStatus.current()["ready"] as? Bool == true else {
+            fail(DemoRecorderError.message("Mac is locked or no active display is available; use demo.check_unlock"))
+            return statusJSON()
+        }
 
         do {
             // Permission is intentionally requested here, on demand, rather than at launch.
@@ -715,6 +721,9 @@ enum DemoRecorderTools {
                         return DemoRecorder.shared.statusJSON()
                     }
                 } catch { return "Error: \(error.localizedDescription)" }
+            },
+            ToolDefinition(name: "demo.check_unlock", description: "Read-only macOS console unlock and active-display preflight. ready=false blocks full-screen Demo; never unlocks the machine.", parameters: schema([:])) { _ in
+                DemoScreenStatus.json()
             },
             ToolDefinition(name: "demo.status", description: "Return demo recorder state and output metadata.", parameters: schema([:])) { _ in
                 await MainActor.run { DemoRecorder.shared.statusJSON() }

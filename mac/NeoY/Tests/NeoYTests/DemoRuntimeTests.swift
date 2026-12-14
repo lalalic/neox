@@ -33,6 +33,25 @@ final class DemoRuntimeTests: XCTestCase {
 
     }
 
+    func testDemoCheckUnlockFailsClosedOnLockedOrUnavailableDisplay() {
+        let unlocked = ["CGSSessionScreenIsLocked": NSNumber(value: false),
+                        "kCGSessionOnConsoleKey": NSNumber(value: true)]
+        let ready = DemoScreenStatus.snapshot(session: unlocked, activeDisplays: 1, cgResult: .success)
+        XCTAssertEqual(ready["ready"] as? Bool, true)
+        XCTAssertEqual(ready["unlocked"] as? Bool, true)
+
+        let locked = ["CGSSessionScreenIsLocked": NSNumber(value: true),
+                      "kCGSessionOnConsoleKey": NSNumber(value: true)]
+        XCTAssertEqual(DemoScreenStatus.snapshot(session: locked, activeDisplays: 1,
+                                                  cgResult: .success)["ready"] as? Bool, false)
+        XCTAssertEqual(DemoScreenStatus.snapshot(session: unlocked, activeDisplays: 0,
+                                                  cgResult: .success)["ready"] as? Bool, false)
+        XCTAssertEqual(DemoScreenStatus.snapshot(session: nil, activeDisplays: 1,
+                                                  cgResult: .success)["ready"] as? Bool, false)
+        XCTAssertEqual(DemoScreenStatus.snapshot(session: ["CGSSessionScreenIsLocked": NSNumber(value: false)],
+                                                  activeDisplays: 1, cgResult: .success)["ready"] as? Bool, false)
+    }
+
     func testExplicitRectangleTargetRoundTrips() throws {
         let original = DemoTarget(rect: CGRect(x: 10, y: 20, width: 30, height: 40))
         let data = try JSONEncoder().encode(original)
