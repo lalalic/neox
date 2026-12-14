@@ -8,6 +8,7 @@ enum DemoPrimitive: String, CaseIterable, Codable, Sendable {
     case caption
     case say
     case cursor
+    case operation
     case highlight
     case clear
     case pause
@@ -95,6 +96,11 @@ struct DemoEvent: Codable, Equatable, Sendable {
     var text: String?
     var durationMS: Int?
     var status: String
+    var operation: String?
+    var atUnixMS: Int?
+    var earliestMS: Int?
+    var latestMS: Int?
+    var timingBasis: String?
 
     enum CodingKeys: String, CodingKey {
         case sequence
@@ -105,6 +111,11 @@ struct DemoEvent: Codable, Equatable, Sendable {
         case text
         case durationMS = "duration_ms"
         case status
+        case operation
+        case atUnixMS = "at_unix_ms"
+        case earliestMS = "earliest_ms"
+        case latestMS = "latest_ms"
+        case timingBasis = "timing_basis"
     }
 }
 
@@ -149,6 +160,19 @@ final class DemoTimeline {
         return append(primitive, target: target, text: text, durationMS: durationMS, status: status)
     }
 
+    func recordObservedInput(kind: String, at: Date) throws -> DemoEvent {
+        guard ["click", "type"].contains(kind) else {
+            throw DemoRecorderError.message("Observed input must be click/type")
+        }
+        guard isActive, !isPaused else {
+            throw DemoRecorderError.message("Observed input outside active Demo recording")
+        }
+        // A passive NSEvent listener supplies this timestamp. It never issues
+        // key/mouse events and never receives/stores typed characters.
+        return append(.operation, status: "native_input_observed",
+                      operation: kind, observedAt: at)
+    }
+
     func finish(outputReference: String?) -> [DemoEvent] {
         append(.stopRecording, status: "completed")
         isPaused = false
@@ -161,17 +185,27 @@ final class DemoTimeline {
         target: DemoTarget? = nil,
         text: String? = nil,
         durationMS: Int? = nil,
-        status: String
+        status: String,
+        operation: String? = nil,
+        observedAt: Date? = nil
     ) -> DemoEvent {
+        let observed = observedAt ?? clock()
+        let atMS = Int(observed.timeIntervalSince1970 * 1000)
+        let relativeMS = startedAt.map { Int(max(0, observed.timeIntervalSince($0) * 1000)) } ?? 0
         let event = DemoEvent(
             sequence: events.count,
             primitive: primitive,
-            elapsedMS: elapsedMilliseconds,
+            elapsedMS: relativeMS,
             target: target.map(\.summary),
             frame: target?.rect.map(DemoFrame.init),
             text: text,
             durationMS: durationMS,
-            status: status
+            status: status,
+            operation: operation,
+            atUnixMS: operation == nil ? nil : atMS,
+            earliestMS: operation == nil ? nil : atMS,
+            latestMS: operation == nil ? nil : atMS,
+            timingBasis: operation == nil ? nil : "native_input_observed"
         )
         events.append(event)
         return event

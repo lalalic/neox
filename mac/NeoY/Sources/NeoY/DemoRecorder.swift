@@ -26,6 +26,28 @@ final class DemoRecorder: NSObject {
     let timeline = DemoTimeline()
     private var lastEvents: [DemoEvent] = []
     private let speech = DemoSpeechSpeaker()
+    private var inputEventMonitor: Any?
+
+    private func startInputTimeTrack() {
+        stopInputTimeTrack()
+        // Passive and temporary; never generate input or store typed text.
+        inputEventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .keyDown]
+        ) { [weak self] event in
+            let observedAt = Date()
+            let kind = event.type == .keyDown ? "type" : "click"
+            Task { @MainActor [weak self] in
+                guard let self, self.state == "recording" else { return }
+                _ = try? self.timeline.recordObservedInput(kind: kind, at: observedAt)
+            }
+        }
+    }
+
+    private func stopInputTimeTrack() {
+        if let monitor = inputEventMonitor { NSEvent.removeMonitor(monitor) }
+        inputEventMonitor = nil
+    }
+
 
     func start(mode: String = "composited") async -> String {
         guard ["composited", "separate"].contains(mode) else {
@@ -93,6 +115,7 @@ final class DemoRecorder: NSObject {
             state = "recording"
             timeline.start()
             try await value.startCapture()
+            startInputTimeTrack()
             return statusJSON()
         } catch {
             fail(error)
@@ -103,6 +126,7 @@ final class DemoRecorder: NSObject {
     func stop() async -> String {
         guard #available(macOS 12.3, *) else { return statusJSON() }
         guard state == "recording" else { return statusJSON() }
+        stopInputTimeTrack()
         do {
             if let stream = stream as? SCStream { try await stream.stopCapture() }
             self.stream = nil
@@ -124,6 +148,7 @@ final class DemoRecorder: NSObject {
     }
 
     func cancel() async -> String {
+        stopInputTimeTrack()
         guard #available(macOS 12.3, *) else {
             reset()
             return statusJSON()
@@ -159,6 +184,9 @@ final class DemoRecorder: NSObject {
             throw DemoRecorderError.message("start_recording is required before \(primitive.rawValue)")
         }
         let resolvedTarget = try target.map { try resolved(for: $0) }
+        // A virtual attention cue, not a real mouse move/click. Preserve its
+        // lifetime with the capture-time rectangle for post-process Variants.
+        let overlayDuration = primitive == .cursor ? (durationMS ?? 1_200) : durationMS
         // In separate mode, design at capture time but render localized visuals/voice later.
         // The recording stays clean; geometry/text/timestamps remain in the timeline.
         if recordingMode == "separate" {
@@ -176,7 +204,7 @@ final class DemoRecorder: NSObject {
                 let milliseconds = try durationMS ?? { throw DemoRecorderError.message("wait requires duration_ms") }()
                 try await NeoYSleep.sleep(for: .milliseconds(max(0, milliseconds)))
             }
-            try timeline.record(primitive, target: layoutTarget, text: text, durationMS: durationMS)
+            try timeline.record(primitive, target: layoutTarget, text: text, durationMS: overlayDuration)
             return statusJSON()
         }
         switch primitive {
@@ -192,7 +220,7 @@ final class DemoRecorder: NSObject {
             try overlay(kind: "caption", rect: captionRect, text: text, durationMS: durationMS)
             try await speech.speak(text ?? "")
         case .cursor:
-            try overlay(kind: primitive.rawValue, rect: resolvedTarget?.rect, text: nil, durationMS: durationMS ?? 1_200)
+            try overlay(kind: primitive.rawValue, rect: resolvedTarget?.rect, text: nil, durationMS: overlayDuration)
         case .highlight:
             try overlay(kind: primitive.rawValue, rect: resolvedTarget?.rect, text: text, durationMS: durationMS ?? 1_200)
         case .clear:
@@ -208,10 +236,10 @@ final class DemoRecorder: NSObject {
             try await NeoYSleep.sleep(for: .milliseconds(max(0, milliseconds)))
             try timeline.record(.wait, durationMS: milliseconds)
             return statusJSON()
-        case .startRecording, .stopRecording:
+        case .startRecording, .stopRecording, .operation:
             break
         }
-        try timeline.record(primitive, target: resolvedTarget, text: text, durationMS: durationMS)
+        try timeline.record(primitive, target: resolvedTarget, text: text, durationMS: overlayDuration)
         return statusJSON()
     }
 
@@ -232,6 +260,8 @@ final class DemoRecorder: NSObject {
     func statusJSON() -> String {
         let baseJSON = CaptureTourStore.json([
             "state": state,
+            "recording_started_at_unix_ms": startedAt.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0,
+            "operation_event_source": "passive_native_input_if_permitted",
             "session_id": (sessionID ?? NSNull()) as Any,
             "elapsed_s": max(0, state == "recording" ? Date().timeIntervalSince(startedAt ?? Date()) : elapsed),
             "output_reference": outputReference ?? NSNull(),
@@ -262,6 +292,7 @@ final class DemoRecorder: NSObject {
     }
 
     private func reset() {
+        stopInputTimeTrack()
         state = "idle"
         sessionID = nil
         elapsed = 0
@@ -318,6 +349,7 @@ final class DemoRecorder: NSObject {
     }
 
     private func fail(_ error: Error) {
+        stopInputTimeTrack()
         state = "error"
         elapsed = Date().timeIntervalSince(startedAt ?? Date())
         if #available(macOS 12.3, *) { stream = nil }
@@ -594,12 +626,25 @@ private final class DemoOverlayView: NSView {
                 context.fill(labelRect)
                 text.draw(in: labelRect.insetBy(dx: 8, dy: 6), withAttributes: attributes)
             case "cursor":
-                let circle = CGRect(x: rect.midX - 10, y: rect.midY - 10, width: 20, height: 20)
+                // Bright target reticle with a contrasting center; never move
+                // CGEvent/NSEvent/physical pointer or take mouse focus.
+                let size: CGFloat = 44
+                let x = max(bounds.minX, min(bounds.maxX - size, rect.midX - size / 2))
+                let y = max(bounds.minY, min(bounds.maxY - size, rect.midY - size / 2))
+                let guide = CGRect(x: x, y: y, width: size, height: size)
+                context.setFillColor(NSColor.systemYellow.withAlphaComponent(0.12).cgColor)
+                context.fill(guide)
+                context.setStrokeColor(NSColor.black.withAlphaComponent(0.85).cgColor)
+                context.setLineWidth(6)
+                context.stroke(guide.insetBy(dx: 3, dy: 3))
+                context.setStrokeColor(NSColor.systemYellow.cgColor)
+                context.setLineWidth(4)
+                context.stroke(guide.insetBy(dx: 2, dy: 2))
+                let center = CGRect(x: guide.midX - 6, y: guide.midY - 6, width: 12, height: 12)
+                context.setFillColor(NSColor.black.cgColor)
+                context.fill(center)
                 context.setFillColor(NSColor.white.cgColor)
-                context.fillEllipse(in: circle)
-                context.setStrokeColor(NSColor.black.cgColor)
-                context.setLineWidth(2)
-                context.strokeEllipse(in: circle)
+                context.fill(center.insetBy(dx: 3, dy: 3))
             default: break
             }
         }
@@ -670,7 +715,7 @@ enum DemoRecorderTools {
             ToolDefinition(name: "demo.say", description: "Speak narration and show its caption.", parameters: schema(["text": stringProp("Narration text")], required: ["text"])) { args in
                 try await DemoRecorderTools.run(.say, args: args)
             },
-            ToolDefinition(name: "demo.cursor", description: "Show a demo cursor at a target.", parameters: targetSchema()) { args in
+            ToolDefinition(name: "demo.cursor", description: "Show a 1.2-second virtual yellow focus cursor at a measured target without moving the physical pointer or changing input focus. Separate-layer recordings preserve its frame/time as metadata.", parameters: targetSchema()) { args in
                 try await DemoRecorderTools.run(.cursor, args: args)
             },
             ToolDefinition(name: "demo.highlight", description: "Briefly emphasize a target.", parameters: targetSchema(text: true)) { args in

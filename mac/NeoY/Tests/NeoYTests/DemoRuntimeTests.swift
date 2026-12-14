@@ -5,7 +5,7 @@ final class DemoRuntimeTests: XCTestCase {
     @MainActor
     func testSharedPrimitiveContractAndTimeline() throws {
         XCTAssertEqual(Set(DemoPrimitive.allCases.map(\.rawValue)), Set([
-            "step", "spotlight", "annotate", "caption", "say", "cursor", "highlight",
+            "step", "spotlight", "annotate", "caption", "say", "cursor", "operation", "highlight",
             "clear", "pause", "resume", "wait", "start_recording", "stop_recording",
         ]))
 
@@ -50,6 +50,35 @@ final class DemoRuntimeTests: XCTestCase {
                                                   cgResult: .success)["ready"] as? Bool, false)
         XCTAssertEqual(DemoScreenStatus.snapshot(session: ["CGSSessionScreenIsLocked": NSNumber(value: false)],
                                                   activeDisplays: 1, cgResult: .success)["ready"] as? Bool, false)
+    }
+
+    @MainActor
+    func testCursorEventPreservesTargetForPostproductionWithoutMovingThePointer() throws {
+        let timeline = DemoTimeline(clock: { Date(timeIntervalSince1970: 180) })
+        timeline.start()
+        let target = DemoTarget(rect: CGRect(x: 120, y: 80, width: 50, height: 30))
+        let event = try timeline.record(.cursor, target: target, durationMS: 1_200)
+        XCTAssertEqual(event.frame, DemoFrame(CGRect(x: 120, y: 80, width: 50, height: 30)))
+        XCTAssertEqual(event.durationMS, 1_200)
+        XCTAssertEqual(event.target, "rect(120,80,50,30)")
+    }
+
+    @MainActor
+    func testNativeObservedOperationCapturesTimeNotKeystrokeContent() throws {
+        let timeline = DemoTimeline(clock: { Date(timeIntervalSince1970: 1000) })
+        timeline.start()
+        let click = try timeline.recordObservedInput(kind: "click", at: Date(timeIntervalSince1970: 1000.12))
+        let typed = try timeline.recordObservedInput(kind: "type", at: Date(timeIntervalSince1970: 1000.22))
+        XCTAssertEqual(click.primitive, .operation)
+        XCTAssertEqual(click.operation, "click")
+        XCTAssertEqual(click.elapsedMS, 120)
+        XCTAssertEqual(click.atUnixMS, 1_000_120)
+        XCTAssertEqual(click.timingBasis, "native_input_observed")
+        XCTAssertNil(click.text)
+        XCTAssertEqual(typed.operation, "type")
+        XCTAssertEqual(typed.elapsedMS, 220)
+        XCTAssertNil(typed.text)
+        XCTAssertThrowsError(try timeline.recordObservedInput(kind: "fake", at: Date()))
     }
 
     func testExplicitRectangleTargetRoundTrips() throws {
