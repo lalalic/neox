@@ -12,6 +12,7 @@ final class DemoRecorder: NSObject {
     private(set) var outputReference: String?
     private(set) var displayWidth = 0
     private(set) var displayHeight = 0
+    private(set) var recordingMode = "composited"
     private(set) var lastError: String?
 
     // Erase the unavailable ScreenCaptureKit types on macOS 11.
@@ -26,13 +27,17 @@ final class DemoRecorder: NSObject {
     private var lastEvents: [DemoEvent] = []
     private let speech = DemoSpeechSpeaker()
 
-    func start() async -> String {
+    func start(mode: String = "composited") async -> String {
+        guard ["composited", "separate"].contains(mode) else {
+            return "Error: demo recording mode must be composited or separate"
+        }
         guard #available(macOS 12.3, *) else {
             fail(DemoRecorderError.message("Screen recording requires macOS 12.3 or newer"))
             return statusJSON()
         }
         guard state != "recording" else { return statusJSON() }
         if state == "completed" || state == "error" { reset() }
+        recordingMode = mode
 
         do {
             // Permission is intentionally requested here, on demand, rather than at launch.
@@ -60,7 +65,7 @@ final class DemoRecorder: NSObject {
             configuration.showsCursor = true
             // demo.say speaks from NeoY itself, so keep current-process audio in the
             // system capture and persist narration in the resulting MOV.
-            if #available(macOS 13.0, *) {
+            if mode == "composited", #available(macOS 13.0, *) {
                 configuration.capturesAudio = true
                 configuration.excludesCurrentProcessAudio = false
             }
@@ -133,9 +138,9 @@ final class DemoRecorder: NSObject {
         return statusJSON()
     }
 
-    func startSemanticRecording() async -> String {
+    func startSemanticRecording(mode: String = "composited") async -> String {
         if state == "recording" { return statusJSON() }
-        return await start()
+        return await start(mode: mode)
     }
 
     func perform(
@@ -148,6 +153,26 @@ final class DemoRecorder: NSObject {
             throw DemoRecorderError.message("start_recording is required before \(primitive.rawValue)")
         }
         let resolvedTarget = try target.map { try resolved(for: $0) }
+        // In separate mode, design at capture time but render localized visuals/voice later.
+        // The recording stays clean; geometry/text/timestamps remain in the timeline.
+        if recordingMode == "separate" {
+            let layoutTarget: DemoTarget?
+            if primitive == .caption || primitive == .say {
+                layoutTarget = DemoTarget(rect: captionRect)
+            } else if primitive == .step {
+                layoutTarget = DemoTarget(rect: CGRect(
+                    x: Double(displayWidth) * 0.025, y: Double(displayHeight) * 0.03,
+                    width: Double(displayWidth) * 0.55, height: Double(displayHeight) * 0.08))
+            } else {
+                layoutTarget = resolvedTarget
+            }
+            if primitive == .wait {
+                let milliseconds = try durationMS ?? { throw DemoRecorderError.message("wait requires duration_ms") }()
+                try await NeoYSleep.sleep(for: .milliseconds(max(0, milliseconds)))
+            }
+            try timeline.record(primitive, target: layoutTarget, text: text, durationMS: durationMS)
+            return statusJSON()
+        }
         switch primitive {
         case .step:
             break
@@ -180,7 +205,7 @@ final class DemoRecorder: NSObject {
         case .startRecording, .stopRecording:
             break
         }
-        try timeline.record(primitive, target: target, text: text, durationMS: durationMS)
+        try timeline.record(primitive, target: resolvedTarget, text: text, durationMS: durationMS)
         return statusJSON()
     }
 
@@ -206,6 +231,7 @@ final class DemoRecorder: NSObject {
             "output_reference": outputReference ?? NSNull(),
             "display_width": displayWidth,
             "display_height": displayHeight,
+            "recording_mode": recordingMode,
             "timeline_active": timeline.isActive,
             "paused": timeline.isPaused,
             "error": lastError ?? NSNull(),
@@ -615,8 +641,13 @@ enum DemoRecorderError: LocalizedError {
 enum DemoRecorderTools {
     static func tools() -> [ToolDefinition] {
         let commands: [ToolDefinition] = [
-            ToolDefinition(name: "demo.start_recording", description: "Reset the semantic timeline and start main-display H.264 recording.", parameters: schema([:])) { _ in
-                await DemoRecorder.shared.startSemanticRecording()
+            ToolDefinition(name: "demo.start_recording", description: "Record the main display as H.264. mode=separate keeps Overlay/Dictation in a structured localization timeline and out of the raw MOV.", parameters: schema([
+                "mode": .object(["type": .string("string"), "enum": .array([.string("composited"), .string("separate")])])
+            ])) { args in
+                let mode: String
+                if case .object(let object) = args, case .string(let value)? = object["mode"] { mode = value }
+                else { mode = "composited" }
+                return await DemoRecorder.shared.startSemanticRecording(mode: mode)
             },
             ToolDefinition(name: "demo.step", description: "Mark a narrative step and semantic timeline boundary.", parameters: schema(["title": stringProp("Step title")], required: ["title"])) { args in
                 try await DemoRecorderTools.run(.step, args: args)
@@ -665,6 +696,19 @@ enum DemoRecorderTools {
             ], required: ["kind"])) { args in
                 do {
                     let values = try parseOverlay(args)
+                    if await MainActor.run(body: { DemoRecorder.shared.recordingMode == "separate" && DemoRecorder.shared.state == "recording" }) {
+                        let primitive: DemoPrimitive
+                        switch values.kind {
+                        case "highlight": primitive = .highlight
+                        case "spotlight": primitive = .spotlight
+                        case "caption": primitive = .caption
+                        case "clear": primitive = .clear
+                        default: throw DemoRecorderError.message("unsupported separate-mode overlay kind")
+                        }
+                        return try await DemoRecorder.shared.perform(primitive,
+                            target: values.rect.map { DemoTarget(rect: $0) },
+                            text: values.text, durationMS: values.durationMS)
+                    }
                     return try await MainActor.run {
                         try DemoOverlayController.shared.update(kind: values.kind, rect: values.rect, text: values.text, durationMS: values.durationMS,
                                                                 width: DemoRecorder.shared.displayWidth, height: DemoRecorder.shared.displayHeight)

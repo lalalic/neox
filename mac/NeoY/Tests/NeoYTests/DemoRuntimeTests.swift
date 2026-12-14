@@ -25,6 +25,12 @@ final class DemoRuntimeTests: XCTestCase {
         XCTAssertEqual(events.first?.primitive, .startRecording)
         XCTAssertEqual(events.last?.primitive, .stopRecording)
         XCTAssertEqual(events.map(\.sequence), Array(0..<events.count))
+        let overlay = events.first { $0.primitive == .spotlight }
+        XCTAssertEqual(overlay?.frame, DemoFrame(CGRect(x: 1, y: 2, width: 3, height: 4)))
+        let persisted = try JSONEncoder().encode(events)
+        XCTAssertTrue(String(decoding: persisted, as: UTF8.self).contains(String(UnicodeScalar(34)!) + "frame" + String(UnicodeScalar(34)!)))
+        XCTAssertEqual(try JSONDecoder().decode([DemoEvent].self, from: persisted), events)
+
     }
 
     func testExplicitRectangleTargetRoundTrips() throws {

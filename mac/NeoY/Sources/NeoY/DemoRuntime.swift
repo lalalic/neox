@@ -70,11 +70,28 @@ struct DemoTarget: Codable, Equatable, Sendable {
     }
 }
 
+// Immutable target geometry observed at Demo command execution time.
+// Stored on the semantic timeline so locale-specific overlays need no re-capture.
+struct DemoFrame: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(_ value: CGRect) {
+        x = value.minX
+        y = value.minY
+        width = value.width
+        height = value.height
+    }
+}
+
 struct DemoEvent: Codable, Equatable, Sendable {
     var sequence: Int
     var primitive: DemoPrimitive
     var elapsedMS: Int
     var target: String?
+    var frame: DemoFrame?
     var text: String?
     var durationMS: Int?
     var status: String
@@ -84,6 +101,7 @@ struct DemoEvent: Codable, Equatable, Sendable {
         case primitive
         case elapsedMS = "elapsed_ms"
         case target
+        case frame
         case text
         case durationMS = "duration_ms"
         case status
@@ -150,6 +168,7 @@ final class DemoTimeline {
             primitive: primitive,
             elapsedMS: elapsedMilliseconds,
             target: target.map(\.summary),
+            frame: target?.rect.map(DemoFrame.init),
             text: text,
             durationMS: durationMS,
             status: status
