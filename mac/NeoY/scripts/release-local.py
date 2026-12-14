@@ -68,6 +68,18 @@ def verify(file, team, notarized=False):
         finally:
             run("hdiutil", "detach", mount, "-quiet")
 
+def local_developer_id_team():
+    """Read the single valid Developer ID Application identity from Keychain.
+
+    The iOS apple-delivery.json intentionally has no macOS Team ID; do not
+    guess a team from unrelated app IDs or require private secrets in Git.
+    """
+    identities = run("security", "find-identity", "-v", "-p", "codesigning", capture=True)
+    matches = re.findall(r'"Developer ID Application: [^"\n]+ \(([A-Z0-9]{10})\)"', identities)
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one valid local Developer ID Application identity")
+    return matches[0]
+
 def apple_auth(config):
     key = Path(os.environ.get("ASC_PRIVATE_KEYS_DIR", "~/.private_keys")).expanduser() / ("AuthKey_" + config["key_id"] + ".p8")
     if not key.is_file() or key.is_symlink() or key.stat().st_mode & 0o077 or key.stat().st_uid != os.getuid():
@@ -93,6 +105,62 @@ def notarize(file, config):
         raise ValueError("Apple notarization is not Accepted; inspect submission " + submission)
     run("xcrun", "stapler", "staple", file)
     verify(file, config["team_id"], notarized=True)
+
+def stage(file, config, revision):
+    """Upload a locally compiled Developer ID signed DMG to a private draft.
+
+    The GitHub Action owns notarization, stapling, final digests and publishing.
+    A staged, unnotarized artifact is NEVER exposed as a published release.
+    """
+    verify(file, config["team_id"])
+    rev = run("git", "rev-parse", revision + "^{commit}", capture=True).strip()
+    version = identity(file)
+    plist = subprocess.check_output(["git", "show", rev + ":mac/NeoY/Resources/Info.plist"], cwd=ROOT)
+    if plistlib.loads(plist)["CFBundleShortVersionString"] != version:
+        raise ValueError("Release revision version mismatch")
+    if run("git", "status", "--porcelain", capture=True).strip():
+        raise ValueError("Release repository is dirty")
+    # Require the source revision to already exist on GitHub before creating a
+    # release tag pointing to it. Never fabricate a tag from unpushed work.
+    run("gh", "api", "repos/lalalic/neox/commits/" + rev, capture=True)
+    tag = "neo-v" + version
+    meta = metadata(file)
+    meta["notarized"] = False
+    with tempfile.TemporaryDirectory(prefix="neo-release-stage-") as tmpdir:
+        tmp = Path(tmpdir)
+        sums = tmp / "SHA256SUMS"
+        manifest = tmp / "release.json"
+        sums.write_text(f'{meta["sha256"]}  {file.name}\n')
+        manifest.write_text(json.dumps(meta, indent=2) + "\n")
+        check = subprocess.run(["gh", "release", "view", tag,
+                                "--json", "isDraft,targetCommitish"],
+                               cwd=ROOT, capture_output=True, text=True)
+        if check.returncode:
+            if "release not found" not in check.stderr.lower():
+                raise RuntimeError("Cannot inspect GitHub release")
+            run("gh", "release", "create", tag, "--draft", "--target", rev,
+                "--title", "Neo " + version,
+                "--notes", "Locally compiled and Developer ID signed; awaiting Apple notarization.")
+        else:
+            draft = json.loads(check.stdout)
+            if not draft["isDraft"] or draft["targetCommitish"] != rev:
+                raise ValueError("Existing release is published or has a different target")
+        run("gh", "release", "upload", tag, file, sums, manifest, "--clobber")
+        readback = tmp / "download"
+        readback.mkdir()
+        run("gh", "release", "download", tag, "--dir", readback,
+            "--pattern", file.name, "--pattern", "SHA256SUMS",
+            "--pattern", "release.json")
+        if (digest(readback / file.name) != meta["sha256"] or
+                (readback / "SHA256SUMS").read_bytes() != sums.read_bytes() or
+                (readback / "release.json").read_bytes() != manifest.read_bytes()):
+            raise ValueError("Draft upload differs from locally signed artifact")
+        state = json.loads(run("gh", "release", "view", tag,
+                               "--json", "isDraft,targetCommitish,url", capture=True))
+        if not state["isDraft"] or state["targetCommitish"] != rev:
+            raise ValueError("Draft source changed or became public before notarization")
+        print("Staged signed DMG:", state["url"])
+        print("Notarize/publish with: gh workflow run neo-macos-notarize-local.yml -f tag=" + tag)
 
 def publish(file, config, revision):
     verify(file, config["team_id"], notarized=True)
@@ -137,16 +205,19 @@ def publish(file, config, revision):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["verify", "notarize", "publish"])
+    parser.add_argument("operation", choices=["verify", "notarize", "stage", "publish"])
     parser.add_argument("--dmg", type=Path, required=True)
     parser.add_argument("--revision", default="HEAD", help="Exact release source commit for publication")
     args = parser.parse_args()
     file = args.dmg.resolve(strict=True)
     config = json.loads((ROOT / "apple-delivery.json").read_text())
+    config["team_id"] = local_developer_id_team()
     if args.operation == "verify":
         verify(file, config["team_id"], notarized=True)
     elif args.operation == "notarize":
         notarize(file, config)
+    elif args.operation == "stage":
+        stage(file, config, args.revision)
     else:
         publish(file, config, args.revision)
 

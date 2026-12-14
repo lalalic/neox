@@ -2,7 +2,7 @@
 
 Release must be a publicly downloadable, Developer ID signed and Apple notarized universal DMG. From a Mac without Neo.app, Neo CLI, WebHelm or Event Bus installations:
 
-1. Follow `https://neo.qili2.com/` Get started → Releases, download latest DMG, `release.json`, and `SHA256SUMS`; require SHA256 match and Gatekeeper acceptance.
+1. Follow `https://neo.qili2.com/` Download Neo for Mac → current published DMG, `release.json`, and `SHA256SUMS`; require SHA256 match and Gatekeeper acceptance.
 2. First launch creates Core MCP listener. Neo.app installs the exact immutable signed `NeoHarness` package into the user's versioned `~/.neo/versions/harness/versions/<revision>`, activates `~/.local/bin/neo` without replacing custom launchers; `neo --help`, `neo skill list` and `neo bootstrap --json` must read real package resources. A fresh user gets starter `~/.agents/AGENTS.md` only when absent.
 3. It selects existing compatible Node22 or downloads Node.js 22.23.3 from the official site with pinned SHA256 into a user-local prefix. No required Homebrew or sudo.
 4. It installs and reads back all five mandatory Skills, Node WebHelm 3.x and its Official Action catalog (ChatGPT/Claude/Gemini/Grok `setup_neo`), without reusing old WebHelm state.

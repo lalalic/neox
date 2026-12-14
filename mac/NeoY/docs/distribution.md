@@ -23,26 +23,38 @@ identity, and tested rollback. Do not remove the legacy package in setup.
 
 ## Local-first release workflow
 
-Build and Developer ID sign the universal macOS DMG locally using the existing
-native and Harness build requirements. Use the local release command from the
-repository root (the DMG name must match the app version):
+The native app and universal Rust/Harness helpers must be **built locally**,
+then signed by the owner's Developer ID certificate. Use the pinned Neo
+Harness revision required by `mac/NeoY/scripts/stage-native-harness.sh`:
 
 ```sh
-python3 mac/NeoY/scripts/release-local.py notarize --dmg /path/to/Neo-X.Y.Z-macos.dmg
-python3 mac/NeoY/scripts/release-local.py verify --dmg /path/to/Neo-X.Y.Z-macos.dmg
-# Install the verified DMG on the authorized test Mac and verify live behavior.
-python3 mac/NeoY/scripts/release-local.py publish --dmg /path/to/Neo-X.Y.Z-macos.dmg --revision HEAD
+mac/NeoY/scripts/build-release-local.sh /absolute/path/to/pinned/neo/harness /absolute/output/new-dir
+```
+ GitHub Actions must not
+compile or re-sign Neo.app. Upload a locally built signed DMG to a **draft**
+GitHub Release; the `neo-macos-notarize-local.yml` action verifies the signed
+bytes, submits them to Apple, staples the DMG, regenerates SHA256SUMS, and
+publishes only after Gatekeeper acceptance.
+
+```sh
+# Run from the clean neox checkout at the versioned release commit.
+# The DMG name and app Info.plist version must agree.
+python3 mac/NeoY/scripts/release-local.py stage --dmg /path/to/Neo-X.Y.Z-macos.dmg --revision HEAD
+gh workflow run neo-macos-notarize-local.yml -f tag=neo-vX.Y.Z
+# Verify the workflow and public release are successful before announcing it.
+gh release view neo-vX.Y.Z --json isDraft,assets,url
 ```
 
-The notarization command uses the existing private local Apple delivery
-configuration, saves the submission ID bound to the unstapled artifact hash,
-and can resume a pending submission without resubmitting. The publish command
-requires a valid staple, Gatekeeper acceptance, correct signer, universal
-binaries and a clean checkout at the intended release revision. It verifies
-uploaded bytes in a draft before publishing. Never put credentials in Git.
-GitHub distributes the finished artifact; the GitHub macOS build workflow
-is manual validation only. The older manual notarization workflow remains a
-fallback and must not run concurrently for the same draft.
+The local `stage` command checks the Developer ID signature, Team ID, bundle
+version, universal macOS 11 binaries, published source commit, and clean
+checkout. It creates or reuses only a matching draft and downloads the uploaded
+bytes to verify SHA256 and metadata. It **never** publishes the draft. GitHub
+is a notarization/distribution pipeline, not a source build environment.
+
+The existing `release-local.py notarize`, `verify`, and `publish` commands are
+still available for a fully local notarization fallback **when private local Apple notary credentials are configured**, but must not run in
+parallel with the draft notarization workflow for the same DMG. Never put
+release credentials in Git or publish an unsigned/unstapled artifact.
 
 ## Release gates
 
