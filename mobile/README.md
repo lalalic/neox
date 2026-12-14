@@ -2,6 +2,8 @@
 
 React Native + Expo SDK 58 renders the four top-level tabs in the opt-in project-react-native.yml build. The default project.yml build remains Swift-only. Original SwiftUI is the visual/functional reference; native protected workflows remain in Swift. This is not yet an unrestricted production cutover.
 
+Development and release decisions follow [Neo Mobile OTA-first principles](../docs/neo-mobile-ota-principles.md). The migration and acceptance records below describe historical implementation states; the latest Neo Personal OTA section supersedes earlier hosting proposals.
+
 ## Runtime boundaries
 
 | Tab | React Native / OTA | Retained native Swift service |
