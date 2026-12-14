@@ -34,12 +34,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var legacyStatusItem: NSStatusItem?
-    private var spriteMenuItem: NSMenuItem?
-    private var roamingMenuItem: NSMenuItem?
     private lazy var spriteController = NeoSpriteController(voice: voiceController,
         onOpenSetup: { [weak self] in self?.showSetupWindow() },
-        onListen: { [weak self] in self?.startSpriteListening() },
-        onOpenVoice: { [weak self] in self?.showVoiceWindow() })
+        onListen: { [weak self] in self?.startSpriteListening() })
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
@@ -68,6 +65,13 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             status.button?.title = "Neo"
         }
+        status.menu = makeStatusMenu()
+        legacyStatusItem = status
+    }
+
+    // Keep Sprite configuration in its own right-click menu. The menu-bar
+    // entry is a one-way recovery action after the owner hides the Sprite.
+    func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Setup…", action: #selector(showSetupFromMenu), keyEquivalent: ""))
         // /setup is the only setup entry. The actual installed Official
@@ -75,28 +79,12 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem(title: "Connect Neo to…",
                                 action: #selector(connectNeoViaWebsiteFromMenu(_:)),
                                 keyEquivalent: ""))
-        let availableVoice = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
-            .loadOrCreate().document.configuration.capabilities).map(NeoYMenuVisibility.init)
-        if availableVoice?.showsVoice != false, #available(macOS 14.0, *) {
-            menu.addItem(NSMenuItem(title: "Listen & Talk…", action: #selector(showVoiceFromMenu), keyEquivalent: ""))
-        }
         menu.addItem(NSMenuItem.separator())
-        let spriteItem = NSMenuItem(title: "Show Neo Sprite", action: #selector(toggleSpriteFromMenu), keyEquivalent: "")
-        spriteItem.state = spriteController.isEnabled ? .on : .off
-        spriteMenuItem = spriteItem
-        menu.addItem(spriteItem)
-        if #available(macOS 14.0, *) {
-            let roam = NSMenuItem(title: "Autonomous Roaming", action: #selector(toggleRoamingFromMenu), keyEquivalent: "")
-            roam.state = spriteController.isRoamingEnabled ? .on : .off
-            roamingMenuItem = roam
-            menu.addItem(roam)
-        }
-        menu.addItem(NSMenuItem(title: "Reset Sprite Position", action: #selector(resetSpriteFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Show Sprite", action: #selector(showSpriteFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quit Neo", action: #selector(quitFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitFromMenu), keyEquivalent: ""))
         for item in menu.items { item.target = self }
-        status.menu = menu
-        legacyStatusItem = status
+        return menu
     }
 
     @objc private func showSetupFromMenu() { showSetupWindow() }
@@ -131,16 +119,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func showVoiceFromMenu() { showVoiceWindow() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
-    @objc private func toggleSpriteFromMenu() {
-        spriteController.setEnabled(!spriteController.isEnabled)
-        spriteMenuItem?.state = spriteController.isEnabled ? .on : .off
-    }
-    @objc private func resetSpriteFromMenu() { spriteController.resetPosition() }
-    @objc private func toggleRoamingFromMenu() {
-        spriteController.setRoamingEnabled(!spriteController.isRoamingEnabled)
-    }
+    @objc private func showSpriteFromMenu() { spriteController.setEnabled(true) }
 
     private func startSpriteListening() {
         guard #available(macOS 14.0, *) else { showVoiceWindow(); return }
@@ -159,12 +139,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             && !UserDefaults.standard.bool(forKey: "NeoConnectAIWelcomeShown")
         NSApp.setActivationPolicy(.accessory)
         configureLegacyStatusMenu()
-        spriteController.onVisibilityChanged = { [weak self] visible in
-            self?.spriteMenuItem?.state = visible ? .on : .off
+        spriteController.onVisibilityChanged = { [weak self] _ in
             self?.updateVoiceAvatar()
-        }
-        spriteController.onRoamingChanged = { [weak self] active in
-            self?.roamingMenuItem?.state = active ? .on : .off
         }
         // Configure an installed Neo-managed Relay without exposing provider keys.
         do { try NeoYPaths.prepare() }

@@ -14,7 +14,6 @@ final class NeoSpriteController {
     var onRoamingChanged: ((Bool) -> Void)?
     private let onOpenSetup: () -> Void
     private let onListen: () -> Void
-    private let onOpenVoice: () -> Void
     private let voice: VoiceSessionController
     private var motion = NeoSpriteMotion()
     private var motionTimer: Timer?
@@ -53,11 +52,10 @@ final class NeoSpriteController {
     private(set) var isEnabled: Bool
 
     init(voice: VoiceSessionController, onOpenSetup: @escaping () -> Void,
-         onListen: @escaping () -> Void, onOpenVoice: @escaping () -> Void) {
+         onListen: @escaping () -> Void) {
         self.voice = voice
         self.onOpenSetup = onOpenSetup
         self.onListen = onListen
-        self.onOpenVoice = onOpenVoice
         UserDefaults.standard.register(defaults: [Self.enabledKey: true,
                                                    Self.roamingKey: true,
                                                    Self.screenTargetsKey: true])
@@ -361,10 +359,9 @@ final class NeoSpriteController {
         }
     }
 
-    private func contextMenu() -> NSMenu {
+    func contextMenu() -> NSMenu {
         let menu = NSMenu()
         let open = NSMenuItem(title: "Open Neo Setup…", action: #selector(openSetupFromSprite), keyEquivalent: "")
-        let voiceItem = NSMenuItem(title: "Listen & Talk…", action: #selector(openVoiceFromSprite), keyEquivalent: "")
         let listenItem = NSMenuItem(title: voice.handsFreeEnabled ? "Stop Listening" : "Start Listening",
                                     action: #selector(toggleListeningFromSprite), keyEquivalent: "")
         let roaming = NSMenuItem(title: "Autonomous Roaming", action: #selector(toggleRoamingFromSprite), keyEquivalent: "")
@@ -375,12 +372,11 @@ final class NeoSpriteController {
         if #unavailable(macOS 14.0) { targets.isEnabled = false }
         let reset = NSMenuItem(title: "Reset Sprite Position", action: #selector(resetFromSprite), keyEquivalent: "")
         let hide = NSMenuItem(title: "Hide Neo Sprite", action: #selector(hideFromSprite), keyEquivalent: "")
-        for item in [voiceItem, listenItem, roaming, targets, open, reset, hide] { item.target = self; menu.addItem(item) }
+        for item in [listenItem, roaming, targets, open, reset, hide] { item.target = self; menu.addItem(item) }
         return menu
     }
 
     @objc private func openSetupFromSprite() { onOpenSetup() }
-    @objc private func openVoiceFromSprite() { onOpenVoice() }
     @objc private func toggleListeningFromSprite() {
         if voice.handsFreeEnabled {
             Task { await voice.setHandsFree(false) }

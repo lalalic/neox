@@ -4,6 +4,20 @@ import XCTest
 @testable import NeoY
 
 final class NativeUISmokeTests: XCTestCase {
+    @MainActor
+    func testMenuBarOffersOnlyShowSpriteAndGenericQuit() {
+        let menu = NeoYAppDelegate().makeStatusMenu()
+        let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+        XCTAssertEqual(titles, ["Setup…", "Connect Neo to…", "Show Sprite", "Quit"])
+        let show = menu.items.first { $0.title == "Show Sprite" }
+        XCTAssertEqual(show?.action.map(NSStringFromSelector), "showSpriteFromMenu")
+        XCTAssertEqual(show?.state, .off, "Show is an action, not a hide toggle")
+        XCTAssertFalse(titles.contains("Listen & Talk…"))
+        XCTAssertFalse(titles.contains("Autonomous Roaming"))
+        XCTAssertFalse(titles.contains("Reset Sprite Position"))
+        XCTAssertFalse(titles.contains("Quit Neo"))
+    }
+
     func testMenuVisibilityRespectsVoiceFeatureSwitch() {
         var capabilities = NeoYCapabilityConfiguration()
         XCTAssertTrue(NeoYMenuVisibility(capabilities: capabilities).showsVoice)

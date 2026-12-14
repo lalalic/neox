@@ -13,9 +13,23 @@ final class NeoSpriteToolsTests: XCTestCase {
         func stop() { stops += 1 }
     }
 
+    func testRightClickMenuOwnsSpriteSettingsWithoutVoiceWindow() {
+        let voice = VoiceSessionController(synthesizer: ProbeSynthesizer())
+        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
+        let menu = controller.contextMenu()
+        let titles = menu.items.map(\.title)
+        XCTAssertEqual(titles, [
+            "Start Listening", "Autonomous Roaming", "Screen-Aware Targets",
+            "Open Neo Setup…", "Reset Sprite Position", "Hide Neo Sprite",
+        ])
+        XCTAssertFalse(titles.contains("Listen & Talk…"))
+        XCTAssertEqual(menu.items.first(where: { $0.title == "Hide Neo Sprite" })?.action.map(NSStringFromSelector),
+                       "hideFromSprite")
+    }
+
     func testOneMCPToolExposesDiscoverableCommands() throws {
         let voice = VoiceSessionController(synthesizer: ProbeSynthesizer())
-        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {}, onOpenVoice: {})
+        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
         let server = MCPServer(name: "Sprite Test", version: "1", port: 0)
         NeoSpriteTools.register(on: server, controller: controller, voice: voice)
         XCTAssertEqual(server.toolNames, ["sprite"], "No separate service or duplicated tool surface")
@@ -42,7 +56,7 @@ final class NeoSpriteToolsTests: XCTestCase {
     func testActCanNarrateWaveAndTargetWithoutStartingMicrophoneOrClaimingCompletion() async throws {
         let synth = ProbeSynthesizer()
         let voice = VoiceSessionController(synthesizer: synth)
-        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {}, onOpenVoice: {})
+        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
         let previousWindows = Set(NSApp.windows.map { ObjectIdentifier($0) })
         controller.setEnabled(true)
         defer { controller.stop() }
@@ -85,7 +99,7 @@ final class NeoSpriteToolsTests: XCTestCase {
 
     func testHiddenSpriteCannotBeSilentlyMadeVisibleByAct() async throws {
         let voice = VoiceSessionController(synthesizer: ProbeSynthesizer())
-        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {}, onOpenVoice: {})
+        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
         controller.setEnabled(false)
         defer { controller.stop() }
         let server = MCPServer(name: "Sprite Test", version: "1", port: 0)
@@ -105,7 +119,7 @@ final class NeoSpriteToolsTests: XCTestCase {
     func testSpeechDisabledOwnerSettingCannotBeBypassedThroughSprite() async throws {
         let synth = ProbeSynthesizer()
         let voice = VoiceSessionController(synthesizer: synth)
-        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {}, onOpenVoice: {})
+        let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
         controller.setEnabled(true)
         defer { controller.stop() }
         let server = MCPServer(name: "Sprite Test", version: "1", port: 0)

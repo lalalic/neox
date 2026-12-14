@@ -70,7 +70,7 @@ final class NeoSpriteRendererTests: XCTestCase {
         }
         defaults.set(false, forKey: NeoSpriteController.enabledKey)
         let existingWindowIDs = Set(NSApp.windows.map { ObjectIdentifier($0) })
-        let controller = NeoSpriteController(voice: VoiceSessionController(), onOpenSetup: {}, onListen: {}, onOpenVoice: {})
+        let controller = NeoSpriteController(voice: VoiceSessionController(), onOpenSetup: {}, onListen: {})
         controller.start()
         controller.setEnabled(true)
         let sprite = NSApp.windows.first {
