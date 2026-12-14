@@ -36,6 +36,8 @@ test('Connector settings, privacy, storage and OTA update controls live in RN',(
   assert.match(model,/client\.fetchUpdateAsync\(\)/);
   assert.match(hook,/Updates\.reloadAsync\(\)/);
   assert.match(settings,/Check for Updates/);
+  assert.match(settings,/neoPublicServices\.website/);
+  assert.match(settings,/connectorNeoWebsite/);
   assert.match(settings,/Restart to Apply/);
   assert.doesNotMatch(settings,/connectorActiveUpdateID|Updates\.(?:updateId|runtimeVersion|channel)|probeUpdateService|neoPersonalURLs|Personal API|Current JS|JavaScript UI|Signing Certificate/i);
   assert.doesNotMatch(settings+hook+model,/setUpdateURLAndRequestHeadersOverride|disableAntiBrickingMeasures/);

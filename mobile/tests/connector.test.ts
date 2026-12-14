@@ -116,6 +116,8 @@ test('active Master tap preserves the native pairing guard and exact current nam
     {action:'selectMaster',payload:{masterName:'Travel Mac'}});
   assert.equal(masterCommand('selectMaster',{masterName:'Travel Mac'},preferred,[]),undefined);
   const bridge=readFileSync('src/nativeScreens.tsx','utf8');
-  assert.match(bridge,/masterCommand\(action,payload,preferred,nearby\)/);
+  assert.match(bridge,/connectorIntent\(action,payload,preferred,nearby\)/);
+  const intents=readFileSync('src/services/nativeIntents.ts','utf8');
+  assert.match(intents,/masterCommand\(action,payload,preferred,nearby\)/);
   assert.doesNotMatch(bridge,/'showRemote'/);
 });

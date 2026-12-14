@@ -45,8 +45,10 @@ test('queued revisions remain queued and expose only an explicit protected nativ
   assert.match(screen,/Open video & review/);
   assert.doesNotMatch(screen,/<Modal\b|onAction\(['"](?:approve|requestChanges|questionsSubmit)['"]/);
   const bridge=readFileSync('src/nativeScreens.tsx',{encoding:'utf8'});
-  assert.match(bridge,/case 'openNativeReview'/);
-  assert.match(bridge,/id:target\.revisionId,groupId:target\.groupId/);
+  assert.match(bridge,/reviewIntent\(action,payload,groups\)/);
+  const intents=readFileSync('src/services/nativeIntents.ts','utf8');
+  assert.match(intents,/case 'openNativeReview'/);
+  assert.match(intents,/id:target\.revisionId,groupId:target\.groupId/);
 });
 
 test('newest-first history uses matching version numbers and never calls queued feedback sent',()=>{
