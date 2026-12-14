@@ -3,13 +3,11 @@ import {ConnectorSettingsScreen,connectorSettingsPages,type ConnectorSettingsPag
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import {PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
-  connectorSectionKeys,
   isConnectorActionAllowed,
   masterStatus,
   transactionBannerVisible,
   transactionPresentation,
   type ConnectorScreenProps,
-  type ConnectorTool,
 } from './model';
 
 const color = {
@@ -25,32 +23,6 @@ const color = {
   gray: PlatformColor('systemGray'),
 };
 
-const toolDescriptions: Record<string, string> = {
-  'media.search': 'Search the photo and video library.',
-  'media.export': 'Stage original media for download.',
-  'media.meta': 'Read media metadata and vision analysis.',
-  'media.thumbnail': 'Create a thumbnail preview.',
-  'vision.classify': 'Classify a scene.',
-  'vision.ocr': 'Recognize text in an image.',
-  'vision.detect_people': 'Detect people in media.',
-  'vision.similarity': 'Find visually similar assets.',
-  'vision.index': 'Analyze media into the persistent index.',
-  'video.sample_frames': 'Extract frames from a video.',
-  'video.transcribe': 'Transcribe on-device speech.',
-  'media.clear': 'Delete staged exports.',
-  'agent.pilot': 'Control the app in trusted development sessions.',
-  'agent.demo': 'Show guided demo overlays.',
-  'agent.handoff': 'Check the phone-to-bridge handoff.',
-  'tour.start': 'Start a guided recording tour.',
-  'tour.status': 'Read tour progress.',
-  'tour.cancel': 'Cancel an active recording tour.',
-};
-
-const shortcuts = [
-  {name: 'Run Agent Task', phrases: ['create a vlog with Neox', 'make a vlog with Neox', 'run my agent with Neox']},
-  {name: 'Analyze Media', phrases: ['analyze my media with Neox', 'index my photos with Neox']},
-];
-
 function Icon({name, tint = color.secondary, size = 20}: {name: string; tint?: unknown; size?: number}) {
   return <SymbolView name={name as SymbolViewProps['name']} size={size} tintColor={tint as SymbolViewProps['tintColor']} accessible={false} />;
 }
@@ -62,30 +34,12 @@ function Section({title, children, testID}: {title?: string; children: React.Rea
   </View>;
 }
 
-function Disclosure({title, count, expanded, onPress, children, testID, showCount = true}: {
-  title: string; count: number; expanded: boolean; onPress: () => void; children: React.ReactNode; testID: string; showCount?: boolean;
-}) {
-  return <>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${count} items`} accessibilityState={{expanded}}
-      testID={testID} onPress={onPress} style={styles.row}>
-      <Text style={styles.rowTitle}>{title}{showCount ? ` (${count})` : ''}</Text>
-      <View style={styles.trailing}><Icon name={expanded ? 'chevron.down' : 'chevron.right'} size={14}/></View>
-    </Pressable>
-    {expanded ? <View style={styles.disclosureBody}>{children}</View> : null}
-  </>;
-}
-
 export function ConnectorScreen(props: ConnectorScreenProps) {
-  const [requestsExpanded, setRequestsExpanded] = useState(false);
-  const [toolsExpanded, setToolsExpanded] = useState(false);
-  const [shortcutsExpanded, setShortcutsExpanded] = useState(false);
   const [settingsPage, setSettingsPage] = useState<ConnectorSettingsPage|null>(null);
   const {preferredMaster, nearbyBridges, credentialState, captureTour} = props;
   const [now, setNow] = useState(Date.now());
   const [dismissedID,setDismissedID] = useState<string|null>(null);
-  const sectionKeys = connectorSectionKeys();
   const selectedIsNearby = preferredMaster && nearbyBridges.some(bridge => bridge.name === preferredMaster.name);
-  const tools = props.registeredTools.map(tool => typeof tool === 'string' ? {name: tool} : tool);
 
   useEffect(() => {
     const transaction = props.transaction;
@@ -129,7 +83,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     {props.transaction && props.transaction.id!==dismissedID && transactionBannerVisible(props.transaction, now) ? <TransactionBanner snapshot={props.transaction} now={now}
       onDismiss={props.transaction.state === 'active' ? undefined : () => dispatch('dismissTransaction', {id: props.transaction?.id})}/> : null}
 
-    <Section title="Neo Master" testID={`connector-section-${sectionKeys[0]}`}>
+    <Section title="Neo Master" testID="connector-section-neo-master">
       {preferredMaster ? <View style={styles.row}>
         <Pressable accessibilityRole="button"
           accessibilityLabel={`${preferredMaster.name}, ${masterStatus(Boolean(selectedIsNearby), credentialState)}. Open remote setup`}
@@ -170,22 +124,14 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
       </React.Fragment>)}
     </Section>
 
-    <Section testID={`connector-section-${sectionKeys[1]}`}>
-      <Disclosure title="Requests" count={props.requestsLog.length} expanded={requestsExpanded}
-        onPress={() => setRequestsExpanded(value => !value)} testID="connectorRequestsDisclosure">
-        {props.requestsLog.length === 0 ? <Text style={styles.empty}>No activity yet.</Text> :
-          [...props.requestsLog].reverse().map((line, index) => <Text key={`${index}-${line}`} selectable style={styles.logLine}>{line}</Text>)}
-      </Disclosure>
-    </Section>
-
-    <Section title="Actions" testID={`connector-section-${sectionKeys[2]}`}>
+    <Section title="Actions" testID="connector-section-actions">
       <ActionRow title="Create Vlog" symbol="film.stack" onPress={() => dispatch('createVlog')}
         testID="connectorCreateVlog" accessibilityLabel="Create a vlog using the native Photos workflow"/>
 
     </Section>
 
     {captureTour.state !== 'none' && captureTour.state !== 'completed' && captureTour.state !== 'cancelled' ? <>
-    <Section title="Capture Tour" testID={`connector-section-${sectionKeys[3]}`}>
+    <Section title="Capture Tour" testID="connector-section-capture-tour">
       <>
           <View style={styles.tourInfo}>
             <Text style={styles.rowTitle}>{captureTour.title || 'Capture Tour'}</Text>
@@ -203,22 +149,6 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     </Section>
 
     </> : null}
-    <Section testID={`connector-section-${sectionKeys[4]}`}>
-      <Disclosure title="Tools" count={tools.length} expanded={toolsExpanded}
-        onPress={() => setToolsExpanded(value => !value)} testID="connectorToolsDisclosure">
-        {tools.map((tool, index) => <ToolRow key={`${tool.name}-${index}`} tool={tool} />)}
-      </Disclosure>
-    </Section>
-
-    <Section testID={`connector-section-${sectionKeys[5]}`}>
-      <Disclosure title="Siri / Shortcuts" count={shortcuts.length} showCount={false} expanded={shortcutsExpanded}
-        onPress={() => setShortcutsExpanded(value => !value)} testID="connectorShortcutsDisclosure">
-        {shortcuts.map(item => <View key={item.name} style={styles.referenceRow}>
-          <Text style={styles.referenceTitle}>{item.name}</Text>
-          {item.phrases.map(phrase => <Text key={phrase} style={styles.phrase}>“Hey Siri, {phrase}”</Text>)}
-        </View>)}
-      </Disclosure>
-    </Section>
   </ScrollView>;
 }
 
@@ -265,13 +195,6 @@ function SmallAction({title, onPress, destructive = false}: {title: string; onPr
   </Pressable>;
 }
 
-function ToolRow({tool}: {tool: ConnectorTool}) {
-  return <View style={styles.referenceRow}>
-    <Text style={styles.toolName}>{tool.name}</Text>
-    <Text style={styles.muted}>{tool.summary ?? toolDescriptions[tool.name] ?? ''}</Text>
-  </View>;
-}
-
 function statusStyle(status: ReturnType<typeof masterStatus>) {
   if (status === 'Online') return styles.online;
   if (status === 'Connection issue' || status === 'Pair needed') return styles.issue;
@@ -288,11 +211,9 @@ const styles = StyleSheet.create({
   masterRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8},
   settingsRow: {minHeight: 62, paddingHorizontal: 16, paddingVertical: 10,
     flexDirection: 'row', alignItems: 'center', gap: 11},
-  pairButton: {minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center'},
   rowTitle: {color: color.label, fontSize: 16},
   actionText: {color: color.blue, fontSize: 16},
   flex: {flex: 1, minWidth: 0},
-  trailing: {marginLeft: 'auto'},
   muted: {color: color.secondary, fontSize: 14},
   nearby: {color: color.secondary, fontSize: 13},
   online: {color: color.green, fontSize: 13},
@@ -301,19 +222,12 @@ const styles = StyleSheet.create({
   disabled: {opacity: 0.55},
   disabledText: {color: color.secondary},
   pressed: {backgroundColor: color.separator},
-  empty: {color: color.secondary, fontSize: 14, padding: 16},
-  disclosureBody: {paddingHorizontal: 16, paddingBottom: 12},
-  logLine: {color: color.label, fontFamily: 'Menlo', fontSize: 11, paddingVertical: 4},
   tourInfo: {paddingHorizontal: 16, paddingTop: 14, gap: 6},
   buttonRow: {flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, paddingTop: 10},
   smallButton: {backgroundColor: color.blue, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 9},
   destructiveButton: {backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: color.red},
   smallButtonText: {color: 'white', fontSize: 14, fontWeight: '600'},
   destructiveText: {color: color.red},
-  referenceRow: {paddingVertical: 10, gap: 4},
-  referenceTitle: {color: color.label, fontFamily: 'Menlo', fontSize: 13, fontWeight: '500'},
-  toolName: {color: color.label, fontFamily: 'Menlo', fontSize: 13, fontWeight: '500'},
-  phrase: {color: color.secondary, fontSize: 14},
   banner: {borderRadius: 10, padding: 14, marginBottom: 18, gap: 5},
   bannerTitle: {flexDirection: 'row', alignItems: 'center', gap: 8},
   bannerHeading: {color: '#111', fontSize: 17, fontWeight: '700'},

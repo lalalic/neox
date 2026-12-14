@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  connectorSectionKeys,
   isConnectorActionAllowed,
   masterStatus,
   masterCommand,
@@ -17,8 +16,6 @@ const props: ConnectorScreenProps = {
   preferredMaster: {name: 'Studio Mac'},
   nearbyBridges: [{name: 'Studio Mac'}, {name: 'Travel Mac'}],
   credentialState: {hasCredential: true, checked: false, authenticated: false},
-  requestsLog: [],
-  registeredTools: [],
   hasTemporaryFiles: false,
   captureTour: {state: 'none'},
   onAction: () => {},
@@ -32,9 +29,15 @@ test('Master status only reports Online after authenticated connection', () => {
   assert.equal(masterStatus(false, {hasCredential: true, checked: false, authenticated: false}), 'Remote');
 });
 
-test('Connector keeps the six native grouped sections in order', () => {
-  assert.deepEqual(connectorSectionKeys(), ['neo-master', 'requests', 'actions', 'capture-tour', 'tools', 'shortcuts']);
-  assert.equal(connectorSectionKeys().length, 6);
+test('Connector retains Master, Settings, Actions and conditional Capture Tour only', () => {
+  const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
+  const bridge = readFileSync('src/nativeScreens.tsx', 'utf8');
+  const sections = [...screen.matchAll(/<Section[^>]*testID="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(sections, ['connector-section-neo-master', 'connectorSettingsMenu', 'connector-section-actions', 'connector-section-capture-tour']);
+  assert.doesNotMatch(screen, /connectorRequestsDisclosure|connectorToolsDisclosure|connectorShortcutsDisclosure|requestsLog|registeredTools|Siri \/ Shortcuts/);
+  assert.doesNotMatch(bridge, /requestsLog=|registeredTools=/);
+  assert.match(screen, /connectorCreateVlog/);
+  assert.match(screen, /captureTour\.state !== 'none'/);
 });
 
 test('action gate rejects unavailable and unknown mutations', () => {

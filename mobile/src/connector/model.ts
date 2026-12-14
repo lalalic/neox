@@ -17,7 +17,6 @@ export type MasterCredentialState = {
   checked: boolean;
   authenticated: boolean;
 };
-export type ConnectorTool = {name: string; summary?: string};
 export type CaptureTourStatus = {
   state: 'none' | 'pending' | 'ready' | 'recording' | 'completed' | 'cancelled';
   title?: string;
@@ -41,8 +40,6 @@ export type ConnectorScreenProps = {
   preferredMaster: PreferredMaster;
   nearbyBridges: NearbyBridge[];
   credentialState: MasterCredentialState;
-  requestsLog: string[];
-  registeredTools: ConnectorTool[] | string[];
   hasTemporaryFiles: boolean;
   captureTour: CaptureTourStatus;
   onAction: (action: string, payload?: ConnectorActionPayload) => void;
@@ -59,10 +56,6 @@ export function masterStatus(
   if (nearby && !credentials.hasCredential) return 'Pair needed';
   if (nearby) return 'Nearby';
   return 'Remote';
-}
-
-export function connectorSectionKeys(): string[] {
-  return ['neo-master', 'requests', 'actions', 'capture-tour', 'tools', 'shortcuts'];
 }
 
 export function isConnectorActionAllowed(

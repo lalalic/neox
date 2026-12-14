@@ -11,7 +11,7 @@ Development and release decisions follow [Neo Mobile OTA-first principles](../do
 | Chat | Bubbles, Markdown, offline Mermaid, composer, voice controls, local validation | Keychain, durable outbox, SSE/ACK, file/photo pickers, audio engine, protected Markcut preview |
 | Jobs | List, status, swipe, pagination interaction | Authorized REST/SSE, state persistence, pause/recover/cancel confirmation, detail/JEL |
 | Review | Grouped inbox, metadata, version UI and validation | Idempotent review feedback queue, protected video playback, questionnaire and final approval |
-| Connector | Master status, Requests, Actions, Tools and Siri sections | OAuth/Bonjour, local server, Camera Capture Tour, files, device permissions |
+| Connector | Master status, Settings, Actions and active Capture Tour | OAuth/Bonjour, local server, Camera Capture Tour, files, device permissions |
 
 Connector offers an explicit **Pair with nearby Mac** action. Nearby discovery is not authentication: pairing starts only after the user taps Pair, uses the selected saved HTTPS OAuth origin, displays a short verification number for the Mac's approval prompt, and stores the origin-bound OAuth grant only after approval and PKCE exchange. The retired Master Access Code flow remains under Advanced as a recovery option. Selecting a nearby Mac alone never shares credentials or marks it Online.
 

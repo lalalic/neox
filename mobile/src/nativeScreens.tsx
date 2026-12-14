@@ -110,8 +110,7 @@ export function ReactConnectorRoot(props:NativeProps) {
       hasCredential:state.hasCredential===true,
       checked:state.checked===true,
       authenticated:state.authenticated===true,
-    }} requestsLog={Array.isArray(props.requestsLog)?props.requestsLog.filter((x):x is string=>typeof x==='string'):[]}
-    registeredTools={Array.isArray(props.registeredTools)?props.registeredTools.filter((x):x is string=>typeof x==='string'):[]}
+    }}
     hasTemporaryFiles={props.hasTemporaryFiles===true}
     captureTour={{
       state:(['none','pending','ready','recording','completed','cancelled'].includes(tourState)?tourState:'none') as ConnectorScreenProps['captureTour']['state'],
