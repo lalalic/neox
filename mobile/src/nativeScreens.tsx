@@ -3,9 +3,10 @@ import {NativeModules} from 'react-native';
 import {ChatScreen} from './chat/ChatScreen';
 import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
-import {nativeReviewTarget, type ReviewGroup} from './review/model';
+import {type ReviewGroup} from './review/model';
 import {ConnectorScreen} from './connector/ConnectorScreen';
-import {masterCommand,type ConnectorScreenProps} from './connector/model';
+import {type ConnectorScreenProps} from './connector/model';
+import {chatIntent,reviewIntent,connectorIntent} from './services/nativeIntents';
 
 type NativePayload = Record<string,string|number|boolean|null>;
 type NativeProps = Record<string,unknown>;
@@ -45,28 +46,8 @@ export function ReactChatRoot(props:NativeProps) {
     error:str(props.dictationError)||null,
   };
   const onAction=(action:string,payload:Record<string,unknown>={})=>{
-    switch(action){
-    case 'draft.change':
-      if(typeof payload.draft==='string' && Array.from(payload.draft).length<=2000)
-        dispatch(props.session,'chat','setDraft',{text:payload.draft});
-      break;
-    case 'send':dispatch(props.session,'chat','send');break;
-    case 'attachment.add':
-      if(payload.source==='photo'||payload.source==='file')
-        dispatch(props.session,'chat',payload.source==='photo'?'attachPhoto':'attachFile');
-      break;
-    case 'attachment.remove':
-      if(typeof payload.id==='string')dispatch(props.session,'chat','removeAttachment',{id:payload.id});
-      break;
-    case 'history.clear':dispatch(props.session,'chat','clearHistory');break;
-    case 'voice.toggle':dispatch(props.session,'chat','toggleVoice');break;
-    case 'dictation.toggle':dispatch(props.session,'chat','toggleDictation');break;
-    case 'preview.markcut':
-      if(typeof payload.hash==='string'&&/^[a-f0-9]{64}$/i.test(payload.hash))
-        dispatch(props.session,'chat','openMarkcut',{hash:payload.hash});
-      break;
-    default:break;
-    }
+    const intent=chatIntent(action,payload);
+    if(intent)dispatch(props.session,'chat',intent.action,intent.payload);
   };
   return <ChatScreen items={items} attachments={attachments} draft={str(props.draft)}
     voiceState={voiceState} dictationState={dictationState} onAction={onAction}/>;
@@ -95,21 +76,8 @@ export function ReactReviewRoot(props:NativeProps) {
     })),
   })).filter(group=>group.id.length>0);
   const onAction=(action:string,payload:Record<string,unknown>={})=>{
-    switch(action){
-    case 'refresh':case 'retrySync':
-      dispatch(props.session,'review',action);break;
-    case 'removeGroup':
-      if(typeof payload.groupId==='string')dispatch(props.session,'review','remove',{id:payload.groupId});
-      break;
-    case 'openNativeReview': {
-      const target=nativeReviewTarget(groups,payload.groupId,payload.revisionId);
-      // Bind the explicit native-only action to the exact currently rendered
-      // group and revision. JS cannot submit or queue a decision.
-      if(target)dispatch(props.session,'review','openPreview',{id:target.revisionId,groupId:target.groupId});
-      break;
-    }
-    default:break;
-    }
+    const intent=reviewIntent(action,payload,groups);
+    if(intent)dispatch(props.session,'review',intent.action,intent.payload);
   };
   return <ReviewScreen groups={groups} syncStatus={{syncing:props.syncing===true,error:str(props.syncError)||undefined}}
     selectedRevisionId={typeof props.requestedPreviewID==='string'?props.requestedPreviewID:undefined}
@@ -134,18 +102,8 @@ export function ReactConnectorRoot(props:NativeProps) {
   const tour=props.captureTour && typeof props.captureTour==='object' ?props.captureTour as Record<string,unknown>:{};
   const tourState=str(tour.state);
   const onAction=(action:string,payload:Record<string,unknown>={})=>{
-    switch(action){
-    case 'selectMaster':case 'pairMaster':case 'openRemoteSetup': {
-      const command=masterCommand(action,payload,preferred,nearby);
-      if (command) dispatch(props.session,'connector',command.action,command.payload);
-      break;
-    }
-    case 'createVlog':dispatch(props.session,'connector','createVlog');break;
-    case 'clearTemp':dispatch(props.session,'connector','clearTemp');break;
-    case 'captureTourStart':case 'captureTourResume':case 'captureTourCancel':
-      dispatch(props.session,'connector',action);break;
-    default:break;
-    }
+    const intent=connectorIntent(action,payload,preferred,nearby);
+    if(intent)dispatch(props.session,'connector',intent.action,intent.payload);
   };
   return <ConnectorScreen transaction={transaction} preferredMaster={preferred}
     nearbyBridges={nearby} credentialState={{

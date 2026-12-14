@@ -3,6 +3,7 @@ import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import * as Updates from 'expo-updates';
 import {Linking, PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSignedUpdate} from './useSignedUpdate';
+import {neoPublicServices} from '../config/services';
 
 export type ConnectorSettingsPage = 'updates' | 'privacy' | 'storage' | 'about';
 
@@ -120,8 +121,15 @@ function StoragePage({hasTemporaryFiles,onClearTemp}: {hasTemporaryFiles:boolean
 }
 
 function AboutPage() {
+  const [error,setError]=useState(false);
+  const openWebsite=async()=>{
+    try {await Linking.openURL(neoPublicServices.website);}
+    catch {setError(true);}
+  };
   return <Section title="Neo Mobile">
     <Text style={styles.aboutText}>Connect to your Mac, follow jobs, review previews, and chat from your iPhone.</Text>
+    <Action id="connectorNeoWebsite" icon="safari" label="Neo website" onPress={()=>{void openWebsite();}}/>
+    {error?<Text style={styles.note}>Unable to open Neo website.</Text>:null}
   </Section>;
 }
 

@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {checkSignedUpdate,updatePresentation,updateMessage,type UpdateClient,type UpdatePhase} from '../src/connector/updateModel.ts';
-import {neoPersonalURLs,personalServiceURLs,probeUpdateService} from '../src/config/endpoints.ts';
+import {neoPersonalURLs,personalServiceURLs,neoPublicServices,servicePolicy} from '../src/config/services.ts';
+import {probeUpdateService} from '../src/services/updateService.ts';
 
 const idle={
   isUpdatePending:false,isChecking:false,isDownloading:false,isRestarting:false,
@@ -102,4 +103,13 @@ test('misrouted, malformed, redirected and timed-out service checks do not repor
   assert.equal(await probeUpdateService(async(_url,options)=>new Promise((_resolve,reject)=>{
     options.signal?.addEventListener('abort',()=>reject(new Error('timeout')));
   }),neoPersonalURLs,2),'unavailable');
+});
+
+test('OTA-owned public service registry carries no secret or native override',()=>{
+  assert.equal(neoPublicServices.website,'https://neo.qili2.com/');
+  assert.equal(neoPublicServices.setupHelp,'https://neo.qili2.com/setup');
+  assert.equal(servicePolicy.publicHealthTimeoutMs,6000);
+  assert.equal(Object.isFrozen(neoPublicServices),true);
+  assert.equal(Object.isFrozen(neoPersonalURLs),true);
+  for(const key of Object.keys(neoPublicServices)) assert.match(neoPublicServices[key as keyof typeof neoPublicServices],/^https:\/\//);
 });
