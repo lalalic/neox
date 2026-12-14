@@ -108,22 +108,6 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
       </View>)}
     </Section>
 
-    <Section title="Settings" testID="connectorSettingsMenu">
-      {connectorSettingsPages.map((item,index)=><React.Fragment key={item.key}>
-        {index?<View style={styles.separator}/>:null}
-        <Pressable accessibilityRole="button" accessibilityLabel={item.title} accessibilityHint={item.hint}
-          testID={`connectorMenu-${item.key}`} onPress={()=>setSettingsPage(item.key)}
-          style={styles.settingsRow}>
-          <Icon name={item.icon} tint={color.blue}/>
-          <View style={styles.flex}>
-            <Text style={styles.rowTitle}>{item.title}</Text>
-            <Text style={styles.muted}>{item.hint}</Text>
-          </View>
-          <Icon name="chevron.right" size={14}/>
-        </Pressable>
-      </React.Fragment>)}
-    </Section>
-
     <Section title="Actions" testID="connector-section-actions">
       <ActionRow title="Create Vlog" symbol="film.stack" onPress={() => dispatch('createVlog')}
         testID="connectorCreateVlog" accessibilityLabel="Create a vlog using the native Photos workflow"/>
@@ -149,6 +133,23 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     </Section>
 
     </> : null}
+
+    <Section title="Settings" testID="connectorSettingsMenu">
+      {connectorSettingsPages.map((item,index)=><React.Fragment key={item.key}>
+        {index?<View style={styles.separator}/>:null}
+        <Pressable accessibilityRole="button" accessibilityLabel={item.title} accessibilityHint={item.hint}
+          testID={`connectorMenu-${item.key}`} onPress={()=>setSettingsPage(item.key)}
+          style={styles.settingsRow}>
+          <Icon name={item.icon} tint={color.blue}/>
+          <View style={styles.flex}>
+            <Text style={styles.rowTitle}>{item.title}</Text>
+            <Text style={styles.muted}>{item.hint}</Text>
+          </View>
+          <Icon name="chevron.right" size={14}/>
+        </Pressable>
+      </React.Fragment>)}
+    </Section>
+
   </ScrollView>;
 }
 

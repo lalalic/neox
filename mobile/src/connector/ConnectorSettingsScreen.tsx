@@ -3,6 +3,7 @@ import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import * as Updates from 'expo-updates';
 import {Linking, PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSignedUpdate} from './useSignedUpdate';
+import {runningVersion} from './updateModel';
 import {neoPublicServices} from '../config/services';
 
 export type ConnectorSettingsPage = 'updates' | 'privacy' | 'storage' | 'about';
@@ -27,10 +28,10 @@ function Icon({name,size=20}: {name:string;size?:number}) {
   return <SymbolView name={name as SymbolViewProps['name']} tintColor={c.blue} size={size} accessible={false}/>;
 }
 
-function Detail({label,value}: {label:string;value:string}) {
+function Detail({label,value,id}: {label:string;value:string;id?:string}) {
   return <View style={styles.detailRow}>
     <Text style={styles.text}>{label}</Text>
-    <Text style={styles.detailValue} selectable>{value}</Text>
+    <Text testID={id} style={styles.detailValue} selectable>{value}</Text>
   </View>;
 }
 
@@ -54,7 +55,15 @@ function Action({label,icon,id,onPress,disabled}: {
 
 function UpdatePage() {
   const update=useSignedUpdate();
+  const version=runningVersion(Updates);
   return <>
+    <Section title="Current Version">
+      <Detail label="Native runtime" value={version.native} id="connectorNativeVersion"/>
+      <View style={styles.divider}/>
+      <Detail label="UI version" value={version.ui} id="connectorUIVersion"/>
+      {version.release?<><View style={styles.divider}/>
+        <Detail label="Release ID" value={version.release} id="connectorReleaseID"/></>:null}
+    </Section>
     <Section title="Software Update">
       <Action id="connectorCheckUpdates" icon="arrow.down.circle"
         label={update.busy?'Checking…':'Check for Updates'} disabled={!update.canCheck}

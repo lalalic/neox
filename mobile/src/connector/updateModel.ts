@@ -67,3 +67,18 @@ export function updatePresentation(enabled:boolean, snapshot:UpdateSnapshot, loc
     phase=updateFailure(snapshot.downloadError??snapshot.checkError);
   return {busy,ready,phase,message:updateMessage[phase]};
 }
+
+/** Describe only the running bundle, never the pending download. */
+export function runningVersion(info:{
+  runtimeVersion:string|null; updateId:string|null; createdAt:Date|null;
+  isEmbeddedLaunch:boolean; isEnabled:boolean;
+}){
+  const date=info.createdAt && Number.isFinite(info.createdAt.getTime())
+    ? info.createdAt.toISOString().slice(0,19).replace('T',' ')+' UTC' : null;
+  const id=info.updateId?.slice(0,8);
+  return {
+    native:info.runtimeVersion??'Unavailable',
+    ui:info.isEmbeddedLaunch?'Built-in':!info.isEnabled?'Unavailable':date??(id??'Unavailable'),
+    release:info.updateId??null,
+  };
+}

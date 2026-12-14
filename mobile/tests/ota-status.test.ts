@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {checkSignedUpdate,updatePresentation,updateMessage,type UpdateClient,type UpdatePhase} from '../src/connector/updateModel.ts';
+import {checkSignedUpdate,updatePresentation,updateMessage,runningVersion,type UpdateClient,type UpdatePhase} from '../src/connector/updateModel.ts';
 import {neoPersonalURLs,personalServiceURLs,neoPublicServices,servicePolicy} from '../src/config/services.ts';
 import {probeUpdateService} from '../src/services/updateService.ts';
 
@@ -112,4 +112,13 @@ test('OTA-owned public service registry carries no secret or native override',()
   assert.equal(Object.isFrozen(neoPublicServices),true);
   assert.equal(Object.isFrozen(neoPersonalURLs),true);
   for(const key of Object.keys(neoPublicServices)) assert.match(neoPublicServices[key as keyof typeof neoPublicServices],/^https:\/\//);
+});
+
+test('version shows the running native runtime and signed UI release, not a pending update',()=>{
+  const info={runtimeVersion:'neo-mobile-native-7',updateId:'e1c4e239-86ec-45b6-aeed-688df289d0a9',
+    createdAt:new Date('2026-12-14T22:43:00Z'),isEmbeddedLaunch:false,isEnabled:true};
+  assert.deepEqual(runningVersion(info),{native:'neo-mobile-native-7',ui:'2026-12-14 22:43:00 UTC',release:info.updateId});
+  assert.equal(runningVersion({...info,isEmbeddedLaunch:true}).ui,'Built-in');
+  assert.deepEqual(runningVersion({runtimeVersion:null,updateId:null,createdAt:null,isEmbeddedLaunch:false,isEnabled:false}),
+    {native:'Unavailable',ui:'Unavailable',release:null});
 });

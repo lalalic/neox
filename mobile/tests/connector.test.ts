@@ -29,11 +29,11 @@ test('Master status only reports Online after authenticated connection', () => {
   assert.equal(masterStatus(false, {hasCredential: true, checked: false, authenticated: false}), 'Remote');
 });
 
-test('Connector retains Master, Settings, Actions and conditional Capture Tour only', () => {
+test('Connector retains Master, Actions, conditional Capture Tour and Settings last', () => {
   const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
   const bridge = readFileSync('src/nativeScreens.tsx', 'utf8');
   const sections = [...screen.matchAll(/<Section[^>]*testID="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(sections, ['connector-section-neo-master', 'connectorSettingsMenu', 'connector-section-actions', 'connector-section-capture-tour']);
+  assert.deepEqual(sections, ['connector-section-neo-master', 'connector-section-actions', 'connector-section-capture-tour', 'connectorSettingsMenu']);
   assert.doesNotMatch(screen, /connectorRequestsDisclosure|connectorToolsDisclosure|connectorShortcutsDisclosure|requestsLog|registeredTools|Siri \/ Shortcuts/);
   assert.doesNotMatch(bridge, /requestsLog=|registeredTools=/);
   assert.match(screen, /connectorCreateVlog/);
