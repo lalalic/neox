@@ -137,18 +137,19 @@ final class DemoRecorder: NSObject {
         guard #available(macOS 12.3, *) else { return statusJSON() }
         guard state == "recording" else { return statusJSON() }
         stopInputTimeTrack()
+        var stopPhase = "stopCapture"
         do {
             if let active = stream as? SCStream {
-                // Explicitly detach the file recording output before stopping
-                // the screen stream. A finished MOV is not proof that macOS
-                // has released the separate system recording menu item.
-                if #available(macOS 15.0, *),
-                   let recording = systemRecording as? DemoSystemRecording {
-                    try active.removeRecordingOutput(recording.output)
-                }
+                // Apple ScreenCaptureKit stops and finalizes any attached
+                // SCRecordingOutput automatically when stopCapture runs.
+                // removeRecordingOutput is only for continuing a live stream
+                // without recording. Calling it before stopCapture sometimes
+                // throws SCStreamErrorInvalidParameter, leaving a large MOV
+                // without its final moov atom and a stale task-tray indicator.
                 try await active.stopCapture()
             }
             self.stream = nil
+            stopPhase = "finalizeRecording"
             if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
                 elapsed = try await systemRecording.finish()
             } else if let videoWriter = videoWriter as? DemoVideoWriter {
@@ -170,7 +171,11 @@ final class DemoRecorder: NSObject {
                 }
                 try? await active.stopCapture()
             }
-            fail(error)
+            let nativeError = error as NSError
+            fail(DemoRecorderError.message(
+                "Demo stop failed during " + stopPhase + " (" +
+                nativeError.domain + ":" + String(nativeError.code) +
+                "): " + error.localizedDescription))
         }
         return statusJSON()
     }
