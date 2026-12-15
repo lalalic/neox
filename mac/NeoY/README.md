@@ -75,15 +75,16 @@ an agent-controlled route. This does not cancel an accepted Neo/Relay task.
 
 ### Animated desktop behavior and duplex voice (macOS 14+)
 
-Neo Sprite speaks to the **resident Codex Sprite Orchestrator** also used by Neo
+Neo Sprite speaks to the **resident Codex Orchestrator** also used by Neo
 Mobile. Sprite sends authorized `source=sprite` requests to Neo Models' existing
 `/orchestrator-chat/messages` route; Neo Mobile's existing messages (with no
 `source`) still work unchanged and use the same durable queue, conversation
 thread and event stream. The resident agent contract is
-`neo/agents/sprite-orchestrator.agent.md`: talk, understand and **delegate**
-tasks, never implement them inside the conversational thread. Orchestrator
-runs with low/fast reasoning effort. Sprite listens to authenticated SSE
-status changes across both clients and communicates them through **colors,
+`neo/agents/orchestrator.agent.md`: talk, understand and coordinate
+missions, creating Relay Jobs directly rather than implementing them inside
+the conversational thread. Orchestrator runs with medium reasoning effort.
+Sprite listens to authenticated SSE status changes across both clients and
+communicates them through **colors,
 poses and movement, without floating text**. Optional OpenRouter Jev 1.14
 chooses one of a small whitelist of gestures from sanitized local state;
 missing/offline credentials fall back to deterministic local animations.
