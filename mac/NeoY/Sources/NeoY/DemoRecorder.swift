@@ -122,12 +122,16 @@ final class DemoRecorder: NSObject {
             // the output attached keeps the macOS "Stop Recording" menu icon
             // alive even though DemoRecorder reports an error.
             if let active = stream as? SCStream {
+                try? await active.stopCapture()
                 if #available(macOS 15.0, *),
                    let recording = systemRecording as? DemoSystemRecording {
                     try? active.removeRecordingOutput(recording.output)
+                    recording.releaseOutput()
                 }
-                try? await active.stopCapture()
             }
+            self.stream = nil
+            self.systemRecording = nil
+            self.videoWriter = nil
             fail(error)
             return statusJSON()
         }
@@ -139,24 +143,28 @@ final class DemoRecorder: NSObject {
         stopInputTimeTrack()
         var stopPhase = "stopCapture"
         do {
-            if let active = stream as? SCStream {
-                // Apple ScreenCaptureKit stops and finalizes any attached
-                // SCRecordingOutput automatically when stopCapture runs.
-                // removeRecordingOutput is only for continuing a live stream
-                // without recording. Calling it before stopCapture sometimes
-                // throws SCStreamErrorInvalidParameter, leaving a large MOV
-                // without its final moov atom and a stale task-tray indicator.
-                try await active.stopCapture()
-            }
-            self.stream = nil
+            let activeStream = stream as? SCStream
+            // A recording output must NOT be removed while SCStream is still
+            // capturing: ScreenCaptureKit can report invalid parameter and
+            // leave a corrupt MOV. First stop, then await the recording file
+            // delegate, and only then dispose of recording output resources.
+            if let activeStream { try await activeStream.stopCapture() }
             stopPhase = "finalizeRecording"
-            if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
-                elapsed = try await systemRecording.finish()
+            if #available(macOS 15.0, *),
+               let recording = systemRecording as? DemoSystemRecording {
+                elapsed = try await recording.finish()
+                stopPhase = "releaseRecordingOutput"
+                // Best effort: some macOS versions report "already removed"
+                // after stopCapture automatically finalizes the output.
+                // The MOV is already finalized; cleanup cannot invalidate it.
+                if let activeStream { try? activeStream.removeRecordingOutput(recording.output) }
+                recording.releaseOutput()
             } else if let videoWriter = videoWriter as? DemoVideoWriter {
                 elapsed = try await videoWriter.finish()
             } else {
                 throw DemoRecorderError.message("No screen recording backend was configured")
             }
+            self.stream = nil
             self.systemRecording = nil
             self.videoWriter = nil
             state = "completed"
@@ -165,12 +173,16 @@ final class DemoRecorder: NSObject {
             // Even a failed recording output detach must not leave the real
             // desktop SCStream alive behind a terminal "error" status.
             if let active = stream as? SCStream {
+                try? await active.stopCapture()
                 if #available(macOS 15.0, *),
                    let recording = systemRecording as? DemoSystemRecording {
                     try? active.removeRecordingOutput(recording.output)
+                    recording.releaseOutput()
                 }
-                try? await active.stopCapture()
             }
+            self.stream = nil
+            self.systemRecording = nil
+            self.videoWriter = nil
             let nativeError = error as NSError
             fail(DemoRecorderError.message(
                 "Demo stop failed during " + stopPhase + " (" +
@@ -187,15 +199,16 @@ final class DemoRecorder: NSObject {
             return statusJSON()
         }
         if let active = stream as? SCStream {
+            try? await active.stopCapture()
             if #available(macOS 15.0, *),
                let recording = systemRecording as? DemoSystemRecording {
                 try? active.removeRecordingOutput(recording.output)
             }
-            try? await active.stopCapture()
         }
         self.stream = nil
         if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
             systemRecording.cancel()
+            systemRecording.releaseOutput()
         }
         systemRecording = nil
         (videoWriter as? DemoVideoWriter)?.cancel()
@@ -431,6 +444,13 @@ private final class DemoSystemRecording: NSObject, SCRecordingOutputDelegate, @u
 
     func cancel() {
         if result == nil { complete(.failure(DemoRecorderError.message("Demo recording cancelled"))) }
+    }
+
+    // Break any ScreenCaptureKit/delegate ownership after the final MOV is
+    // complete. Native macOS may keep the recording stop menu extra visible
+    // until the output itself (not only the SCStream) is fully released.
+    func releaseOutput() {
+        output = nil
     }
 
     func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {}
