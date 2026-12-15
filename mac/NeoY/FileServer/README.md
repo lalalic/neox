@@ -19,11 +19,7 @@ only on a randomly chosen localhost port and requires a per-launch token sent
 solely by NeoY's reverse proxy. It exits when its parent disappears.
 
 Mounted files retain `/files/<mount>/<relative>`; the old `/files/...` and
-`/public/...` static-root routes remain supported. Markcut-generated video snapshots
-also use `/preview-files/_neoy/markcut/generated/<revision>/<file>.mp4`, strictly
-scoped to that existing public export directory. This closes the bypass where
-Markcut historically served generated movie assets as full-sized `/files/_neoy/…`
-media; other `_neoy` preview paths remain denied. For
+`/public/...` static-root routes remain supported. Markcut publishes through an ordinary `markcut` mount at `/files/markcut/`. The file server has no product-specific preview routing. The retired `_neoy` namespace returns 404, including the static-root alias. For
 `/preview-files/<mount>/<relative>`, the server finds the media folder's
 `metadata.json` and maps the **full original filename** to its
 `normalized` field (e.g. `.normalized/001.mov_full.mp4`), only if that

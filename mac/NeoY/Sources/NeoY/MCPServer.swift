@@ -968,6 +968,10 @@ public final class MCPServer {
             let immutableFileHeaders = headers
             // Static file serving: GET/HEAD /files/... (alias /public/... kept for compatibility)
             if ["GET", "HEAD"].contains(method),
+               let decoded = path.removingPercentEncoding,
+               ["/files/_neoy/", "/preview-files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
+                sendHTTP(connection: connection, status: 404, body: nil)
+            } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/"),
                let tail = path.removingPercentEncoding?.dropFirst("/files/".count),
                let slash = tail.firstIndex(of: "/"),
@@ -997,22 +1001,6 @@ public final class MCPServer {
                         self?.serveStaticFile(relativePath: selected, root: mount, rangeHeader: immutableRangeHeader,
                                               headOnly: method == "HEAD", connection: connection,
                                               allowVisionProxy: selected != relative)
-                    }
-                }
-            } else if ["GET", "HEAD"].contains(method),
-               path.hasPrefix("/preview-files/_neoy/markcut/generated/"),
-               let root = _staticFileRoot {
-                let relative = String(path.dropFirst("/preview-files/".count))
-                let hasTimeSlice = URLComponents(string: "http://localhost\(requestTarget)")?.queryItems?
-                    .contains(where: { $0.name == "startSeconds" || $0.name == "durationSeconds" }) ?? false
-                serveRustOrSwift(method: method, path: requestTarget, requestHeaders: immutableFileHeaders,
-                                 connection: connection) { [weak self] in
-                    if hasTimeSlice {
-                        self?.sendHTTP(connection: connection, status: 503, body: nil)
-                    } else {
-                        self?.serveStaticFile(relativePath: relative, root: root,
-                                              rangeHeader: immutableRangeHeader,
-                                              headOnly: method == "HEAD", connection: connection)
                     }
                 }
             } else if ["GET", "HEAD"].contains(method),

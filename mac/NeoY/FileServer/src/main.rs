@@ -248,18 +248,12 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
     let Some(components) = public_components(&decoded) else {
         return denied(actix_web::http::StatusCode::FORBIDDEN);
     };
+    if components.first() == Some(&"_neoy") {
+        return denied(actix_web::http::StatusCode::NOT_FOUND);
+    }
     let (root, rel) = if route != "public" && components.len() >= 2 {
         if let Some(root) = mounted_root(&state, components[0]) {
             (Some(root), components[1..].join("/"))
-        } else if route == "preview"
-            && components.len() >= 5
-            && components[0] == "_neoy"
-            && components[1] == "markcut"
-            && components[2] == "generated"
-        {
-            // Markcut snapshots media under the existing public export root,
-            // not under a user mount. Only generated media may use this route.
-            (state.static_root.clone(), decoded.to_string())
         } else if route == "preview" {
             (None, String::new())
         } else {
@@ -450,13 +444,13 @@ mod tests {
         )
         .unwrap();
         fs::write(static_root.join("public.txt"), b"public-static-content").unwrap();
-        let exported = static_root.join("_neoy/markcut/generated/fixture");
+        let exported = static_root.join("markcut/generated/fixture");
         fs::create_dir_all(&exported).unwrap();
         fs::write(exported.join("clip.mp4"), b"exported-preview-source").unwrap();
         fs::write(mount.join("run/input/media/metadata.json"),
             r#"{"original.mp4":{"normalized":".normalized/proxy.mp4"},"photo.heic":{"normalized":".normalized/photo.heic_384.jpg"}}"#).unwrap();
         let mounts = temp.path().join("mounts.json");
-        fs::write(&mounts, serde_json::json!({"media":mount}).to_string()).unwrap();
+        fs::write(&mounts, serde_json::json!({"media":mount,"markcut":static_root.join("markcut")}).to_string()).unwrap();
         (
             temp,
             State {
@@ -538,7 +532,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn supports_markcut_generated_preview_with_strict_namespace() {
+    async fn supports_generic_mounted_markcut_exports_and_rejects_retired_namespace() {
         let (_temp, state) = fixture();
         let app = test::init_service(
             App::new()
@@ -547,8 +541,8 @@ mod tests {
         )
         .await;
         let token = "testsecret123456789012345678901234";
-        let original = "/files/_neoy/markcut/generated/fixture/clip.mp4";
-        let preview = "/preview-files/_neoy/markcut/generated/fixture/clip.mp4?pv=1234567890abcdef";
+        let original = "/files/markcut/generated/fixture/clip.mp4";
+        let preview = "/preview-files/markcut/generated/fixture/clip.mp4?pv=1234567890abcdef";
         for path in [original, preview] {
             let req = test::TestRequest::get()
                 .uri(path)
@@ -568,7 +562,10 @@ mod tests {
             assert_eq!(&test::read_body(res).await[..], b"exported-preview-source");
         }
         for path in [
-            "/preview-files/_neoy/markcut/player/sneaky.mp4",
+            "/files/_neoy/markcut/generated/fixture/clip.mp4",
+            "/preview-files/_neoy/markcut/generated/fixture/clip.mp4",
+            "/public/_neoy/markcut/generated/fixture/clip.mp4",
+            "/preview-files/markcut/player/sneaky.mp4",
             "/preview-files/_neoy/markcut/cache/sneaky.mp4",
             "/preview-files/_neoy/other/fixture/clip.mp4",
             "/preview-files/_neoy/markcut/generated/fixture/%2e%2e/clip.mp4",

@@ -967,7 +967,7 @@ final class RemoteMCPClient: ObservableObject {
         guard let player = media["playerUrl"] as? String,
               let url = URL(string: player), let gateway = URL(string: endpoint),
               url.scheme == "https", url.host == gateway.host,
-              url.path.hasPrefix("/files/_neoy/markcut/") else {
+              url.path.hasPrefix("/files/markcut/") else {
             throw RemoteError.toolFailure("Master returned an untrusted Markcut player URL")
         }
         return media
