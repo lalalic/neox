@@ -984,11 +984,9 @@ public final class MCPServer {
                                                             headOnly: method == "HEAD", connection: connection) == true {
                         return
                     }
-                    let authorized = Self.normalizedAssetAuthorized(relativePath: relative, root: mount)
                     self?.serveStaticFile(relativePath: relative,
                                           root: mount, rangeHeader: immutableRangeHeader,
-                                          headOnly: method == "HEAD", connection: connection,
-                                          allowVisionProxy: authorized)
+                                          headOnly: method == "HEAD", connection: connection)
                 }
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/") || path.hasPrefix("/public/"),
@@ -1585,43 +1583,6 @@ public final class MCPServer {
 
     // MARK: - Static File Serving
 
-    // An explicit .normalized URL is allowed only when a Markcut Vision
-    // metadata record identifies the exact proxy. File Server never chooses
-    // source vs normalized media; the Player owns that decision.
-    nonisolated static func normalizedAssetAuthorized(relativePath: String, root: URL) -> Bool {
-        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 4,
-              parts.suffix(4).elementsEqual(["input","media",".normalized",parts.last ?? ""]),
-              !relativePath.contains("\\"),
-              parts.enumerated().allSatisfy({ i,p in
-                  !p.isEmpty && p != "." && p != ".." && (p == ".normalized" ? i == parts.count-2 : !p.hasPrefix("."))
-              }) else { return false }
-        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
-        let mediaDir = root.appendingPathComponent(parts.dropLast(2).joined(separator: "/"))
-            .resolvingSymlinksInPath().standardizedFileURL
-        let proxyFile = parts.last ?? ""
-        let proxy = mediaDir.appendingPathComponent(".normalized/" + proxyFile)
-            .resolvingSymlinksInPath().standardizedFileURL
-        guard mediaDir.path.hasPrefix(base + "/"),
-              proxy.path.hasPrefix(base + "/"),
-              FileManager.default.fileExists(atPath: proxy.path) else { return false }
-        let manifest = mediaDir.appendingPathComponent("metadata.json")
-        guard manifest.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(base + "/"),
-              let bytes = (try? manifest.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              bytes > 0 && bytes <= 4*1024*1024,
-              let data = try? Data(contentsOf: manifest),
-              let records = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
-        else { return false }
-        let expected = ".normalized/" + proxyFile
-        return records.contains { name,record in
-            !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") &&
-            record["normalized"] as? String == expected &&
-            mediaDir.appendingPathComponent(name).resolvingSymlinksInPath()
-                .standardizedFileURL.path.hasPrefix(base + "/") &&
-            FileManager.default.fileExists(atPath: mediaDir.appendingPathComponent(name).path)
-        }
-    }
-
     /// Delegate only file content over private loopback; preserve the exact
     /// existing Swift fallback, URL surface and mount policy on failure.
     nonisolated private func serveRustOrSwift(method: String, path: String,
@@ -1689,12 +1650,11 @@ public final class MCPServer {
         root: URL,
         rangeHeader: String?,
         headOnly: Bool,
-        connection: NWConnection,
-        allowVisionProxy: Bool = false
+        connection: NWConnection
     ) {
         // Never expose hidden project metadata, credentials, or traversal segments.
         let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
-        guard !segments.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || ($0.hasPrefix(".") && !(allowVisionProxy && $0 == ".normalized")) }),
+        guard !segments.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || $0.hasPrefix(".") }),
               !relativePath.contains("\\") else {
             sendHTTP(connection: connection, status: 403, body: Data("Forbidden".utf8))
             return

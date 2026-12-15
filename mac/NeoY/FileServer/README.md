@@ -30,17 +30,15 @@ a proxy is present in its metadata.json. All Players choose normalized during
 preview and use src for full-quality rendering or export. File Server does not
 select, replace, or transcode media.
 
-The ordinary /files/<mount>/<relative> route serves the selected file directly.
-Explicit /files/<mount>/.../input/media/.normalized/<filename> requests are
-allowed ONLY when Vision metadata.json lists that exact proxy for an existing
-source file; all other hidden paths remain forbidden. The publisher attaches a
-content-version pv query to normalized URLs for safe CDN invalidation. HTTP
-Range, ETag, and conditional requests use the normal Actix static handler.
+The Markcut publisher exports only selected preview assets under the existing
+`/files/markcut/generated/` mount. The ordinary static handler serves those files
+without interpreting Vision metadata. Hidden cache paths stay forbidden.
+HTTP Range, ETag, and conditional requests use the normal Actix static handler.
 
 Source Markdown stays unchanged. Browser navigation with Accept: text/html to
 a published video.md returns the single shared Player; tool and data readers
 receive the original text/markdown at the same URL. No per-video HTML exists.
-Swift fallback uses the same allowlist and document content negotiation.
+Swift fallback uses the same hidden-path policy and document content negotiation.
 
 On sidecar connection failure **before any response bytes**, the gateway uses
 the original Swift file handler. Responses that have started streaming are
@@ -61,8 +59,7 @@ replace the installed bundle manually. The runtime is started and stopped by
 NeoY's `MCPServer`. No PM2 or extra external port is required.
 
 Security tests cover traversal, encoded hidden segments, outside-root symlinks,
-unauthorized loopback access, Range/416, HEAD, ETag/304, explicit manifest
-allowlisted normalized assets, and rejection of the retired preview route. Validate real HTTP/seek playback against the Swift gateway before
+unauthorized loopback access, Range/416, HEAD, ETag/304, ordinary published preview assets, and rejection of the retired preview route. Validate real HTTP/seek playback against the Swift gateway before
 retiring the fallback.
 
 For immediate local rollback, launch NeoY with `NEOY_FILE_SERVER_BACKEND=swift`;

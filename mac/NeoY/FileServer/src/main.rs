@@ -7,7 +7,6 @@ use cap_std::fs::Dir;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -16,9 +15,6 @@ struct State {
     mounts: PathBuf,
     static_root: Option<PathBuf>,
 }
-
-// The only proxy index is Markcut's source-folder metadata.json.
-type MediaMetadata = HashMap<String, serde_json::Value>;
 
 fn public_components(path: &str) -> Option<Vec<&str>> {
     if path.is_empty() || path.contains('\\') || path.contains('\0') || path.len() > 4096 {
@@ -29,35 +25,6 @@ fn public_components(path: &str) -> Option<Vec<&str>> {
         .iter()
         .any(|p| p.is_empty() || *p == "." || *p == ".." || p.starts_with('.'))
     {
-        return None;
-    }
-    Some(parts)
-}
-
-// Explicit proxies are still served as ordinary files; metadata authorizes
-// the exact filename, but does not select or rewrite any player source.
-fn normalized_components(path: &str) -> Option<Vec<&str>> {
-    if path.is_empty() || path.len() > 4096 || path.contains('\\') || path.contains('\0') {
-        return None;
-    }
-    let parts: Vec<_> = path.split('/').collect();
-    let index = parts.iter().position(|p| *p == ".normalized")?;
-    // Parts include the mount name. The hidden directory can only appear
-    // after <run>/input/media, before one plain proxy filename.
-    if index < 3
-        || index + 2 != parts.len()
-        || parts[index - 2] != "input"
-        || parts[index - 1] != "media"
-    {
-        return None;
-    }
-    if parts.iter().enumerate().any(|(i, p)| {
-        p.is_empty()
-            || *p == "."
-            || *p == ".."
-            || p.contains('\\')
-            || (p.starts_with('.') && i != index)
-    }) {
         return None;
     }
     Some(parts)
@@ -83,44 +50,6 @@ fn mounted_root(state: &State, mount: &str) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(root))
-}
-
-fn load_metadata(dir: &Dir, path: &Path) -> Option<MediaMetadata> {
-    let file = dir.open(path).ok()?;
-    if file.metadata().ok()?.len() > 4 * 1024 * 1024 {
-        return None;
-    }
-    let mut json = String::new();
-    file.take(4 * 1024 * 1024).read_to_string(&mut json).ok()?;
-    serde_json::from_str(&json).ok()
-}
-
-fn normalized_authorized(dir: &Dir, relative: &str) -> bool {
-    let Some((media_dir, file)) = relative.rsplit_once("/.normalized/") else {
-        return false;
-    };
-    if file.is_empty() || file.starts_with('.') || file.contains('/') || file.contains('\\') {
-        return false;
-    }
-    if !media_dir.ends_with("/input/media") && media_dir != "input/media" {
-        return false;
-    }
-    let Some(metadata) = load_metadata(dir, &PathBuf::from(media_dir).join("metadata.json")) else {
-        return false;
-    };
-    let expected = format!(".normalized/{file}");
-    metadata.iter().any(|(source, record)| {
-        !source.is_empty()
-            && !source.starts_with('.')
-            && !source.contains('/')
-            && !source.contains('\\')
-            && record.get("normalized").and_then(|v| v.as_str()) == Some(expected.as_str())
-            && dir
-                .open(format!("{media_dir}/{source}"))
-                .ok()
-                .and_then(|f| f.metadata().ok())
-                .is_some_and(|m| m.is_file())
-    })
 }
 
 fn mimetype(path: &str) -> mime::Mime {
@@ -272,14 +201,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(s) => s,
         Err(_) => return denied(actix_web::http::StatusCode::FORBIDDEN),
     };
-    let normalized = route == "files" && normalized_components(&decoded).is_some();
-    let Some(components) = public_components(&decoded).or_else(|| {
-        if normalized {
-            normalized_components(&decoded)
-        } else {
-            None
-        }
-    }) else {
+    let Some(components) = public_components(&decoded) else {
         return denied(actix_web::http::StatusCode::FORBIDDEN);
     };
     if components.first() == Some(&"_neoy") {
@@ -288,8 +210,6 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
     let (root, rel) = if route == "files" && components.len() >= 2 {
         if let Some(root) = mounted_root(&state, components[0]) {
             (Some(root), components[1..].join("/"))
-        } else if normalized {
-            (None, String::new())
         } else {
             (state.static_root.clone(), decoded.to_string())
         }
@@ -303,13 +223,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(d) => d,
         Err(_) => return denied(actix_web::http::StatusCode::NOT_FOUND),
     };
-    // No proxy selection: only the exact normalized pathname authorized by
-    // Markcut Vision's metadata is accessible, under the ordinary /files URL.
-    if normalized && !normalized_authorized(&dir, &rel) {
-        return denied(actix_web::http::StatusCode::FORBIDDEN);
-    }
-    let selected = rel.clone();
-    let file = match dir.open(&selected) {
+    let file = match dir.open(&rel) {
         Ok(f) => f,
         Err(_) => return denied(actix_web::http::StatusCode::NOT_FOUND),
     };
@@ -324,11 +238,11 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
     // Read-only access: no transcoding, normalization decisions or cache writes.
     let selected_file = file.into_std();
     // NamedFile serves an already-opened descriptor, keeping mount confinement.
-    match NamedFile::from_file(selected_file, &selected) {
+    match NamedFile::from_file(selected_file, &rel) {
         Ok(named) => {
             let length = named.file().metadata().ok().map(|m| m.len());
             let mut response = named
-                .set_content_type(mimetype(&selected))
+                .set_content_type(mimetype(&rel))
                 .disable_content_disposition()
                 .into_response(&req);
             if req.method() == actix_web::http::Method::HEAD
@@ -341,7 +255,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
                     }
                 }
             }
-            if route == "files" && selected.ends_with(".md") {
+            if route == "files" && rel.ends_with(".md") {
                 // HTML/navigation and raw Markdown share the same canonical
                 // URL. Never cache one representation as the other.
                 response.headers_mut().insert(
@@ -351,12 +265,6 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
                 response.headers_mut().insert(
                     header::VARY,
                     header::HeaderValue::from_static("Accept, Sec-Fetch-Dest"),
-                );
-            }
-            if normalized {
-                response.headers_mut().insert(
-                    header::CACHE_CONTROL,
-                    header::HeaderValue::from_static("no-store, max-age=0"),
                 );
             }
             response.headers_mut().insert(
@@ -477,8 +385,8 @@ mod tests {
         let exported = static_root.join("markcut/generated/fixture");
         fs::create_dir_all(&exported).unwrap();
         fs::write(exported.join("clip.mp4"), b"exported-preview-source").unwrap();
-        fs::write(mount.join("run/input/media/metadata.json"),
-            r#"{"original.mp4":{"normalized":".normalized/proxy.mp4"},"photo.heic":{"normalized":".normalized/photo.heic_384.jpg"}}"#).unwrap();
+        fs::write(exported.join("preview.mp4"), b"proxy-video-content").unwrap();
+        fs::write(exported.join("preview.jpg"), b"normalized-jpeg").unwrap();
         let mounts = temp.path().join("mounts.json");
         fs::write(
             &mounts,
@@ -724,7 +632,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn normalized_assets_are_explicit_manifest_selected_files() {
+    async fn published_preview_assets_are_ordinary_static_files() {
         let (_temp, state) = fixture();
         let app = test::init_service(
             App::new()
@@ -740,12 +648,12 @@ mod tests {
                 "video/mp4",
             ),
             (
-                "/files/media/run/input/media/.normalized/proxy.mp4?pv=1234567890abcdef",
+                "/files/markcut/generated/fixture/preview.mp4",
                 "proxy-video-content",
                 "video/mp4",
             ),
             (
-                "/files/media/run/input/media/.normalized/photo.heic_384.jpg",
+                "/files/markcut/generated/fixture/preview.jpg",
                 "normalized-jpeg",
                 "image/jpeg",
             ),
@@ -760,7 +668,7 @@ mod tests {
             assert_eq!(&test::read_body(res).await[..], bytes.as_bytes());
         }
         let req = test::TestRequest::get()
-            .uri("/files/media/run/input/media/.normalized/proxy.mp4")
+            .uri("/files/markcut/generated/fixture/preview.mp4")
             .insert_header(("x-neo-file-token", token))
             .insert_header((header::RANGE, "bytes=0-4"))
             .to_request();
@@ -770,6 +678,7 @@ mod tests {
         for url in [
             "/preview-files/media/run/input/media/original.mp4",
             "/preview-files/media/run/input/media/.normalized/proxy.mp4",
+            "/files/media/run/input/media/.normalized/proxy.mp4",
             "/files/media/run/input/media/.normalized/original.mp4-1000to2500.mp4",
             "/files/media/run/input/media/.normalized/metadata.json",
             "/files/media/run/input/media/.normalized/../original.mp4",
