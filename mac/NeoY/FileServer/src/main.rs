@@ -6,6 +6,7 @@ use actix_files::NamedFile;
 use actix_web::{http::header, web, App, HttpRequest, HttpResponse, HttpServer};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -215,6 +216,91 @@ fn denied(code: actix_web::http::StatusCode) -> HttpResponse {
         .finish()
 }
 
+// The publisher owns the compiled scene/Player assets; File Server only
+// chooses a representation for a *published* Markdown source. Browser
+// navigation receives the shared HTML player; agents/downloaders keep the
+// original bytes at exactly the same URL. No compilation is triggered by GET.
+fn wants_markcut_browser_html(req: &HttpRequest) -> bool {
+    if req.method() != actix_web::http::Method::GET && req.method() != actix_web::http::Method::HEAD
+    {
+        return false;
+    }
+    let accept = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if !accept.split(',').any(|p| p.trim().starts_with("text/html"))
+        || accept.contains("text/markdown")
+    {
+        return false;
+    }
+    if let Some(dest) = req
+        .headers()
+        .get("sec-fetch-dest")
+        .and_then(|h| h.to_str().ok())
+    {
+        if dest != "document" && dest != "iframe" {
+            return false;
+        }
+    }
+    true
+}
+
+// Only a compiler-created .browser.json authorizes Markdown navigation to
+// become a Player. No project document is interpreted as executable HTML.
+fn published_markcut_html(
+    req: &HttpRequest,
+    state: &State,
+    root: &Path,
+    rel: &str,
+) -> Option<HttpResponse> {
+    if !wants_markcut_browser_html(req)
+        || !rel.to_ascii_lowercase().ends_with(".md")
+        || req.headers().contains_key(header::RANGE)
+    {
+        return None;
+    }
+    let root_real = root.canonicalize().ok()?;
+    let source_real = root.join(rel).canonicalize().ok()?;
+    if source_real == root_real || !source_real.starts_with(&root_real) || !source_real.is_file() {
+        return None;
+    }
+    let source = source_real.to_str()?;
+    let hash = format!("{:x}", Sha256::digest(source.as_bytes()));
+    let markcut_root = mounted_root(state, "markcut")?;
+    let data = markcut_root
+        .join("revisions")
+        .join(format!("{hash}.browser.json"));
+    if !data.is_file() || data.metadata().ok()?.len() == 0 {
+        return None;
+    }
+    let template_file = markcut_root.join("player/browser.html");
+    if !template_file.is_file() || template_file.metadata().ok()?.len() > 12 * 1024 {
+        return None;
+    }
+    const SOURCE_KEY: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    let template = fs::read_to_string(template_file).ok()?;
+    if template.matches(SOURCE_KEY).count() != 1 {
+        return None;
+    }
+    let html = template.replace(SOURCE_KEY, &hash);
+    let mut response = HttpResponse::Ok();
+    response
+        .insert_header((header::CONTENT_TYPE, "text/html; charset=utf-8"))
+        .insert_header((header::CACHE_CONTROL, "no-store, max-age=0"))
+        .insert_header((header::VARY, "Accept, Sec-Fetch-Dest"))
+        .insert_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"))
+        .insert_header(("Cross-Origin-Resource-Policy", "cross-origin"))
+        .insert_header(("X-Content-Type-Options", "nosniff"));
+    if req.method() == actix_web::http::Method::HEAD {
+        response.insert_header((header::CONTENT_LENGTH, html.len().to_string()));
+        Some(response.finish())
+    } else {
+        Some(response.body(html))
+    }
+}
+
 async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
     if req
         .headers()
@@ -298,6 +384,11 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return denied(actix_web::http::StatusCode::NOT_FOUND);
     }
+    if route == "files" {
+        if let Some(player) = published_markcut_html(&req, &state, &root, &rel) {
+            return player;
+        }
+    }
     // Read-only lookup: no transcoding, slicing, file writes, or hidden cache.
     // Missing normalized files fall back to the exact requested source.
     let selected_file = file.into_std();
@@ -319,6 +410,18 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
                         response.headers_mut().insert(header::CONTENT_LENGTH, value);
                     }
                 }
+            }
+            if route == "files" && selected.ends_with(".md") {
+                // HTML/navigation and raw Markdown share the same canonical
+                // URL. Never cache one representation as the other.
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store, max-age=0"),
+                );
+                response.headers_mut().insert(
+                    header::VARY,
+                    header::HeaderValue::from_static("Accept, Sec-Fetch-Dest"),
+                );
             }
             if route == "preview" {
                 // Preview URLs can change their target when Visioner normalizes
@@ -450,7 +553,11 @@ mod tests {
         fs::write(mount.join("run/input/media/metadata.json"),
             r#"{"original.mp4":{"normalized":".normalized/proxy.mp4"},"photo.heic":{"normalized":".normalized/photo.heic_384.jpg"}}"#).unwrap();
         let mounts = temp.path().join("mounts.json");
-        fs::write(&mounts, serde_json::json!({"media":mount,"markcut":static_root.join("markcut")}).to_string()).unwrap();
+        fs::write(
+            &mounts,
+            serde_json::json!({"media":mount,"markcut":static_root.join("markcut")}).to_string(),
+        )
+        .unwrap();
         (
             temp,
             State {
@@ -577,6 +684,128 @@ mod tests {
             let res = test::call_service(&app, req).await;
             assert!(res.status().is_client_error(), "{path}: {}", res.status());
         }
+    }
+
+    #[actix_web::test]
+    async fn browser_navigation_to_compiled_markcut_md_loads_one_shared_player() {
+        let (_temp, state) = fixture();
+        let roots: HashMap<String, String> =
+            serde_json::from_slice(&fs::read(&state.mounts).unwrap()).unwrap();
+        let mount = PathBuf::from(&roots["media"]);
+        let source = mount.join("video.md");
+        fs::write(&source, b"# video\n\n- scene\n").unwrap();
+        let hash = format!(
+            "{:x}",
+            Sha256::digest(source.canonicalize().unwrap().to_str().unwrap().as_bytes())
+        );
+        let export = PathBuf::from(&roots["markcut"]);
+        fs::create_dir_all(export.join("revisions")).unwrap();
+        fs::create_dir_all(export.join("player")).unwrap();
+        fs::write(
+            export
+                .join("revisions")
+                .join(format!("{hash}.browser.json")),
+            b"{\"compiled\":{}}",
+        )
+        .unwrap();
+        let placeholder = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        fs::write(
+            export.join("player/browser.html"),
+            format!("<html><body>shared-markcut-player {placeholder}</body></html>"),
+        )
+        .unwrap();
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(state.clone()))
+                .default_service(web::to(handle)),
+        )
+        .await;
+        let token = "testsecret123456789012345678901234";
+        let req = test::TestRequest::get()
+            .uri("/files/media/video.md")
+            .insert_header(("x-neo-file-token", token))
+            .insert_header((header::ACCEPT, "text/html,application/xhtml+xml"))
+            .insert_header(("sec-fetch-dest", "document"))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store, max-age=0"
+        );
+        let body = test::read_body(res).await;
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains(&hash), "{html}");
+        assert!(!html.contains(placeholder), "{html}");
+        let raw_request = test::TestRequest::get()
+            .uri("/files/media/video.md")
+            .insert_header(("x-neo-file-token", token))
+            .insert_header((header::ACCEPT, "text/markdown"))
+            .to_request();
+        let raw = test::call_service(&app, raw_request).await;
+        assert_eq!(raw.status(), StatusCode::OK);
+        assert_eq!(
+            raw.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/markdown; charset=utf-8"
+        );
+        assert_eq!(&test::read_body(raw).await[..], b"# video\n\n- scene\n");
+        let fetch_request = test::TestRequest::get()
+            .uri("/files/media/video.md")
+            .insert_header(("x-neo-file-token", token))
+            .insert_header((header::ACCEPT, "text/html"))
+            .insert_header(("sec-fetch-dest", "empty"))
+            .to_request();
+        let fetch = test::call_service(&app, fetch_request).await;
+        assert_eq!(
+            fetch.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/markdown; charset=utf-8"
+        );
+        let head_request = test::TestRequest::default()
+            .method(actix_web::http::Method::HEAD)
+            .uri("/files/media/video.md")
+            .insert_header(("x-neo-file-token", token))
+            .insert_header((header::ACCEPT, "text/html"))
+            .insert_header(("sec-fetch-dest", "document"))
+            .to_request();
+        let head = test::call_service(&app, head_request).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(test::read_body(head).await.len(), 0);
+    }
+
+    #[actix_web::test]
+    async fn unpublished_markdown_remains_raw_even_when_browser_accepts_html() {
+        let (_temp, state) = fixture();
+        let roots: HashMap<String, String> =
+            serde_json::from_slice(&fs::read(&state.mounts).unwrap()).unwrap();
+        let mount = PathBuf::from(&roots["media"]);
+        fs::write(mount.join("notes.md"), b"# Notes\n").unwrap();
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(state))
+                .default_service(web::to(handle)),
+        )
+        .await;
+        let req = test::TestRequest::get()
+            .uri("/files/media/notes.md")
+            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
+            .insert_header((header::ACCEPT, "text/html"))
+            .insert_header(("sec-fetch-dest", "document"))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/markdown; charset=utf-8"
+        );
+        assert_eq!(&test::read_body(res).await[..], b"# Notes\n");
     }
 
     #[actix_web::test]

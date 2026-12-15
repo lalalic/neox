@@ -19,7 +19,12 @@ only on a randomly chosen localhost port and requires a per-launch token sent
 solely by NeoY's reverse proxy. It exits when its parent disappears.
 
 Mounted files retain `/files/<mount>/<relative>`; the old `/files/...` and
-`/public/...` static-root routes remain supported. Markcut publishes through an ordinary `markcut` mount at `/files/markcut/`. The file server has no product-specific preview routing. The retired `_neoy` namespace returns 404, including the static-root alias. For
+`/public/...` static-root routes remain supported. Markcut publishes through an ordinary `markcut` mount at `/files/markcut/`. The file server has no new product-specific URL namespace. Once Markcut
+publishes a compiled scene pointer, a browser navigation accepting text/html to
+the existing /files/<mount>/video.md URL renders the single shared Player
+(also used by Neo Mobile/MCP); requests accepting text/markdown and ordinary
+programmatic fetches still return original Markdown. Unpublished Markdown is
+always served as raw text. A Swift fallback implements the same selection. The retired `_neoy` namespace returns 404, including the static-root alias. For
 `/preview-files/<mount>/<relative>`, the server finds the media folder's
 `metadata.json` and maps the **full original filename** to its
 `normalized` field (e.g. `.normalized/001.mov_full.mp4`), only if that
@@ -37,7 +42,9 @@ are dynamically re-read from NeoY's existing `file-mounts.json` configuration.
 Preview responses send `Cache-Control: no-store`; Markcut supplies a
 source-versioned `pv` query key (16 hexadecimal digits) so previously cached
 Cloudflare responses cannot shadow a new proxy. The server validates but
-otherwise ignores that key. Direct original file URLs and `video.md` content never change. Preview
+otherwise ignores that key. Direct original media URLs and the on-disk video.md never change.
+The HTML document is a negotiated representation of the same URL, never a
+per-video generated file. Preview
 requests use `/preview-files/` only; `/files/` always serves originals.
 
 On sidecar connection failure **before any response bytes**, the gateway uses
