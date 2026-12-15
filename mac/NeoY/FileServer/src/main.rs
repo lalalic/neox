@@ -1,7 +1,5 @@
 //! NeoY's private static file-serving sidecar. Only the signed Swift gateway
 //! exposes public URLs. Authentication/mount configuration stay with NeoY.
-mod preview_media;
-
 use actix_files::NamedFile;
 use actix_web::{http::header, web, App, HttpRequest, HttpResponse, HttpServer};
 use cap_std::ambient_authority;
@@ -36,9 +34,21 @@ fn public_components(path: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
-fn proxy_components(path: &str) -> Option<Vec<&str>> {
+// Explicit proxies are still served as ordinary files; metadata authorizes
+// the exact filename, but does not select or rewrite any player source.
+fn normalized_components(path: &str) -> Option<Vec<&str>> {
+    if path.is_empty() || path.len() > 4096 || path.contains('\\') || path.contains('\0') {
+        return None;
+    }
     let parts: Vec<_> = path.split('/').collect();
-    if parts.len() < 4 || parts[0] != "input" || parts[1] != "media" || parts[2] != ".normalized" {
+    let index = parts.iter().position(|p| *p == ".normalized")?;
+    // Parts include the mount name. The hidden directory can only appear
+    // after <run>/input/media, before one plain proxy filename.
+    if index < 3
+        || index + 2 != parts.len()
+        || parts[index - 2] != "input"
+        || parts[index - 1] != "media"
+    {
         return None;
     }
     if parts.iter().enumerate().any(|(i, p)| {
@@ -46,8 +56,7 @@ fn proxy_components(path: &str) -> Option<Vec<&str>> {
             || *p == "."
             || *p == ".."
             || p.contains('\\')
-            || p.contains('\0')
-            || (p.starts_with('.') && i != 2)
+            || (p.starts_with('.') && i != index)
     }) {
         return None;
     }
@@ -86,98 +95,32 @@ fn load_metadata(dir: &Dir, path: &Path) -> Option<MediaMetadata> {
     serde_json::from_str(&json).ok()
 }
 
-fn segment_base<'a>(name: &str, metadata: &'a MediaMetadata) -> Option<&'a str> {
-    // Editor convention: <raw filename>-<startMs>to<endMs>.mp4.
-    // The source extension is retained so filenames cannot collide.
-    for filename in metadata.keys() {
-        if !name.starts_with(&format!("{filename}-")) || !name.ends_with(".mp4") {
-            continue;
-        }
-        let range = &name[filename.len() + 1..name.len() - 4];
-        if let Some((start, end)) = range.split_once("to") {
-            if let (Ok(start), Ok(end)) = (start.parse::<u64>(), end.parse::<u64>()) {
-                if end > start {
-                    return Some(filename.as_str());
-                }
-            }
-        }
+fn normalized_authorized(dir: &Dir, relative: &str) -> bool {
+    let Some((media_dir, file)) = relative.rsplit_once("/.normalized/") else {
+        return false;
+    };
+    if file.is_empty() || file.starts_with('.') || file.contains('/') || file.contains('\\') {
+        return false;
     }
-    None
-}
-
-fn resolve_preview(dir: &Dir, relative: &str) -> Option<String> {
-    let components = public_components(relative)?;
-    let name = *components.last()?;
-    for depth in (0..components.len()).rev() {
-        let prefix = components[..depth].join("/");
-        // Metadata lives beside original media; extracted clips may live elsewhere in a run.
-        for media_dir in [
-            prefix.clone(),
-            if prefix.is_empty() {
-                "input/media".into()
-            } else {
-                format!("{prefix}/input/media")
-            },
-        ] {
-            let path = PathBuf::from(&media_dir).join("metadata.json");
-            let Some(metadata) = load_metadata(dir, &path) else {
-                continue;
-            };
-            let (source_name, derived) = if metadata.contains_key(name) {
-                (name, false)
-            } else if let Some(raw) = segment_base(name, &metadata) {
-                (raw, true)
-            } else {
-                continue;
-            };
-            let entry = metadata.get(source_name)?;
-            let proxy = if derived {
-                // Do not trim or transcode here. Only an existing, same-range
-                // normalized segment is valid for an extracted Editor clip.
-                let full = entry.get("normalized")?.as_str()?;
-                if !full.starts_with(".normalized/") {
-                    continue;
-                }
-                format!("{media_dir}/.normalized/{name}")
-            } else {
-                // Only direct sources in this media folder can use this entry.
-                if relative != format!("{media_dir}/{name}")
-                    && !(media_dir.is_empty() && relative == name)
-                {
-                    continue;
-                }
-                let path = entry.get("normalized")?.as_str()?;
-                if !path.starts_with(".normalized/") {
-                    continue;
-                }
-                format!("{media_dir}/{path}")
-            };
-            let normalized_rel = proxy
-                .strip_prefix(&format!("{media_dir}/"))
-                .unwrap_or(&proxy);
-            let parts: Vec<_> = normalized_rel.split('/').collect();
-            if parts.len() != 2
-                || parts[0] != ".normalized"
-                || parts[1].is_empty()
-                || parts[1].starts_with('.')
-                || parts[1].contains('\\')
-                || parts[1].contains('\0')
-                || parts[1] == ".."
-            {
-                continue;
-            }
-            if let Ok(handle) = dir.open(&proxy) {
-                if handle
-                    .metadata()
-                    .ok()
-                    .is_some_and(|m| m.is_file() && m.len() > 0)
-                {
-                    return Some(proxy);
-                }
-            }
-        }
+    if !media_dir.ends_with("/input/media") && media_dir != "input/media" {
+        return false;
     }
-    None
+    let Some(metadata) = load_metadata(dir, &PathBuf::from(media_dir).join("metadata.json")) else {
+        return false;
+    };
+    let expected = format!(".normalized/{file}");
+    metadata.iter().any(|(source, record)| {
+        !source.is_empty()
+            && !source.starts_with('.')
+            && !source.contains('/')
+            && !source.contains('\\')
+            && record.get("normalized").and_then(|v| v.as_str()) == Some(expected.as_str())
+            && dir
+                .open(format!("{media_dir}/{source}"))
+                .ok()
+                .and_then(|f| f.metadata().ok())
+                .is_some_and(|m| m.is_file())
+    })
 }
 
 fn mimetype(path: &str) -> mime::Mime {
@@ -318,9 +261,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         return denied(actix_web::http::StatusCode::METHOD_NOT_ALLOWED);
     }
     let uri_path = req.uri().path();
-    let (route, raw) = if let Some(v) = uri_path.strip_prefix("/preview-files/") {
-        ("preview", v)
-    } else if let Some(v) = uri_path.strip_prefix("/files/") {
+    let (route, raw) = if let Some(v) = uri_path.strip_prefix("/files/") {
         ("files", v)
     } else if let Some(v) = uri_path.strip_prefix("/public/") {
         ("public", v)
@@ -331,22 +272,27 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(s) => s,
         Err(_) => return denied(actix_web::http::StatusCode::FORBIDDEN),
     };
-    let Some(components) = public_components(&decoded) else {
+    let normalized = route == "files" && normalized_components(&decoded).is_some();
+    let Some(components) = public_components(&decoded).or_else(|| {
+        if normalized {
+            normalized_components(&decoded)
+        } else {
+            None
+        }
+    }) else {
         return denied(actix_web::http::StatusCode::FORBIDDEN);
     };
     if components.first() == Some(&"_neoy") {
         return denied(actix_web::http::StatusCode::NOT_FOUND);
     }
-    let (root, rel) = if route != "public" && components.len() >= 2 {
+    let (root, rel) = if route == "files" && components.len() >= 2 {
         if let Some(root) = mounted_root(&state, components[0]) {
             (Some(root), components[1..].join("/"))
-        } else if route == "preview" {
+        } else if normalized {
             (None, String::new())
         } else {
             (state.static_root.clone(), decoded.to_string())
         }
-    } else if route == "preview" {
-        (None, String::new())
     } else {
         (state.static_root.clone(), decoded.to_string())
     };
@@ -357,26 +303,12 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(d) => d,
         Err(_) => return denied(actix_web::http::StatusCode::NOT_FOUND),
     };
-    if route == "preview" {
-        // An explicit time slice cannot be served without conversion. The
-        // Editor creates named clips; callers must seek locally for raw files.
-        match preview_media::parse_clip(req.uri().query().unwrap_or("")) {
-            Ok(None) => (),
-            _ => return denied(actix_web::http::StatusCode::BAD_REQUEST),
-        }
+    // No proxy selection: only the exact normalized pathname authorized by
+    // Markcut Vision's metadata is accessible, under the ordinary /files URL.
+    if normalized && !normalized_authorized(&dir, &rel) {
+        return denied(actix_web::http::StatusCode::FORBIDDEN);
     }
-    let selected = if route == "preview" {
-        resolve_preview(&dir, &rel).unwrap_or_else(|| rel.clone())
-    } else {
-        rel.clone()
-    };
-    // Only the manifest-selected proxy can contain the internal .normalized dir.
-    if selected != rel && proxy_components(&selected).is_none() {
-        let segs = selected.split('/').collect::<Vec<_>>();
-        if segs.iter().filter(|s| **s == ".normalized").count() != 1 {
-            return denied(actix_web::http::StatusCode::FORBIDDEN);
-        }
-    }
+    let selected = rel.clone();
     let file = match dir.open(&selected) {
         Ok(f) => f,
         Err(_) => return denied(actix_web::http::StatusCode::NOT_FOUND),
@@ -389,11 +321,9 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
             return player;
         }
     }
-    // Read-only lookup: no transcoding, slicing, file writes, or hidden cache.
-    // Missing normalized files fall back to the exact requested source.
+    // Read-only access: no transcoding, normalization decisions or cache writes.
     let selected_file = file.into_std();
-    // NamedFile::from_file serves an already opened file descriptor. In the
-    // proxy case the cache is private and not inside any exposed file mount.
+    // NamedFile serves an already-opened descriptor, keeping mount confinement.
     match NamedFile::from_file(selected_file, &selected) {
         Ok(named) => {
             let length = named.file().metadata().ok().map(|m| m.len());
@@ -423,10 +353,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
                     header::HeaderValue::from_static("Accept, Sec-Fetch-Dest"),
                 );
             }
-            if route == "preview" {
-                // Preview URLs can change their target when Visioner normalizes
-                // media or a new proxy is created. Never let CDN cache a stale
-                // original under the same video path.
+            if normalized {
                 response.headers_mut().insert(
                     header::CACHE_CONTROL,
                     header::HeaderValue::from_static("no-store, max-age=0"),
@@ -649,25 +576,13 @@ mod tests {
         .await;
         let token = "testsecret123456789012345678901234";
         let original = "/files/markcut/generated/fixture/clip.mp4";
-        let preview = "/preview-files/markcut/generated/fixture/clip.mp4?pv=1234567890abcdef";
-        for path in [original, preview] {
-            let req = test::TestRequest::get()
-                .uri(path)
-                .insert_header(("x-neo-file-token", token))
-                .to_request();
-            let res = test::call_service(&app, req).await;
-            assert_eq!(res.status(), StatusCode::OK, "{path}");
-            if path == preview {
-                assert!(res
-                    .headers()
-                    .get(header::CACHE_CONTROL)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .contains("no-store"));
-            }
-            assert_eq!(&test::read_body(res).await[..], b"exported-preview-source");
-        }
+        let req = test::TestRequest::get()
+            .uri(original)
+            .insert_header(("x-neo-file-token", token))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(&test::read_body(res).await[..], b"exported-preview-source");
         for path in [
             "/files/_neoy/markcut/generated/fixture/clip.mp4",
             "/preview-files/_neoy/markcut/generated/fixture/clip.mp4",
@@ -809,54 +724,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn preview_selects_normalized_media_with_original_fallback() {
-        let (_temp, state) = fixture();
-        let root =
-            serde_json::from_slice::<HashMap<String, String>>(&fs::read(&state.mounts).unwrap())
-                .unwrap()["media"]
-                .clone();
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(state))
-                .default_service(web::to(handle)),
-        )
-        .await;
-        let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/input/media/original.mp4")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
-            .to_request();
-        let res = test::call_service(&app, req).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(&test::read_body(res).await[..], b"proxy-video-content");
-        let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/assets/clips/original.mp4-1000to2500.mp4")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
-            .to_request();
-        let res = test::call_service(&app, req).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(&test::read_body(res).await[..], b"segment-proxy");
-        fs::remove_file(
-            Path::new(&root).join("run/input/media/.normalized/original.mp4-1000to2500.mp4"),
-        )
-        .unwrap();
-        let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/assets/clips/original.mp4-1000to2500.mp4")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
-            .to_request();
-        let res = test::call_service(&app, req).await;
-        assert_eq!(&test::read_body(res).await[..], b"segment-original");
-        fs::remove_file(Path::new(&root).join("run/input/media/.normalized/proxy.mp4")).unwrap();
-        let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/input/media/original.mp4")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
-            .to_request();
-        let res = test::call_service(&app, req).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(&test::read_body(res).await[..], b"original-video-content");
-    }
-
-    #[actix_web::test]
-    async fn preview_does_not_transcode_or_trim_on_query_range() {
+    async fn normalized_assets_are_explicit_manifest_selected_files() {
         let (_temp, state) = fixture();
         let app = test::init_service(
             App::new()
@@ -864,34 +732,57 @@ mod tests {
                 .default_service(web::to(handle)),
         )
         .await;
+        let token = "testsecret123456789012345678901234";
+        for (url, bytes, mime) in [
+            (
+                "/files/media/run/input/media/original.mp4",
+                "original-video-content",
+                "video/mp4",
+            ),
+            (
+                "/files/media/run/input/media/.normalized/proxy.mp4?pv=1234567890abcdef",
+                "proxy-video-content",
+                "video/mp4",
+            ),
+            (
+                "/files/media/run/input/media/.normalized/photo.heic_384.jpg",
+                "normalized-jpeg",
+                "image/jpeg",
+            ),
+        ] {
+            let req = test::TestRequest::get()
+                .uri(url)
+                .insert_header(("x-neo-file-token", token))
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert_eq!(res.status(), StatusCode::OK, "{url}");
+            assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), mime);
+            assert_eq!(&test::read_body(res).await[..], bytes.as_bytes());
+        }
         let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/input/media/original.mp4?startSeconds=1&durationSeconds=2")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
+            .uri("/files/media/run/input/media/.normalized/proxy.mp4")
+            .insert_header(("x-neo-file-token", token))
+            .insert_header((header::RANGE, "bytes=0-4"))
             .to_request();
         let res = test::call_service(&app, req).await;
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[actix_web::test]
-    async fn preview_maps_images_without_converting() {
-        let (_temp, state) = fixture();
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(state))
-                .default_service(web::to(handle)),
-        )
-        .await;
-        let req = test::TestRequest::get()
-            .uri("/preview-files/media/run/input/media/photo.heic")
-            .insert_header(("x-neo-file-token", "testsecret123456789012345678901234"))
-            .to_request();
-        let res = test::call_service(&app, req).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(
-            res.headers().get(header::CONTENT_TYPE).unwrap(),
-            "image/jpeg"
-        );
-        assert_eq!(&test::read_body(res).await[..], b"normalized-jpeg");
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&test::read_body(res).await[..], b"proxy");
+        for url in [
+            "/preview-files/media/run/input/media/original.mp4",
+            "/preview-files/media/run/input/media/.normalized/proxy.mp4",
+            "/files/media/run/input/media/.normalized/original.mp4-1000to2500.mp4",
+            "/files/media/run/input/media/.normalized/metadata.json",
+            "/files/media/run/input/media/.normalized/../original.mp4",
+            "/files/media/run/input/media/.normalized/secret.mp4",
+            "/public/media/run/input/media/.normalized/proxy.mp4",
+        ] {
+            let req = test::TestRequest::get()
+                .uri(url)
+                .insert_header(("x-neo-file-token", token))
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert!(res.status().is_client_error(), "{url}:{}", res.status());
+        }
     }
 
     #[actix_web::test]

@@ -890,7 +890,7 @@ public final class MCPServer {
 
         // Files are publicly readable by browser-embedded players.
         if method == "OPTIONS" {
-            let filePreflight = path.hasPrefix("/files/") || path.hasPrefix("/preview-files/") || path.hasPrefix("/public/")
+            let filePreflight = path.hasPrefix("/files/") || path.hasPrefix("/public/")
             sendHTTP(connection: connection, status: 204, body: nil,
                      extraHeaders: filePreflight ? [
                         "Access-Control-Allow-Origin": "*",
@@ -969,7 +969,7 @@ public final class MCPServer {
             // Static file serving: GET/HEAD /files/... (alias /public/... kept for compatibility)
             if ["GET", "HEAD"].contains(method),
                let decoded = path.removingPercentEncoding,
-               ["/files/_neoy/", "/preview-files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
+               ["/files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
                 sendHTTP(connection: connection, status: 404, body: nil)
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/"),
@@ -984,30 +984,11 @@ public final class MCPServer {
                                                             headOnly: method == "HEAD", connection: connection) == true {
                         return
                     }
+                    let authorized = Self.normalizedAssetAuthorized(relativePath: relative, root: mount)
                     self?.serveStaticFile(relativePath: relative,
                                           root: mount, rangeHeader: immutableRangeHeader,
-                                          headOnly: method == "HEAD", connection: connection)
-                }
-            } else if ["GET", "HEAD"].contains(method),
-               path.hasPrefix("/preview-files/"),
-               let tail = path.removingPercentEncoding?.dropFirst("/preview-files/".count),
-               let slash = tail.firstIndex(of: "/"),
-               let mount = NeoYFileMounts.load()[String(tail[..<slash])] {
-                let relative = String(tail[tail.index(after: slash)...])
-                let selected = Self.previewProxyPath(relativePath: relative, root: mount) ?? relative
-                let hasTimeSlice = URLComponents(string: "http://localhost\(requestTarget)")?.queryItems?
-                    .contains(where: { $0.name == "startSeconds" || $0.name == "durationSeconds" }) ?? false
-                // Forward the query: the Rust server uses it to request a
-                // frame-accurate clip. Swift cannot serve that slice itself.
-                serveRustOrSwift(method: method, path: requestTarget, requestHeaders: immutableFileHeaders,
-                                 connection: connection) { [weak self] in
-                    if hasTimeSlice {
-                        self?.sendHTTP(connection: connection, status: 503, body: nil)
-                    } else {
-                        self?.serveStaticFile(relativePath: selected, root: mount, rangeHeader: immutableRangeHeader,
-                                              headOnly: method == "HEAD", connection: connection,
-                                              allowVisionProxy: selected != relative)
-                    }
+                                          headOnly: method == "HEAD", connection: connection,
+                                          allowVisionProxy: authorized)
                 }
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/") || path.hasPrefix("/public/"),
@@ -1604,43 +1585,41 @@ public final class MCPServer {
 
     // MARK: - Static File Serving
 
-    // Preview-only media mapping: reuse Visioner's existing proxy, never transcode.
-    // Missing or invalid entries fall back to the original requested file.
-    nonisolated static func previewProxyPath(relativePath: String, root: URL) -> String? {
-        let parts = relativePath.split(separator: "/").map(String.init)
-        guard !parts.isEmpty, !parts.contains(where: { $0 == "." || $0 == ".." || $0.hasPrefix(".") }),
-              !relativePath.contains("\\") else { return nil }
+    // An explicit .normalized URL is allowed only when a Markcut Vision
+    // metadata record identifies the exact proxy. File Server never chooses
+    // source vs normalized media; the Player owns that decision.
+    nonisolated static func normalizedAssetAuthorized(relativePath: String, root: URL) -> Bool {
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 4,
+              parts.suffix(4).elementsEqual(["input","media",".normalized",parts.last ?? ""]),
+              !relativePath.contains("\\"),
+              parts.enumerated().allSatisfy({ i,p in
+                  !p.isEmpty && p != "." && p != ".." && (p == ".normalized" ? i == parts.count-2 : !p.hasPrefix("."))
+              }) else { return false }
         let base = root.resolvingSymlinksInPath().standardizedFileURL.path
-        // Manifest is stored at the Vlog run root; discover it by walking ancestors.
-        let original = root.appendingPathComponent(relativePath).resolvingSymlinksInPath()
-        guard original.path.hasPrefix(base + "/") else { return nil }
-        var directory = original.deletingLastPathComponent()
-        while directory.path.hasPrefix(base + "/") || directory.path == base {
-            let manifest = directory.appendingPathComponent("vision-normalized-manifest.json")
-            if let data = try? Data(contentsOf: manifest),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let sources = json["sources"] as? [[String: Any]] {
-                let relativeOriginal = original.path.replacingOccurrences(of: directory.path + "/", with: "", range: original.path.range(of: directory.path + "/"))
-                for item in sources where item["originalPath"] as? String == relativeOriginal {
-                    // A sampled or time-sliced proxy cannot replace a full,
-                    // timeline-faithful media request in the Swift fallback.
-                    guard item["sampled"] as? Bool != true,
-                          item["startSeconds"] == nil, item["durationSeconds"] == nil,
-                          let proxy = item["normalizedPath"] as? String,
-                          !proxy.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }),
-                          proxy.hasPrefix("input/media/.normalized/") else { return nil }
-                    let candidate = directory.appendingPathComponent(proxy).resolvingSymlinksInPath()
-                    guard candidate.path.hasPrefix(base + "/"),
-                          FileManager.default.fileExists(atPath: candidate.path),
-                          (try? candidate.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
-                    return String(candidate.path.dropFirst(base.count + 1))
-                }
-                return nil
-            }
-            if directory.path == base { break }
-            directory.deleteLastPathComponent()
+        let mediaDir = root.appendingPathComponent(parts.dropLast(2).joined(separator: "/"))
+            .resolvingSymlinksInPath().standardizedFileURL
+        let proxyFile = parts.last ?? ""
+        let proxy = mediaDir.appendingPathComponent(".normalized/" + proxyFile)
+            .resolvingSymlinksInPath().standardizedFileURL
+        guard mediaDir.path.hasPrefix(base + "/"),
+              proxy.path.hasPrefix(base + "/"),
+              FileManager.default.fileExists(atPath: proxy.path) else { return false }
+        let manifest = mediaDir.appendingPathComponent("metadata.json")
+        guard manifest.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(base + "/"),
+              let bytes = (try? manifest.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+              bytes > 0 && bytes <= 4*1024*1024,
+              let data = try? Data(contentsOf: manifest),
+              let records = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
+        else { return false }
+        let expected = ".normalized/" + proxyFile
+        return records.contains { name,record in
+            !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") &&
+            record["normalized"] as? String == expected &&
+            mediaDir.appendingPathComponent(name).resolvingSymlinksInPath()
+                .standardizedFileURL.path.hasPrefix(base + "/") &&
+            FileManager.default.fileExists(atPath: mediaDir.appendingPathComponent(name).path)
         }
-        return nil
     }
 
     /// Delegate only file content over private loopback; preserve the exact
