@@ -118,6 +118,16 @@ final class DemoRecorder: NSObject {
             startInputTimeTrack()
             return statusJSON()
         } catch {
+            // startCapture may fail after creating a native SCStream. Leaving
+            // the output attached keeps the macOS "Stop Recording" menu icon
+            // alive even though DemoRecorder reports an error.
+            if let active = stream as? SCStream {
+                if #available(macOS 15.0, *),
+                   let recording = systemRecording as? DemoSystemRecording {
+                    try? active.removeRecordingOutput(recording.output)
+                }
+                try? await active.stopCapture()
+            }
             fail(error)
             return statusJSON()
         }
@@ -128,7 +138,16 @@ final class DemoRecorder: NSObject {
         guard state == "recording" else { return statusJSON() }
         stopInputTimeTrack()
         do {
-            if let stream = stream as? SCStream { try await stream.stopCapture() }
+            if let active = stream as? SCStream {
+                // Explicitly detach the file recording output before stopping
+                // the screen stream. A finished MOV is not proof that macOS
+                // has released the separate system recording menu item.
+                if #available(macOS 15.0, *),
+                   let recording = systemRecording as? DemoSystemRecording {
+                    try active.removeRecordingOutput(recording.output)
+                }
+                try await active.stopCapture()
+            }
             self.stream = nil
             if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
                 elapsed = try await systemRecording.finish()
@@ -142,6 +161,15 @@ final class DemoRecorder: NSObject {
             state = "completed"
             DemoOverlayController.shared.clear(width: displayWidth, height: displayHeight)
         } catch {
+            // Even a failed recording output detach must not leave the real
+            // desktop SCStream alive behind a terminal "error" status.
+            if let active = stream as? SCStream {
+                if #available(macOS 15.0, *),
+                   let recording = systemRecording as? DemoSystemRecording {
+                    try? active.removeRecordingOutput(recording.output)
+                }
+                try? await active.stopCapture()
+            }
             fail(error)
         }
         return statusJSON()
@@ -153,8 +181,12 @@ final class DemoRecorder: NSObject {
             reset()
             return statusJSON()
         }
-        if let stream = stream as? SCStream {
-            try? await stream.stopCapture()
+        if let active = stream as? SCStream {
+            if #available(macOS 15.0, *),
+               let recording = systemRecording as? DemoSystemRecording {
+                try? active.removeRecordingOutput(recording.output)
+            }
+            try? await active.stopCapture()
         }
         self.stream = nil
         if #available(macOS 15.0, *), let systemRecording = systemRecording as? DemoSystemRecording {
