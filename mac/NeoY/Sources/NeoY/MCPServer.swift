@@ -1794,6 +1794,7 @@ public final class MCPServer {
         case "webp": return "image/webp"
         case "json": return "application/json"
         case "md": return "text/markdown; charset=utf-8"
+        case "py": return "text/plain; charset=utf-8"
         case "svg": return "image/svg+xml"
         case "srt": return "text/plain"
         case "html", "htm": return "text/html"

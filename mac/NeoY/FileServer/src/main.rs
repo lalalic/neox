@@ -70,6 +70,7 @@ fn mimetype(path: &str) -> mime::Mime {
         "webp" => "image/webp",
         "json" => "application/json",
         "md" => "text/markdown; charset=utf-8",
+        "py" => "text/plain; charset=utf-8",
         "svg" => "image/svg+xml",
         "srt" => "text/plain",
         "html" | "htm" => "text/html",
@@ -382,6 +383,7 @@ mod tests {
         )
         .unwrap();
         fs::write(static_root.join("public.txt"), b"public-static-content").unwrap();
+        fs::write(static_root.join("neo-mcp.py"), b"# bootstrap instructions\n").unwrap();
         let exported = static_root.join("markcut/generated/fixture");
         fs::create_dir_all(&exported).unwrap();
         fs::write(exported.join("clip.mp4"), b"exported-preview-source").unwrap();
@@ -642,6 +644,11 @@ mod tests {
         .await;
         let token = "testsecret123456789012345678901234";
         for (url, bytes, mime) in [
+            (
+                "/files/neo-mcp.py",
+                "# bootstrap instructions\n",
+                "text/plain; charset=utf-8",
+            ),
             (
                 "/files/media/run/input/media/original.mp4",
                 "original-video-content",
