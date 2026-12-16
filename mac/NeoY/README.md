@@ -479,16 +479,16 @@ Service lifecycle actions, where available, are in the row's Actions menu.
 
 ## Project file mounts
 
-NeoY serves explicitly mounted, read-only project roots under the existing public HTTPS origin:
+NeoY serves explicitly mounted, read-only project roots under the existing public HTTPS origin. Use the installed native Neo CLI to manage mounts:
 
 ```bash
-node Resources/Scripts/neoy-files.mjs mount vlog /absolute/path/to/vlog
-node Resources/Scripts/neoy-files.mjs list
-node Resources/Scripts/neoy-files.mjs url /absolute/path/to/vlog/runs/2026-09-27/video.md
-node Resources/Scripts/neoy-files.mjs unmount vlog
+neo files mount vlog /absolute/path/to/vlog
+neo files list
+neo files url /absolute/path/to/vlog/runs/2026-09-27/video.md
+neo files unmount vlog
 ```
 
-Mount definitions live in `$NEO_HOME/data/app/file-mounts.json` after migration and are picked up on each request without restarting NeoY. `GET` and `HEAD /files/<mount>/<relative-path>` support Range requests and cross-origin media loading. Hidden paths and symlinks escaping the mounted root are forbidden. Mounts are **public**, so register only directories that are safe to expose; avoid mounting your home directory, credential stores, or private projects. Local files are never writable over HTTP. The reserved `/_neoy/` export namespace is for generated application assets.
+Mount definitions live in `$NEO_HOME/data/app/file-mounts.json` after migration and are picked up on each request without restarting NeoY. `GET` and `HEAD /files/<mount>/<relative-path>` support Range requests and cross-origin media loading. Hidden paths and symlinks escaping the mounted root are forbidden. Mounts are **public**, so register only directories that are safe to expose; avoid mounting your home directory, credential stores, or private projects. Local files are never writable over HTTP. Published Markcut assets use the ordinary `/files/markcut/` mount.
 
 ## Service identity
 
