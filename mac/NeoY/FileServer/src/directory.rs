@@ -1,36 +1,15 @@
-//! Opt-in indexes for existing public mounts. Listing uses confined descriptors
+//! Indexes for existing explicit public mounts. Listing uses confined descriptors
 //! and never inherits the static export root or follows symlink directories.
 use actix_web::{http::header, web, HttpRequest, HttpResponse};
 use cap_std::fs::Dir;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use std::{
-    collections::HashMap,
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_SCAN_ENTRIES: usize = 4096;
 const MAX_SHOWN_ENTRIES: usize = 500;
-
-fn enabled(config: &Path, name: &str, root: &Path) -> bool {
-    let Some(file) = fs::File::open(config.with_file_name("file-browse.json")).ok() else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    if file
-        .take(MAX_CONFIG_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() > MAX_CONFIG_BYTES
-    {
-        return false;
-    }
-    serde_json::from_slice::<HashMap<String, PathBuf>>(&bytes)
-        .ok()
-        .is_some_and(|mounts| mounts.get(name).is_some_and(|bound| bound == root))
-}
 
 #[cfg(unix)]
 fn open_root(root: &Path) -> io::Result<Dir> {
@@ -93,8 +72,8 @@ fn encoded(name: &str) -> String {
     utf8_percent_encode(name, NON_ALPHANUMERIC).to_string()
 }
 
-fn listing(config: &Path, root: &Path, mount: &str, path: &[String]) -> Option<String> {
-    if !enabled(config, mount, root) || !path.iter().all(|part| valid_entry(part)) {
+fn listing(root: &Path, mount: &str, path: &[String]) -> Option<String> {
+    if !path.iter().all(|part| valid_entry(part)) {
         return None;
     }
     let mut dir = open_root(root).ok()?;
@@ -165,12 +144,11 @@ fn valid_entry(name: &str) -> bool {
 
 pub async fn response(
     req: &HttpRequest,
-    config: PathBuf,
     root: PathBuf,
     mount: String,
     path: Vec<String>,
 ) -> HttpResponse {
-    let Ok(Some(html)) = web::block(move || listing(&config, &root, &mount, &path)).await else {
+    let Ok(Some(html)) = web::block(move || listing(&root, &mount, &path)).await else {
         return crate::denied(actix_web::http::StatusCode::NOT_FOUND);
     };
     let mut response = HttpResponse::Ok();

@@ -204,8 +204,8 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(s) => s,
         Err(_) => return denied(actix_web::http::StatusCode::FORBIDDEN),
     };
-    // A trailing slash explicitly requests a directory, only on an opted-in
-    // mount. Keep the root and legacy static alias non-enumerable.
+    // A trailing slash requests a directory on an explicit public mount.
+    // Keep the server's static root and legacy alias non-enumerable.
     if route == "files" && raw.ends_with('/') {
         let folder = decoded.strip_suffix('/').unwrap_or_default();
         let Some(components) = public_components(folder) else {
@@ -214,8 +214,7 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         let name = components[0];
         if let Some(root) = mounted_root(&state, name) {
             let parts = components[1..].iter().map(|s| (*s).to_owned()).collect();
-            return directory::response(&req, state.mounts.clone(), root, name.to_owned(), parts)
-                .await;
+            return directory::response(&req, root, name.to_owned(), parts).await;
         }
         return denied(actix_web::http::StatusCode::NOT_FOUND);
     }
@@ -427,10 +426,9 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn browses_only_opted_in_mounted_directories() {
+    async fn browses_every_explicit_mount_but_not_the_static_root() {
         let (temp, state) = fixture();
         let root = temp.path().join("mounted");
-        let config = state.mounts.with_file_name("file-browse.json");
         fs::write(root.join("run").join("a & <b>.txt"), b"visible file").unwrap();
         fs::write(root.join("run").join(".hidden"), b"excluded").unwrap();
         #[cfg(unix)]
@@ -453,13 +451,6 @@ mod tests {
                 .to_request()
         };
 
-        assert_eq!(
-            test::call_service(&app, request("/files/media/"))
-                .await
-                .status(),
-            StatusCode::NOT_FOUND
-        );
-        fs::write(&config, serde_json::json!({"media": root}).to_string()).unwrap();
         let anon = test::TestRequest::get().uri("/files/media/").to_request();
         assert_eq!(
             test::call_service(&app, anon).await.status(),
@@ -506,7 +497,7 @@ mod tests {
         for hidden_or_disabled in [
             "/files/",
             "/public/",
-            "/files/markcut/",
+            "/files/no-such-mount/",
             "/files/media/run/link/",
             "/files/media/run/%2ehidden/",
             "/files/media/run/a%20%26%20%3Cb%3E.txt/",
@@ -522,24 +513,12 @@ mod tests {
         let file =
             test::call_service(&app, request("/files/media/run/a%20%26%20%3Cb%3E%2Etxt")).await;
         assert_eq!(test::read_body(file).await.as_ref(), b"visible file");
-        fs::write(
-            &config,
-            serde_json::json!({"media":temp.path().join("different-root")}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            test::call_service(&app, request("/files/media/"))
-                .await
-                .status(),
-            StatusCode::NOT_FOUND
-        );
-        fs::write(&config, b"malformed").unwrap();
-        assert_eq!(
-            test::call_service(&app, request("/files/media/"))
-                .await
-                .status(),
-            StatusCode::NOT_FOUND
-        );
+        let other = test::call_service(&app, request("/files/markcut/")).await;
+        assert_eq!(other.status(), StatusCode::OK);
+        let other = test::read_body(other).await;
+        assert!(std::str::from_utf8(&other)
+            .unwrap()
+            .contains("/files/markcut/generated/"));
     }
 
     #[actix_web::test]
