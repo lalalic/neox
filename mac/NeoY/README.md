@@ -490,6 +490,12 @@ neo files unmount vlog
 
 Mount definitions live in `$NEO_HOME/data/app/file-mounts.json` after migration and are picked up on each request without restarting NeoY. `GET` and `HEAD /files/<mount>/<relative-path>` support Range requests and cross-origin media loading. Hidden paths and symlinks escaping the mounted root are forbidden. Mounts are **public**, so register only directories that are safe to expose; avoid mounting your home directory, credential stores, or private projects. Local files are never writable over HTTP. Published Markcut assets use the ordinary `/files/markcut/` mount.
 
+To browse a public mount in a browser, explicitly opt in with
+`neo files browse enable NAME --public`, then open the returned URL ending in
+`/files/NAME/`. `neo files browse list` shows which mounts are listable;
+`neo files browse disable NAME` stops listing without removing direct links.
+See [File Server](FileServer/README.md#browse-an-explicitly-public-folder).
+
 ## Service identity
 
 NeoY publishes the logical service ID `neoy/app` under the shared `<skillname>/<service-name>` convention. Its native launchd label remains `com.neox.neoy.keepalive` for existing installations, watchdog rollback, and macOS service continuity. Do not rename the signed bundle identifier or launchd label as part of logical service naming.

@@ -1,5 +1,7 @@
 //! NeoY's private static file-serving sidecar. Only the signed Swift gateway
 //! exposes public URLs. Authentication/mount configuration stay with NeoY.
+mod directory;
+
 use actix_files::NamedFile;
 use actix_web::{http::header, web, App, HttpRequest, HttpResponse, HttpServer};
 use cap_std::ambient_authority;
@@ -202,6 +204,21 @@ async fn handle(req: HttpRequest, state: web::Data<State>) -> HttpResponse {
         Ok(s) => s,
         Err(_) => return denied(actix_web::http::StatusCode::FORBIDDEN),
     };
+    // A trailing slash explicitly requests a directory, only on an opted-in
+    // mount. Keep the root and legacy static alias non-enumerable.
+    if route == "files" && raw.ends_with('/') {
+        let folder = decoded.strip_suffix('/').unwrap_or_default();
+        let Some(components) = public_components(folder) else {
+            return denied(actix_web::http::StatusCode::NOT_FOUND);
+        };
+        let name = components[0];
+        if let Some(root) = mounted_root(&state, name) {
+            let parts = components[1..].iter().map(|s| (*s).to_owned()).collect();
+            return directory::response(&req, state.mounts.clone(), root, name.to_owned(), parts)
+                .await;
+        }
+        return denied(actix_web::http::StatusCode::NOT_FOUND);
+    }
     let Some(components) = public_components(&decoded) else {
         return denied(actix_web::http::StatusCode::FORBIDDEN);
     };
@@ -383,7 +400,11 @@ mod tests {
         )
         .unwrap();
         fs::write(static_root.join("public.txt"), b"public-static-content").unwrap();
-        fs::write(static_root.join("neo-mcp.py"), b"# bootstrap instructions\n").unwrap();
+        fs::write(
+            static_root.join("neo-mcp.py"),
+            b"# bootstrap instructions\n",
+        )
+        .unwrap();
         let exported = static_root.join("markcut/generated/fixture");
         fs::create_dir_all(&exported).unwrap();
         fs::write(exported.join("clip.mp4"), b"exported-preview-source").unwrap();
@@ -403,6 +424,122 @@ mod tests {
                 static_root: Some(static_root),
             },
         )
+    }
+
+    #[actix_web::test]
+    async fn browses_only_opted_in_mounted_directories() {
+        let (temp, state) = fixture();
+        let root = temp.path().join("mounted");
+        let config = state.mounts.with_file_name("file-browse.json");
+        fs::write(root.join("run").join("a & <b>.txt"), b"visible file").unwrap();
+        fs::write(root.join("run").join(".hidden"), b"excluded").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("input/media/.normalized", root.join("run/link")).unwrap();
+            std::os::unix::fs::symlink(root.join("run/a & <b>.txt"), root.join("run/alias.txt"))
+                .unwrap();
+        }
+        let token = state.token.clone();
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(state))
+                .default_service(web::to(handle)),
+        )
+        .await;
+        let request = |uri: &str| {
+            test::TestRequest::get()
+                .uri(uri)
+                .insert_header(("x-neo-file-token", token.as_str()))
+                .to_request()
+        };
+
+        assert_eq!(
+            test::call_service(&app, request("/files/media/"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        fs::write(&config, serde_json::json!({"media": root}).to_string()).unwrap();
+        let anon = test::TestRequest::get().uri("/files/media/").to_request();
+        assert_eq!(
+            test::call_service(&app, anon).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let top = test::call_service(&app, request("/files/media/")).await;
+        assert_eq!(top.status(), StatusCode::OK);
+        let top = test::read_body(top).await;
+        assert!(std::str::from_utf8(&top)
+            .unwrap()
+            .contains("href=\"/files/media/run/\""));
+        let nested = test::call_service(&app, request("/files/media/run/")).await;
+        assert_eq!(nested.status(), StatusCode::OK);
+        assert_eq!(
+            nested.headers().get(header::CACHE_CONTROL).unwrap(),
+            "private, no-store"
+        );
+        assert!(nested
+            .headers()
+            .contains_key(header::CONTENT_SECURITY_POLICY));
+        let nested = test::read_body(nested).await;
+        let text = std::str::from_utf8(&nested).unwrap();
+        assert!(text.contains("a &amp; &lt;b&gt;.txt"));
+        assert!(text.contains("/files/media/run/a%20%26%20%3Cb%3E%2Etxt"));
+        for never in [".hidden", "run/link", "alias.txt"] {
+            assert!(!text.contains(never), "{never}");
+        }
+        let head = test::TestRequest::default()
+            .method(actix_web::http::Method::HEAD)
+            .uri("/files/media/run/")
+            .insert_header(("x-neo-file-token", token.as_str()))
+            .to_request();
+        let head = test::call_service(&app, head).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()
+                .get(header::CONTENT_LENGTH)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            nested.len().to_string()
+        );
+        assert!(test::read_body(head).await.is_empty());
+        for hidden_or_disabled in [
+            "/files/",
+            "/public/",
+            "/files/markcut/",
+            "/files/media/run/link/",
+            "/files/media/run/%2ehidden/",
+            "/files/media/run/a%20%26%20%3Cb%3E.txt/",
+        ] {
+            let status = test::call_service(&app, request(hidden_or_disabled))
+                .await
+                .status();
+            assert!(
+                matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+                "unexpected response {status} for {hidden_or_disabled}"
+            );
+        }
+        let file =
+            test::call_service(&app, request("/files/media/run/a%20%26%20%3Cb%3E%2Etxt")).await;
+        assert_eq!(test::read_body(file).await.as_ref(), b"visible file");
+        fs::write(
+            &config,
+            serde_json::json!({"media":temp.path().join("different-root")}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            test::call_service(&app, request("/files/media/"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        fs::write(&config, b"malformed").unwrap();
+        assert_eq!(
+            test::call_service(&app, request("/files/media/"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[actix_web::test]

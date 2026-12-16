@@ -45,6 +45,21 @@ the original Swift file handler. Responses that have started streaming are
 never restarted or duplicated. The Swift listener maintains 64 KiB bounded
 backpressure, and no downloaded media is buffered in memory.
 
+## Browse an explicitly public folder
+
+File mounts remain unlistable by default. To opt a mounted directory into
+read-only browsing, run `neo files browse enable NAME --public` and open
+`/files/NAME/` (including the trailing slash). Only enable this for a mount
+whose visible filenames and subfolders are meant to be public. Disable with
+`neo files browse disable NAME`; known direct file URLs still work.
+
+The native CLI stores the opt-in by mount name and exact mount root in a
+separate `file-browse.json` next to `file-mounts.json`. The sidecar reads it
+per request. It never lists the legacy static root, hidden entries or symlink
+targets. There are no write operations, scripts, or recursive crawls. Listings
+are bounded and uncached, and unavailable if the Rust sidecar is down;
+the Swift fallback still handles direct file downloads.
+
 ## Build and verify
 
 ```bash
