@@ -43,6 +43,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         let clientID: String
         let deviceID: String
         let verificationCode: String
+        let externalClient: Bool
         let expiresAt: Date
         var approved = false
         var denied = false
@@ -126,17 +127,22 @@ final class NeoYOAuthService: @unchecked Sendable {
     private let mobilePairingTTL: TimeInterval
     private let mobilePairingThrottleInterval: TimeInterval = 5
     private let mobileClientPrefix = "Neo Mobile registered device: "
+    private let externalClientPrefix = "Neo MCP client: "
     private let mobileCallback = "http://127.0.0.1:8765/neo/oauth/callback"
     private let mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)?
 
+    private let externalPairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)?
+
     init(clientID: String, consentToken: String, stateURL: URL, gatewayStateURL: URL? = nil,
          mobilePairingTTL: TimeInterval = 120,
-         mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
+         mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil,
+         externalPairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
         self.clientID = clientID
         self.consentToken = consentToken
         self.tokenEpoch = Self.sha256(Self.sha256(consentToken))
         self.stateURL = stateURL
         self.mobilePairingApproval = mobilePairingApproval
+        self.externalPairingApproval = externalPairingApproval
         self.mobilePairingTTL = mobilePairingTTL
         self.redirectStore = NeoYOAuthRedirectStore(directory: stateURL.deletingLastPathComponent())
         loadStore()
@@ -309,6 +315,10 @@ final class NeoYOAuthService: @unchecked Sendable {
             return mobilePairRequest(body: body, headers: headers, origin: origin)
         case ("GET", "/mobile/pair/status"):
             return mobilePairStatus(requestTarget: requestTarget, headers: headers)
+        case ("POST", "/mcp/pair/request"):
+            return mobilePairRequest(body: body, headers: headers, origin: origin, externalClient: true)
+        case ("GET", "/mcp/pair/status"):
+            return mobilePairStatus(requestTarget: requestTarget, headers: headers, externalClient: true)
         case ("GET", "/authorize"):
             return authorizeGET(requestTarget: requestTarget, origin: origin)
         case ("POST", "/authorize"):
@@ -521,7 +531,8 @@ final class NeoYOAuthService: @unchecked Sendable {
         return oauthRedirect(pending.redirectURI, params: params)
     }
 
-    private func mobilePairRequest(body: Data?, headers: [String: String], origin: String) -> NeoYOAuthHTTPResponse {
+    private func mobilePairRequest(body: Data?, headers: [String: String], origin: String,
+                                   externalClient: Bool = false) -> NeoYOAuthHTTPResponse {
         guard headers["origin"] == nil, mobilePairingTransportAllowed(headers: headers) else {
             return json(status: 403, ["error": "forbidden"], headers: ["Cache-Control": "no-store"])
         }
@@ -536,7 +547,8 @@ final class NeoYOAuthService: @unchecked Sendable {
               verificationCode.range(of: #"^[0-9]{6}$"#, options: .regularExpression) != nil else {
             return json(status: 400, ["error": "invalid_request"], headers: ["Cache-Control": "no-store"])
         }
-        let clientName = mobileClientPrefix + deviceID
+        let prefix = externalClient ? externalClientPrefix : mobileClientPrefix
+        let clientName = prefix + deviceID
         let now = Date()
         guard let pairingID = Self.secureRandomToken(bytes: 32) else {
             return json(status: 503, ["error": "temporarily_unavailable"], headers: ["Cache-Control": "no-store"])
@@ -552,7 +564,7 @@ final class NeoYOAuthService: @unchecked Sendable {
                   let client = clients[pending.clientID],
                   client.clientName == clientName,
                   client.redirectUris?.contains(mobileCallback) == true,
-                  let registeredUUID = UUID(uuidString: String(client.clientName.dropFirst(mobileClientPrefix.count))),
+                  let registeredUUID = UUID(uuidString: String(client.clientName.dropFirst(prefix.count))),
                   registeredUUID == deviceUUID,
                   mobilePairings.values.filter({ $0.expiresAt > now && !$0.denied && !$0.approved }).count < 3,
                   mobilePairingThrottle[deviceID].map({ now.timeIntervalSince($0) >= mobilePairingThrottleInterval }) ?? true else {
@@ -560,7 +572,7 @@ final class NeoYOAuthService: @unchecked Sendable {
             }
             mobilePairingThrottle[deviceID] = now
             let created = MobilePairing(id: pairingID, rid: rid, clientID: pending.clientID,
-                deviceID: deviceID, verificationCode: verificationCode,
+                deviceID: deviceID, verificationCode: verificationCode, externalClient: externalClient,
                 expiresAt: now.addingTimeInterval(mobilePairingTTL))
             mobilePairings[pairingID] = created
             return created
@@ -568,19 +580,20 @@ final class NeoYOAuthService: @unchecked Sendable {
         guard let pairing else {
             return json(status: 429, ["error": "invalid_or_throttled_request"], headers: ["Cache-Control": "no-store"])
         }
-        guard let mobilePairingApproval else {
+        guard let approval = externalClient ? externalPairingApproval : mobilePairingApproval else {
             resolveMobilePairing(id: pairing.id, allowed: false)
             return json(status: 503, ["error": "operator_prompt_unavailable"], headers: ["Cache-Control": "no-store"])
         }
         Task { @MainActor in
-            mobilePairingApproval(pairing.id, pairing.deviceID, pairing.verificationCode) { [weak self] allowed in
+            approval(pairing.id, pairing.deviceID, pairing.verificationCode) { [weak self] allowed in
                 self?.resolveMobilePairing(id: pairing.id, allowed: allowed)
             }
         }
         return json(status: 202, ["id": pairing.id, "status": "pending"], headers: ["Cache-Control": "no-store"])
     }
 
-    private func mobilePairStatus(requestTarget: String, headers: [String: String]) -> NeoYOAuthHTTPResponse {
+    private func mobilePairStatus(requestTarget: String, headers: [String: String],
+                                  externalClient: Bool = false) -> NeoYOAuthHTTPResponse {
         guard headers["origin"] == nil, mobilePairingTransportAllowed(headers: headers) else {
             return json(status: 403, ["error": "forbidden"], headers: ["Cache-Control": "no-store"])
         }
@@ -591,7 +604,7 @@ final class NeoYOAuthService: @unchecked Sendable {
             return json(status: 404, ["error": "not_found"], headers: ["Cache-Control": "no-store"])
         }
         let state: [String: Any]? = lock.withLock {
-            guard var pairing = mobilePairings[id] else { return nil }
+            guard var pairing = mobilePairings[id], pairing.externalClient == externalClient else { return nil }
             if pairing.expiresAt <= Date() {
                 pairing.denied = true
                 pairing.approved = false
@@ -759,7 +772,8 @@ final class NeoYOAuthService: @unchecked Sendable {
                     if let client=clients[record.clientID],
                         (client.clientName.hasPrefix("Neo registered node: ") ||
                          client.clientName.hasPrefix("Neo Mobile registered device: ") ||
-                         client.clientName.hasPrefix("Neo registered device: ")),
+                         client.clientName.hasPrefix("Neo registered device: ") ||
+                         client.clientName.hasPrefix(externalClientPrefix)),
                         !access.values.contains(where:{$0.clientID==record.clientID}),
                         !refresh.values.contains(where:{$0.clientID==record.clientID}) {
                         clients.removeValue(forKey:record.clientID)

@@ -30,6 +30,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let id: String
         let deviceID: String
         let verificationCode: String
+        let externalClient: Bool
         let completion: @Sendable (Bool) -> Void
     }
 
@@ -369,9 +370,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func enqueueMobilePairPrompt(id: String, deviceID: String, verificationCode: String,
-                                         completion: @escaping @Sendable (Bool) -> Void) {
+                                         externalClient: Bool = false, completion: @escaping @Sendable (Bool) -> Void) {
         mobilePairPrompts.append(MobilePairPrompt(id: id, deviceID: deviceID,
-            verificationCode: verificationCode, completion: completion))
+            verificationCode: verificationCode, externalClient: externalClient, completion: completion))
         showNextMobilePairPrompt()
     }
 
@@ -389,8 +390,13 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showingMobilePairPrompt = true
         window.makeKeyAndOrderFront(nil)
         let alert = NSAlert()
-        alert.messageText = "Neo Mobile wants to pair"
-        alert.informativeText = "Device: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare this code with the one shown on your iPhone before allowing."
+        if prompt.externalClient {
+            alert.messageText = "External MCP client requests access"
+            alert.informativeText = "Client: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare the code in your AI chat. Allow only a trusted, private client. This authorizes enabled remote MCP tools and a renewable credential (30 days of inactivity). Deny unexpected requests."
+        } else {
+            alert.messageText = "Neo Mobile wants to pair"
+            alert.informativeText = "Device: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare this code with the one shown on your iPhone before allowing."
+        }
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Deny")
         NSApp.activate(ignoringOtherApps: true)
@@ -419,6 +425,11 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self else { completion(false); return }
                 self.enqueueMobilePairPrompt(id: id, deviceID: deviceID,
                     verificationCode: code, completion: completion)
+            },
+            externalPairingApproval: { [weak self] id, clientID, code, completion in
+                guard let self else { completion(false); return }
+                self.enqueueMobilePairPrompt(id: id, deviceID: clientID,
+                    verificationCode: code, externalClient: true, completion: completion)
             }
         )
         value.setRemoteAllowedTools(NeoYRemoteToolCatalog.remoteTools(for: deployment.enabledRemoteTools))

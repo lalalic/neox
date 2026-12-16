@@ -222,10 +222,11 @@ public final class MCPServer {
 
     public func configureOAuth(clientID: String, consentToken: String, stateURL: URL,
                                gatewayStateURL: URL? = nil,
-                               mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
+                               mobilePairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil,
+                               externalPairingApproval: (@MainActor @Sendable (String, String, String, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
         oauthService = NeoYOAuthService(clientID: clientID, consentToken: consentToken,
                                         stateURL: stateURL, gatewayStateURL: gatewayStateURL,
-                                        mobilePairingApproval: mobilePairingApproval)
+                                        mobilePairingApproval: mobilePairingApproval, externalPairingApproval: externalPairingApproval)
         gatewayBrowserSessions.configure(file:stateURL.deletingLastPathComponent()
             .appendingPathComponent("dashboard-sessions.json"),operatorCredential:consentToken)
         refreshSnapshots()
