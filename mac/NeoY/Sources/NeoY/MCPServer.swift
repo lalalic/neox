@@ -890,7 +890,7 @@ public final class MCPServer {
 
         // Files are publicly readable by browser-embedded players.
         if method == "OPTIONS" {
-            let filePreflight = path.hasPrefix("/files/") || path.hasPrefix("/preview-files/") || path.hasPrefix("/public/")
+            let filePreflight = path.hasPrefix("/files/") || path.hasPrefix("/public/")
             sendHTTP(connection: connection, status: 204, body: nil,
                      extraHeaders: filePreflight ? [
                         "Access-Control-Allow-Origin": "*",
@@ -969,7 +969,7 @@ public final class MCPServer {
             // Static file serving: GET/HEAD /files/... (alias /public/... kept for compatibility)
             if ["GET", "HEAD"].contains(method),
                let decoded = path.removingPercentEncoding,
-               ["/files/_neoy/", "/preview-files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
+               ["/files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
                 sendHTTP(connection: connection, status: 404, body: nil)
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/"),
@@ -978,30 +978,15 @@ public final class MCPServer {
                let mount = NeoYFileMounts.load()[String(tail[..<slash])] {
                 serveRustOrSwift(method: method, path: path, requestHeaders: immutableFileHeaders,
                                  connection: connection) { [weak self] in
-                    self?.serveStaticFile(relativePath: String(tail[tail.index(after: slash)...]),
+                    let relative = String(tail[tail.index(after: slash)...])
+                    if self?.servePublishedMarkcutMarkdown(relativePath: relative, root: mount,
+                                                            headers: immutableFileHeaders,
+                                                            headOnly: method == "HEAD", connection: connection) == true {
+                        return
+                    }
+                    self?.serveStaticFile(relativePath: relative,
                                           root: mount, rangeHeader: immutableRangeHeader,
                                           headOnly: method == "HEAD", connection: connection)
-                }
-            } else if ["GET", "HEAD"].contains(method),
-               path.hasPrefix("/preview-files/"),
-               let tail = path.removingPercentEncoding?.dropFirst("/preview-files/".count),
-               let slash = tail.firstIndex(of: "/"),
-               let mount = NeoYFileMounts.load()[String(tail[..<slash])] {
-                let relative = String(tail[tail.index(after: slash)...])
-                let selected = Self.previewProxyPath(relativePath: relative, root: mount) ?? relative
-                let hasTimeSlice = URLComponents(string: "http://localhost\(requestTarget)")?.queryItems?
-                    .contains(where: { $0.name == "startSeconds" || $0.name == "durationSeconds" }) ?? false
-                // Forward the query: the Rust server uses it to request a
-                // frame-accurate clip. Swift cannot serve that slice itself.
-                serveRustOrSwift(method: method, path: requestTarget, requestHeaders: immutableFileHeaders,
-                                 connection: connection) { [weak self] in
-                    if hasTimeSlice {
-                        self?.sendHTTP(connection: connection, status: 503, body: nil)
-                    } else {
-                        self?.serveStaticFile(relativePath: selected, root: mount, rangeHeader: immutableRangeHeader,
-                                              headOnly: method == "HEAD", connection: connection,
-                                              allowVisionProxy: selected != relative)
-                    }
                 }
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/") || path.hasPrefix("/public/"),
@@ -1598,45 +1583,6 @@ public final class MCPServer {
 
     // MARK: - Static File Serving
 
-    // Preview-only media mapping: reuse Visioner's existing proxy, never transcode.
-    // Missing or invalid entries fall back to the original requested file.
-    nonisolated static func previewProxyPath(relativePath: String, root: URL) -> String? {
-        let parts = relativePath.split(separator: "/").map(String.init)
-        guard !parts.isEmpty, !parts.contains(where: { $0 == "." || $0 == ".." || $0.hasPrefix(".") }),
-              !relativePath.contains("\\") else { return nil }
-        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
-        // Manifest is stored at the Vlog run root; discover it by walking ancestors.
-        let original = root.appendingPathComponent(relativePath).resolvingSymlinksInPath()
-        guard original.path.hasPrefix(base + "/") else { return nil }
-        var directory = original.deletingLastPathComponent()
-        while directory.path.hasPrefix(base + "/") || directory.path == base {
-            let manifest = directory.appendingPathComponent("vision-normalized-manifest.json")
-            if let data = try? Data(contentsOf: manifest),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let sources = json["sources"] as? [[String: Any]] {
-                let relativeOriginal = original.path.replacingOccurrences(of: directory.path + "/", with: "", range: original.path.range(of: directory.path + "/"))
-                for item in sources where item["originalPath"] as? String == relativeOriginal {
-                    // A sampled or time-sliced proxy cannot replace a full,
-                    // timeline-faithful media request in the Swift fallback.
-                    guard item["sampled"] as? Bool != true,
-                          item["startSeconds"] == nil, item["durationSeconds"] == nil,
-                          let proxy = item["normalizedPath"] as? String,
-                          !proxy.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }),
-                          proxy.hasPrefix("input/media/.normalized/") else { return nil }
-                    let candidate = directory.appendingPathComponent(proxy).resolvingSymlinksInPath()
-                    guard candidate.path.hasPrefix(base + "/"),
-                          FileManager.default.fileExists(atPath: candidate.path),
-                          (try? candidate.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
-                    return String(candidate.path.dropFirst(base.count + 1))
-                }
-                return nil
-            }
-            if directory.path == base { break }
-            directory.deleteLastPathComponent()
-        }
-        return nil
-    }
-
     /// Delegate only file content over private loopback; preserve the exact
     /// existing Swift fallback, URL surface and mount policy on failure.
     nonisolated private func serveRustOrSwift(method: String, path: String,
@@ -1650,17 +1596,65 @@ public final class MCPServer {
         }
     }
 
+    // Rust sidecar is primary. On sidecar failure, provide the same
+    // representation selection for already-published Markcut Markdown.
+    // No compilation or source rewrite occurs on an HTTP read.
+    nonisolated private func servePublishedMarkcutMarkdown(
+        relativePath: String, root: URL, headers: [String: String],
+        headOnly: Bool, connection: NWConnection
+    ) -> Bool {
+        guard relativePath.lowercased().hasSuffix(".md"),
+              !relativePath.contains("\\"),
+              headers["range"] == nil,
+              let accept = headers["accept"],
+              accept.split(separator: ",").contains(where: {
+                  $0.trimmingCharacters(in: .whitespaces).hasPrefix("text/html")
+              }),
+              !accept.contains("text/markdown") else { return false }
+        if let destination = headers["sec-fetch-dest"],
+           destination != "document" && destination != "iframe" {
+            return false
+        }
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let source = root.appendingPathComponent(relativePath).resolvingSymlinksInPath().standardizedFileURL
+        guard source.path.hasPrefix(base + "/"),
+              FileManager.default.fileExists(atPath: source.path),
+              let markcut = NeoYFileMounts.load()["markcut"] else { return false }
+        let key = SHA256.hash(data: Data(source.path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let compiled = markcut.appendingPathComponent("revisions/\(key).browser.json")
+        let page = markcut.appendingPathComponent("player/browser.html")
+        guard FileManager.default.fileExists(atPath: compiled.path),
+              let size = (try? FileManager.default.attributesOfItem(atPath: page.path))?[.size] as? NSNumber,
+              size.intValue > 0 && size.intValue <= 12 * 1024,
+              let template = try? String(contentsOf: page, encoding: .utf8) else { return false }
+        let sentinel = String(repeating: "f", count: 64)
+        guard template.components(separatedBy: sentinel).count == 2 else { return false }
+        let html = Data(template.replacingOccurrences(of: sentinel, with: key).utf8)
+        var extra = [
+            "Cache-Control": "no-store, max-age=0",
+            "Vary": "Accept, Sec-Fetch-Dest",
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Allow-Origin": "*"
+        ]
+        if headOnly {
+            extra["Content-Type"] = "text/html; charset=utf-8"
+            extra["Content-Length"] = String(html.count)
+        }
+        sendHTTP(connection: connection, status: 200, body: headOnly ? nil : html,
+                 contentType: "text/html; charset=utf-8", extraHeaders: extra)
+        return true
+    }
+
     nonisolated private func serveStaticFile(
         relativePath: String,
         root: URL,
         rangeHeader: String?,
         headOnly: Bool,
-        connection: NWConnection,
-        allowVisionProxy: Bool = false
+        connection: NWConnection
     ) {
         // Never expose hidden project metadata, credentials, or traversal segments.
         let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
-        guard !segments.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || ($0.hasPrefix(".") && !(allowVisionProxy && $0 == ".normalized")) }),
+        guard !segments.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || $0.hasPrefix(".") }),
               !relativePath.contains("\\") else {
             sendHTTP(connection: connection, status: 403, body: Data("Forbidden".utf8))
             return
@@ -1734,6 +1728,10 @@ public final class MCPServer {
             ]
         }
 
+        if mime.lowercased().hasPrefix("text/markdown") {
+            headers.append("Cache-Control: no-store, max-age=0")
+            headers.append("Vary: Accept, Sec-Fetch-Dest")
+        }
         let headerData = Data((headers.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         if headOnly {
             connection.send(content: headerData, completion: .contentProcessed { _ in

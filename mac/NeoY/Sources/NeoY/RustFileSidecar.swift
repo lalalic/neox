@@ -65,7 +65,7 @@ final class NeoYRustFileSidecar: @unchecked Sendable {
                 // Forward only file-transfer cache/range semantics, never client
                 // credentials or arbitrary hop-by-hop/request-control headers.
                 for name in ["range", "if-none-match", "if-modified-since", "if-range",
-                             "if-match", "if-unmodified-since"] {
+                             "if-match", "if-unmodified-since", "accept", "sec-fetch-dest"] {
                     if let value = requestHeaders[name], value.utf8.count < 4096,
                        !value.contains("\r"), !value.contains("\n") {
                         request += "\(name): \(value)\r\n"

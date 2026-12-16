@@ -19,26 +19,26 @@ only on a randomly chosen localhost port and requires a per-launch token sent
 solely by NeoY's reverse proxy. It exits when its parent disappears.
 
 Mounted files retain `/files/<mount>/<relative>`; the old `/files/...` and
-`/public/...` static-root routes remain supported. Markcut publishes through an ordinary `markcut` mount at `/files/markcut/`. The file server has no product-specific preview routing. The retired `_neoy` namespace returns 404, including the static-root alias. For
-`/preview-files/<mount>/<relative>`, the server finds the media folder's
-`metadata.json` and maps the **full original filename** to its
-`normalized` field (e.g. `.normalized/001.mov_full.mp4`), only if that
-file already exists. An extracted Editor segment named
-`001.mov-1000to2500.mp4` may map to an existing
-`input/media/.normalized/001.mov-1000to2500.mp4` with exactly that name.
-The segment's original media is otherwise served unchanged.
-If the normalized file is absent, the server falls back to the exact original
-file. It never performs media conversion or slicing. Explicit
-`?startSeconds=...&durationSeconds=...` trim requests are rejected (400);
-the player must seek locally or use an already extracted Editor segment.
-The existing Swift file-serving
-fallback remains for regular whole-file requests. All mounts
-are dynamically re-read from NeoY's existing `file-mounts.json` configuration.
-Preview responses send `Cache-Control: no-store`; Markcut supplies a
-source-versioned `pv` query key (16 hexadecimal digits) so previously cached
-Cloudflare responses cannot shadow a new proxy. The server validates but
-otherwise ignores that key. Direct original file URLs and `video.md` content never change. Preview
-requests use `/preview-files/` only; `/files/` always serves originals.
+`/public/...` static-root routes remain supported. Markcut publishes through an ordinary `markcut` mount at `/files/markcut/`. The file server has no new product-specific URL namespace. Once Markcut
+publishes a compiled scene pointer, a browser navigation accepting text/html to
+the existing /files/<mount>/video.md URL renders the single shared Player
+(also used by Neo Mobile/MCP); requests accepting text/markdown and ordinary
+programmatic fetches still return original Markdown. Unpublished Markdown is
+always served as raw text. A Swift fallback implements the same selection. The retired _neoy namespace and obsolete /preview-files/ endpoint return
+404. Markcut Vision supplies an explicit normalized field on media Streams when
+a proxy is present in its metadata.json. All Players choose normalized during
+preview and use src for full-quality rendering or export. File Server does not
+select, replace, or transcode media.
+
+The Markcut publisher exports only selected preview assets under the existing
+`/files/markcut/generated/` mount. The ordinary static handler serves those files
+without interpreting Vision metadata. Hidden cache paths stay forbidden.
+HTTP Range, ETag, and conditional requests use the normal Actix static handler.
+
+Source Markdown stays unchanged. Browser navigation with Accept: text/html to
+a published video.md returns the single shared Player; tool and data readers
+receive the original text/markdown at the same URL. No per-video HTML exists.
+Swift fallback uses the same hidden-path policy and document content negotiation.
 
 On sidecar connection failure **before any response bytes**, the gateway uses
 the original Swift file handler. Responses that have started streaming are
@@ -59,8 +59,7 @@ replace the installed bundle manually. The runtime is started and stopped by
 NeoY's `MCPServer`. No PM2 or extra external port is required.
 
 Security tests cover traversal, encoded hidden segments, outside-root symlinks,
-unauthorized loopback access, Range/416, HEAD, ETag/304, normalized proxy and
-fallback. Validate real HTTP/seek playback against the Swift gateway before
+unauthorized loopback access, Range/416, HEAD, ETag/304, ordinary published preview assets, and rejection of the retired preview route. Validate real HTTP/seek playback against the Swift gateway before
 retiring the fallback.
 
 For immediate local rollback, launch NeoY with `NEOY_FILE_SERVER_BACKEND=swift`;
