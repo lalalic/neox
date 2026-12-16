@@ -4,6 +4,97 @@ import XCTest
 @testable import NeoY
 
 final class NeoYOAuthTests: XCTestCase {
+    func testRegistrationCapacityReclaimsOnlyStaleUnusedClients() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-registry-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = dir.appendingPathComponent("oauth.json")
+        let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+        let consent = "fixture-only"
+        let now = Date().timeIntervalSince1970
+        let old = now - 40 * 24 * 3600
+        func service() -> NeoYOAuthService {
+            NeoYOAuthService(clientID: "configured", consentToken: consent, stateURL: state)
+        }
+        func readState() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: state)) as? [String: Any])
+        }
+        func id(_ n: Int) -> String { "neo-dcr-" + String(format: "%032x", n) }
+        func client(_ n: Int, since: TimeInterval, activity: TimeInterval? = nil,
+                    binding: String? = nil) -> [String: Any] {
+            var value: [String: Any] = ["id": id(n), "clientName": "Fixture \(n)",
+                                        "redirectUris": [callback], "createdAt": since]
+            if let activity { value["lastRegistrationActivityAt"] = activity }
+            if let binding { value["nodeBinding"] = binding }
+            return value
+        }
+        func token(_ plain: String, client: Int, expiry: TimeInterval) -> [String: Any] {
+            let digest = SHA256.hash(data: Data(plain.utf8)).map { String(format: "%02x", $0) }.joined()
+            return ["digest": digest, "clientID": id(client), "expiresAt": expiry]
+        }
+        func register(_ service: NeoYOAuthService, name: String = "Fixture new portable client") throws -> NeoYOAuthHTTPResponse? {
+            service.handle(method: "POST", path: "/register", requestTarget: "/register",
+                           headers: ["host": "127.0.0.1:9223"], body: try JSONSerialization.data(
+                            withJSONObject: ["client_name": name, "redirect_uris": [callback]]))
+        }
+        func registered() throws -> Set<String> {
+            let rows = try XCTUnwrap(try readState()["clients"] as? [[String: Any]])
+            return Set(rows.compactMap { $0["id"] as? String })
+        }
+        _ = service()
+        var snapshot = try readState()
+        let fresh = (7...32).map { client($0, since: now) }
+        snapshot["clients"] = [
+            client(1, since: old), client(2, since: old), client(3, since: old),
+            client(4, since: old, activity: now), client(5, since: old, binding: "fixture-node"),
+            client(6, since: old)
+        ] + fresh
+        snapshot["access"] = [token("valid-fixture-access", client: 2, expiry: now + 3600)]
+        snapshot["refresh"] = [
+            token("valid-fixture-refresh", client: 3, expiry: now + 3600),
+            token("expired-fixture-refresh", client: 6, expiry: now - 60)
+        ]
+        try JSONSerialization.data(withJSONObject: snapshot).write(to: state, options: .atomic)
+
+        let restored = service()
+        let afterCleanup = try registered()
+        XCTAssertEqual(afterCleanup, Set((2...32).filter { $0 != 6 }.map(id)))
+        XCTAssertTrue(restored.isAuthorizedBearer("valid-fixture-access"))
+        XCTAssertEqual(try register(restored)?.status, 201)
+        XCTAssertEqual(try registered().count, 31)
+        XCTAssertEqual(try (readState()["refresh"] as? [[String: Any]])?.count, 1)
+        XCTAssertTrue(service().isAuthorizedBearer("valid-fixture-access"))
+
+        // Admission under pressure must not invalidate an authorization already in progress.
+        snapshot["access"] = []
+        snapshot["refresh"] = []
+        snapshot["clients"] = [client(1, since: old), client(2, since: old)]
+            + (3...31).map { client($0, since: now) }
+        try JSONSerialization.data(withJSONObject: snapshot).write(to: state, options: .atomic)
+        let pendingService = service()
+        var query = URLComponents()
+        query.path = "/authorize"
+        query.queryItems = [
+            URLQueryItem(name: "client_id", value: id(2)),
+            URLQueryItem(name: "redirect_uri", value: callback),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43))
+        ]
+        XCTAssertEqual(pendingService.handle(method: "GET", path: "/authorize",
+            requestTarget: try XCTUnwrap(query.string), headers: ["host": "127.0.0.1:9223"], body: nil)?.status, 200)
+        XCTAssertEqual(try register(pendingService)?.status, 201)
+        XCTAssertEqual(try register(pendingService, name: "Fixture second client")?.status, 201)
+        XCTAssertFalse(try registered().contains(id(1)))
+        XCTAssertTrue(try registered().contains(id(2)))
+
+        // When every slot is fresh, keep the capacity bound without evicting any client.
+        snapshot["clients"] = (1...32).map { client($0, since: now) }
+        try JSONSerialization.data(withJSONObject: snapshot).write(to: state, options: .atomic)
+        XCTAssertEqual(try register(service())?.status, 429)
+        XCTAssertEqual(try registered(), Set((1...32).map(id)))
+    }
+
     func testExternalClientPairingIsDistinctAndRenewable() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("neo-external-pair-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

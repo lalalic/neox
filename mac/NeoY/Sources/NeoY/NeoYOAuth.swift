@@ -73,6 +73,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         let clientName: String
         let createdAt: TimeInterval
         var nodeBinding: String? = nil
+        var lastRegistrationActivityAt: TimeInterval? = nil
     }
 
     private struct StoreFile: Codable {
@@ -121,6 +122,9 @@ final class NeoYOAuthService: @unchecked Sendable {
     private let accessTTL: TimeInterval = 3600
     private let interactiveSessionTTL: TimeInterval = 8 * 3600
     private let refreshTTL: TimeInterval = 30 * 24 * 3600
+    private let registrationLimit = 32
+    private let registrationIdleTTL: TimeInterval = 30 * 24 * 3600
+    private let registrationTouchInterval: TimeInterval = 24 * 3600
     private let codeTTL: TimeInterval = 60
     private let authTTL: TimeInterval = 300
     private let setupAuthorizationTTL: TimeInterval = 120
@@ -147,6 +151,12 @@ final class NeoYOAuthService: @unchecked Sendable {
         self.redirectStore = NeoYOAuthRedirectStore(directory: stateURL.deletingLastPathComponent())
         loadStore()
         if let gatewayStateURL { importGatewayStoreIfNeeded(from: gatewayStateURL) }
+        lock.withLock {
+            if clients.count >= registrationLimit,
+               reclaimStaleRegistrationsLocked(now: Date()) {
+                saveStoreLocked()
+            }
+        }
     }
 
     private static let nodeClientPrefix="Neo registered node: "
@@ -409,11 +419,23 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
 
         let rid = Self.randomToken(bytes: 16)
-        lock.withLock {
+        let accepted = lock.withLock {
+            // Registration cleanup can race the earlier lookup. Recheck while
+            // recording the pending request, and keep its client alive through approval.
+            if requestedClientID != clientID {
+                guard let current = clients[requestedClientID], current.id == client.id else { return false }
+                if touchRegistrationLocked(current, now: Date().timeIntervalSince1970) != nil {
+                    saveStoreLocked()
+                }
+            }
             sweepPendingLocked()
             pendingAuth[rid] = PendingAuth(clientID: requestedClientID, redirectURI: redirect, challenge: challenge,
                                            state: q["state"], resource: q["resource"], issuer: origin,
                                            expiresAt: Date().addingTimeInterval(authTTL))
+            return true
+        }
+        guard accepted else {
+            return html(status: 400, title: "Authorization failed", body: "Unrecognised client_id.")
         }
         let safeRID = Self.htmlEscape(rid)
         let safeIssuer = Self.htmlEscape(origin)
@@ -819,10 +841,21 @@ final class NeoYOAuthService: @unchecked Sendable {
         let fingerprint = redirects.joined(separator: "\u{0}") + "\u{1}" + name + (binding.map{"\u{1}"+$0} ?? "")
         let id = "neo-dcr-" + Self.sha256(fingerprint).prefix(32)
         let record = lock.withLock { () -> RegisteredClient? in
-            if let existing = clients[id] { return existing }
-            guard clients.count < 32 else { return nil }
+            let now = Date()
+            if let existing = clients[id] {
+                if let updated = touchRegistrationLocked(existing, now: now.timeIntervalSince1970) {
+                    saveStoreLocked()
+                    return updated
+                }
+                return existing
+            }
+            let reclaimed = clients.count >= registrationLimit && reclaimStaleRegistrationsLocked(now: now)
+            guard clients.count < registrationLimit else {
+                if reclaimed { saveStoreLocked() }
+                return nil
+            }
             let created = RegisteredClient(id: id, redirectUris: redirects, clientName: name,
-                                           createdAt: Date().timeIntervalSince1970,nodeBinding:binding)
+                                           createdAt: now.timeIntervalSince1970, nodeBinding: binding)
             clients[id] = created
             saveStoreLocked()
             return created
@@ -840,6 +873,32 @@ final class NeoYOAuthService: @unchecked Sendable {
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         ], headers: ["Cache-Control": "no-store"])
+    }
+
+    // Avoid a disk write for each retry while preserving a useful restart/approval grace period.
+    private func touchRegistrationLocked(_ client: RegisteredClient, now: TimeInterval) -> RegisteredClient? {
+        guard now - (client.lastRegistrationActivityAt ?? client.createdAt) >= registrationTouchInterval else {
+            return nil
+        }
+        var updated = client
+        updated.lastRegistrationActivityAt = now
+        clients[updated.id] = updated
+        return updated
+    }
+
+    private func reclaimStaleRegistrationsLocked(now: Date) -> Bool {
+        let epoch = now.timeIntervalSince1970
+        var protected = Set(access.values.filter { $0.expiresAt > epoch }.map(\.clientID))
+        protected.formUnion(refresh.values.filter { $0.expiresAt > epoch }.map(\.clientID))
+        protected.formUnion(pendingAuth.values.filter { $0.expiresAt > now }.map(\.clientID))
+        protected.formUnion(codes.values.filter { $0.expiresAt > now }.map(\.clientID))
+        protected.formUnion(mobilePairings.values.filter { $0.expiresAt > now && !$0.denied }.map(\.clientID))
+        let count = clients.count
+        clients = clients.filter { _, client in
+            client.nodeBinding != nil || protected.contains(client.id)
+                || epoch - (client.lastRegistrationActivityAt ?? client.createdAt) < registrationIdleTTL
+        }
+        return clients.count != count
     }
 
     private func knownClient(_ id: String) -> RegisteredClient? {
