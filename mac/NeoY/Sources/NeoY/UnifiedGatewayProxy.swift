@@ -443,18 +443,19 @@ enum UnifiedGatewayStream {
         output.append(Data("\r\n".utf8));output.append(data);output.append(Data("\r\n".utf8))
         return output
     }
-    fileprivate static func header(status: Int, contentType: String?, streaming: Bool) -> Data {
+    fileprivate static func header(status: Int, contentType: String?, streaming: Bool, browserCookie: String? = nil) -> Data {
         var lines=["HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status))",
                    "Transfer-Encoding: chunked", "Connection: close", "Cache-Control: no-store",
                    "X-Content-Type-Options: nosniff", "X-Frame-Options: DENY"]
         if let contentType {lines.append("Content-Type: \(contentType.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: ""))")}
         if streaming {lines.append("X-Accel-Buffering: no")}
+        if let browserCookie, !browserCookie.contains("\r"), !browserCookie.contains("\n") { lines.append("Set-Cookie: "+browserCookie) }
         lines.append("");lines.append("")
         return Data(lines.joined(separator: "\r\n").utf8)
     }
     static func forward(connection: NWConnection, method: String, target: UnifiedGatewayRoute.Target,
                         query: String?, contentType: String?, idempotencyKey: String?,
-                        body: Data?) async {
+                        body: Data?, browserCookie: String? = nil) async {
         var headersSent=false
         do {
             var components=URLComponents();components.scheme="http";components.host="127.0.0.1"
@@ -506,7 +507,7 @@ enum UnifiedGatewayStream {
             guard #available(macOS 12.0, *) else { throw URLError(.unsupportedURL) }
             let (bytes,response)=try await session.bytes(for:req)
             guard let http=response as? HTTPURLResponse else {throw URLError(.badServerResponse)}
-            try await send(header(status:http.statusCode,contentType:http.value(forHTTPHeaderField:"Content-Type"),streaming:target.streaming),connection)
+            try await send(header(status:http.statusCode,contentType:http.value(forHTTPHeaderField:"Content-Type"),streaming:target.streaming, browserCookie: browserCookie),connection)
             headersSent=true
             var chunk=Data();chunk.reserveCapacity(8192)
             var tail:UInt8=0

@@ -73,6 +73,10 @@ public final class MCPServer {
     public let bonjourName: String?
 
     nonisolated private let gatewayBrowserSessions = UnifiedGatewayBrowserSessions()
+    nonisolated private let personalBrowser: NeoPersonalBrowser
+    nonisolated private let personalAdapterPort: UInt16
+    private let fixtureLoopback: Bool
+
     private var listener: NWListener?
     private var toolHandlers: [String: ToolHandler] = [:]
     private var federatedToolProviders: [String: String] = [:]
@@ -123,13 +127,25 @@ public final class MCPServer {
     /// Called after a tool handler has returned or failed.
     public nonisolated(unsafe) var onToolCallFinished: ((UUID) -> Void)?
 
-    public init(name: String = "mcp-server", version: String = "1.0.0", port: UInt16 = 9223,
-                bonjourName: String? = nil, toolCallAudit: ToolCallAudit = ToolCallAudit()) {
+    public convenience init(name: String = "mcp-server", version: String = "1.0.0", port: UInt16 = 9223,
+                            bonjourName: String? = nil, toolCallAudit: ToolCallAudit = ToolCallAudit()) {
+        self.init(name: name, version: version, port: port, bonjourName: bonjourName, toolCallAudit: toolCallAudit,
+                  personalBrowser: NeoPersonalBrowser(root: NeoYPaths.supportDirectory.appendingPathComponent("personal-browser"),
+                    otp: NeoYPaths.supportDirectory.appendingPathComponent("dots-remote-private")),
+                  personalAdapterPort: 8989, fixtureLoopback: false)
+    }
+
+    init(name: String, version: String, port: UInt16, bonjourName: String? = nil,
+         toolCallAudit: ToolCallAudit = ToolCallAudit(), personalBrowser: NeoPersonalBrowser,
+         personalAdapterPort: UInt16, fixtureLoopback: Bool) {
         self.name = name
         self.version = version
         self.port = port
         self.bonjourName = bonjourName
         self.toolCallAudit = toolCallAudit
+        self.personalBrowser = personalBrowser
+        self.personalAdapterPort = personalAdapterPort
+        self.fixtureLoopback = fixtureLoopback
     }
 
     public nonisolated(unsafe) let toolCallAudit: ToolCallAudit
@@ -330,12 +346,13 @@ public final class MCPServer {
 
         // Optional, least-privileged file serving process. Swift remains the
         // single externally reachable gateway; missing sidecar is safe fallback.
-        _rustFileSidecar = NeoYRustFileSidecar(staticRoot: _staticFileRoot)
+        if !fixtureLoopback { _rustFileSidecar = NeoYRustFileSidecar(staticRoot: _staticFileRoot) }
 
         let parameters = NWParameters.tcp
+        if fixtureLoopback { parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:NWEndpoint.Port(integerLiteral:port)) }
         let listener: NWListener
         do {
-            listener = try NWListener(using: parameters, on: NWEndpoint.Port(integerLiteral: port))
+            listener = try fixtureLoopback ? NWListener(using: parameters) : NWListener(using: parameters, on: NWEndpoint.Port(integerLiteral: port))
         } catch {
             _rustFileSidecar?.stop()
             _rustFileSidecar = nil
@@ -633,13 +650,154 @@ public final class MCPServer {
             }
         }
 
+        // Opt-in owner-browser routes. Machine auth and OAuth retain their original paths.
+        let personalHost = headers["host"] == NeoPersonalBrowser.host
+        let personalPolicy = personalHost ? personalBrowser.policy() : nil
+        if personalHost && (path == "/personal/login" || path == "/dots" || path.hasPrefix("/dots/api/")) {
+            guard let personalPolicy else {
+                sendHTTP(connection: connection, status: 404, body: nil)
+                return
+            }
+            let noStore = ["Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                           "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin"]
+            let loginSecurity = noStore.merging(["Referrer-Policy":"same-origin", "Content-Security-Policy":
+                 "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; worker-src 'none'"]) { _,replacement in replacement }
+            if path == "/personal/login" {
+                guard NeoPersonalBrowser.navigation(headers) else {
+                    sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                    return
+                }
+                let query = URLComponents(string: NeoPersonalBrowser.origin + requestTarget)?.queryItems ?? []
+                let intended = NeoPersonalBrowser.loginTarget(query.first(where: { $0.name == "return" })?.value, policy: personalPolicy)
+                if method == "POST" {
+                    guard headers["origin"] == NeoPersonalBrowser.origin,
+                          headers["content-type"] == "application/x-www-form-urlencoded",
+                          let body, body.count <= 640, let form = String(data: body, encoding: .utf8),
+                          let fields = URLComponents(string: NeoPersonalBrowser.origin + "/?" + form)?.queryItems else {
+                        sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                        return
+                    }
+                    let target = NeoPersonalBrowser.loginTarget(fields.first(where: { $0.name == "return" })?.value, policy: personalPolicy)
+                    guard let code = fields.first(where: { $0.name == "code" })?.value, let cookie = personalBrowser.login(code: code) else {
+                        sendHTTP(connection: connection, status: 303, body: nil,
+                                 extraHeaders: noStore.merging(["Location":NeoPersonalBrowser.loginLocation(target, retry:true)]) { x,_ in x })
+                        return
+                    }
+                    sendHTTP(connection: connection, status: 303, body: nil,
+                             extraHeaders: noStore.merging(["Location":target, "Set-Cookie":cookie]) { x,_ in x })
+                    return
+                }
+                guard method == "GET" else { sendHTTP(connection: connection, status: 405, body: nil); return }
+                let failed = query.contains { $0.name == "retry" && $0.value == "1" }
+                let html = """
+                <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>Sign in to Neo Personal</title><main><h1>Sign in to Neo Personal</h1>
+                <p>Enter the six-digit code generated on your Neo Master.</p>
+                \(failed ? "<p>That code is invalid or expired. Check the code or generate a fresh one.</p>" : "")
+                <form method="post" action="/personal/login"><input type="hidden" name="return" value="\(NeoPersonalBrowser.escapeHTML(intended))"><label>Sign-in code <input name="code" required
+                  inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
+                <button>Sign in</button></form></main></html>
+                """
+                var h = loginSecurity
+                if personalBrowser.proof(cookie: headers["cookie"], refresh: false) == nil {
+                    h["Set-Cookie"] = NeoPersonalBrowser.cookie("", clear: true)
+                }
+                sendHTTP(connection: connection, status: 200, body: Data(html.utf8), contentType: "text/html; charset=utf-8", extraHeaders: h)
+                return
+            }
+            guard requestTarget == path else {
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: noStore)
+                return
+            }
+            let cors = noStore.merging(["Access-Control-Allow-Origin":"null", "Vary":"Origin"]) { x,_ in x }
+            var cap: String?
+            var renewedCookie: String?
+            if path == "/dots" {
+                guard method == "GET", NeoPersonalBrowser.navigation(headers) else {
+                    sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                    return
+                }
+                guard let proof = personalBrowser.proof(cookie: headers["cookie"], refresh: true) else {
+                    sendHTTP(connection: connection, status: 303, body: nil,
+                             extraHeaders: noStore.merging(["Location":"/personal/login"]) { x,_ in x })
+                    return
+                }
+                cap = proof.capability; renewedCookie = proof.cookie
+            } else {
+                let routes = ["/dots/api/state":"GET", "/dots/api/answer":"POST", "/dots/api/steer":"POST",
+                             "/dots/api/delete-steer":"POST", "/dots/api/close":"POST", "/dots/api/logout":"POST"]
+                guard let expected = routes[path], headers["origin"] == "null" else {
+                    sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                    return
+                }
+                if method == "OPTIONS" && headers["access-control-request-method"] == expected {
+                    sendHTTP(connection: connection, status: 204, body: nil, extraHeaders: cors.merging([
+                        "Access-Control-Allow-Methods":expected, "Access-Control-Allow-Headers":"authorization, content-type"
+                    ]) { x,_ in x })
+                    return
+                }
+                guard method == expected, let supplied = NeoPersonalUpstream.capability(headers),
+                      personalBrowser.validate(cap: supplied, revoke: path == "/dots/api/logout", active: method == "POST") else {
+                    sendHTTP(connection: connection, status: 401, body: nil, extraHeaders: cors)
+                    return
+                }
+                if path == "/dots/api/logout" {
+                    sendHTTP(connection: connection, status: 200, body: Data("{\"ok\":true}".utf8),
+                             contentType: "application/json", extraHeaders: cors)
+                    return
+                }
+            }
+            guard let bridge = personalBrowser.bridgeKey() else {
+                sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: path == "/dots" ? noStore : cors)
+                return
+            }
+            let forwardCap = cap, forwardCookie = renewedCookie, contentType = headers["content-type"]
+            let task = Task.detached(priority: .userInitiated) {
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                do {
+                    var req = URLRequest(url: URL(string: "http://127.0.0.1:\(self.personalAdapterPort)" + path)!, timeoutInterval: 35)
+                    req.httpMethod = method
+                    req.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+                    req.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+                    if let forwardCap { req.setValue(forwardCap, forHTTPHeaderField: "X-Neo-Dots-Capability") }
+                    else { req.setValue("null", forHTTPHeaderField: "Origin") }
+                    if method == "POST" {
+                        req.httpBody = body
+                        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+                    }
+                    let (bytes, response) = try await NeoPersonalUpstream.session.data(for: req)
+                    guard let http = response as? HTTPURLResponse, bytes.count <= 18 * 1024 * 1024 else { throw URLError(.badServerResponse) }
+                    var out = path == "/dots" ? noStore : cors
+                    for name in ["Content-Security-Policy", "X-Frame-Options"] {
+                        out[name] = http.value(forHTTPHeaderField: name)
+                    }
+                    if path == "/dots" && http.statusCode == 200 {
+                        guard out["Content-Security-Policy"]?.hasPrefix("sandbox allow-scripts") == true,
+                              out["Content-Security-Policy"]?.contains("allow-same-origin") == false,
+                              out["X-Frame-Options"] == "DENY" else { throw URLError(.badServerResponse) }
+                        out["Set-Cookie"] = forwardCookie
+                    }
+                    self.sendHTTP(connection: connection, status: http.statusCode, body: bytes,
+                                  contentType: http.value(forHTTPHeaderField: "Content-Type") ?? "application/json", extraHeaders: out)
+                } catch {
+                    self.sendHTTP(connection: connection, status: 502, body: nil, extraHeaders: path == "/dots" ? noStore : cors)
+                }
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
+        }
+
         // Authenticated reverse-proxy edge. The browser has a scoped, HttpOnly
         // session; iPhone clients instead use their existing Bearer credential.
         // Never reuse a query token or expose a raw /api or /mobile/notify route.
         let gatewayBearer = bearerToken != nil && (
             (_snapshotPrivilegedAccessToken != nil && bearerToken == _snapshotPrivilegedAccessToken) ||
             (_snapshotOAuthService?.isAuthorizedBearer(bearerToken) == true))
-        let gatewayCSRF = gatewayBrowserSessions.csrf(cookieHeader:headers["cookie"]){ principal in
+        let centralDashboard = personalPolicy != nil && (path.hasPrefix("/dashboard/") || path.hasPrefix("/relay/"))
+        let centralProof: NeoPersonalBrowser.Proof? =
+            centralDashboard && (NeoPersonalBrowser.navigation(headers) || headers["sec-fetch-site"] == "same-origin")
+            ? personalBrowser.proof(cookie: headers["cookie"], refresh: NeoPersonalBrowser.navigation(headers)) : nil
+        let gatewayCSRF = centralDashboard ? centralProof?.dashboardCSRF : gatewayBrowserSessions.csrf(cookieHeader:headers["cookie"]){ principal in
             self._snapshotOAuthService?.browserPrincipalIsActive(principal) == true
         }
         let gatewayBrowser = gatewayCSRF != nil
@@ -652,7 +810,7 @@ public final class MCPServer {
                                                    browserAuthorized:gatewayBrowser,
                                                    bearerAuthorized:gatewayBearer) {
             sendHTTP(connection:connection,status:302,body:nil,
-                extraHeaders:["Location":"/dashboard/login","Cache-Control":"no-store"])
+                extraHeaders:["Location":centralDashboard ? NeoPersonalBrowser.loginLocation("/dashboard/") : "/dashboard/login","Cache-Control":"no-store"])
             return
         }
         // A registered node or a local authenticated CLI can open the browser
@@ -699,20 +857,29 @@ public final class MCPServer {
                     sendHTTP(connection:connection,status:401,body:Data("Dashboard handoff expired or invalid. Open it again from Neo.".utf8),
                         contentType:"text/plain; charset=utf-8",extraHeaders:security);return
                 }
+            let onward = centralDashboard && centralProof == nil ? NeoPersonalBrowser.loginLocation(destination) : destination
+            let handoffHeaders = centralDashboard ? ["Location":onward] : ["Location":onward,"Set-Cookie":loggedIn.cookie]
             sendHTTP(connection:connection,status:303,body:nil,
-                extraHeaders:security.merging(["Location":destination,"Set-Cookie":loggedIn.cookie]){_,new in new});return
+                extraHeaders:security.merging(handoffHeaders){_,new in new});return
         }
         if path == "/dashboard/logout" {
             let scheme=isCloudflareProxy || headers["x-forwarded-proto"]=="https" ? "https" : "http"
             guard method=="POST",let csrf=gatewayCSRF,headers["x-neo-csrf"]==csrf,
                 headers["origin"]=="\(scheme)://\(headers["host"] ?? "")",
-                gatewayBrowserSessions.logout(cookieHeader:headers["cookie"]) else{
+                (centralDashboard ? personalBrowser.validate(cap: csrf, revoke:true, scope:"dashboard-v1")
+                                  : gatewayBrowserSessions.logout(cookieHeader:headers["cookie"])) else{
                     sendHTTP(connection:connection,status:401,body:nil,extraHeaders:["Cache-Control":"no-store"]);return
                 }
             sendHTTP(connection:connection,status:204,body:nil,extraHeaders:["Cache-Control":"no-store",
-                "Set-Cookie":"neo_gateway_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"]);return
+                "Set-Cookie":centralDashboard ? NeoPersonalBrowser.cookie("",clear:true) : "neo_gateway_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"]);return
         }
         if path == "/dashboard/login" {
+            if centralDashboard {
+                sendHTTP(connection:connection,status:303,body:nil,extraHeaders:[
+                    "Location":centralProof == nil ? NeoPersonalBrowser.loginLocation("/dashboard/") : "/dashboard/",
+                    "Cache-Control":"no-store"])
+                return
+            }
             let html="""
                 <!doctype html><html lang="en"><head><meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -778,6 +945,10 @@ public final class MCPServer {
                              extraHeaders:["Cache-Control":"no-store"])
                     return
                 }
+                if centralDashboard, !personalBrowser.validate(cap: csrf, active:true, scope:"dashboard-v1") {
+                    sendHTTP(connection:connection,status:401,body:nil,extraHeaders:["Cache-Control":"no-store"])
+                    return
+                }
             }
             if path == "/relay/api/events" && !gatewayBrowser {
                 guard method == "GET",
@@ -812,10 +983,53 @@ public final class MCPServer {
                 await UnifiedGatewayStream.forward(connection:connection,method:method,target:route,
                                                    query:query,contentType:requestContentType,
                                                    idempotencyKey:headers["idempotency-key"],
-                                                   body:immutableBody)
+                                                   body:immutableBody, browserCookie:centralProof?.cookie)
                 UnifiedGatewayInFlight.shared.clear(for:connection)
             }
             UnifiedGatewayInFlight.shared.install(task,for:connection)
+            return
+        }
+
+        if personalHost && (path.hasPrefix("/files/") || path.hasPrefix("/public/")) &&
+            personalPolicy == nil && personalBrowser.isConfigured() {
+            sendHTTP(connection:connection,status:503,body:nil,extraHeaders:["Cache-Control":"no-store"])
+            return
+        }
+        if let policy = personalPolicy, path.hasPrefix("/files/") || path.hasPrefix("/public/") {
+            guard ["GET", "HEAD"].contains(method), headers["service-worker"] == nil,
+                  let segments = NeoPersonalBrowser.canonicalFile(path) else {
+                sendHTTP(connection: connection, status: 404, body: nil); return
+            }
+            let topLevel = NeoPersonalBrowser.navigation(headers)
+            let proof = topLevel ? personalBrowser.proof(cookie: headers["cookie"], refresh: true) : nil
+            let access = NeoPersonalBrowser.fileAccess(path: path, policy: policy, topLevel: topLevel, signedIn: proof != nil)
+            guard access != .denied else {
+                if topLevel && proof == nil && policy.privateMounts.contains(segments[2]) {
+                    sendHTTP(connection: connection, status: 303, body: nil, extraHeaders: ["Location":NeoPersonalBrowser.loginLocation(NeoPersonalBrowser.loginTarget(path, policy: policy)), "Cache-Control":"no-store"])
+                } else { sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: ["Cache-Control":"no-store"]) }
+                return
+            }
+            let mount = NeoYFileMounts.load()[segments[2]]
+            if access == .ownerDownload, let mount, let page = NeoPersonalBrowser.directory(root: mount, segments: segments) {
+                var listHeaders = ["Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+                                   "Content-Security-Policy":"default-src 'none'; sandbox allow-top-navigation-by-user-activation; frame-ancestors 'none'"]
+                listHeaders["Set-Cookie"] = proof?.cookie
+                if method == "HEAD" { listHeaders["Content-Length"] = String(page.count) }
+                self.sendHTTP(connection: connection, status: 200, body: method == "HEAD" ? nil : page,
+                              contentType: "text/html; charset=utf-8", extraHeaders: listHeaders)
+                return
+            }
+            if access == .ownerDownload && mount == nil {
+                sendHTTP(connection: connection, status: 404, body: nil); return
+            }
+            guard let root = mount ?? _staticFileRoot else { sendHTTP(connection: connection, status: 404, body: nil); return }
+            let relative = segments.dropFirst(mount == nil ? 2 : 3).joined(separator:"/")
+            if access == .shared && topLevel && self.servePublishedMarkcutMarkdown(
+                relativePath: relative, root: root, headers: headers, headOnly: method == "HEAD",
+                connection: connection, personalShare: true) { return }
+            self.serveStaticFile(relativePath: relative, root: root, rangeHeader: rangeHeader,
+                                 headOnly: method == "HEAD", connection: connection,
+                                 personalFile: access, renewalCookie: proof?.cookie)
             return
         }
 
@@ -1602,7 +1816,7 @@ public final class MCPServer {
     // No compilation or source rewrite occurs on an HTTP read.
     nonisolated private func servePublishedMarkcutMarkdown(
         relativePath: String, root: URL, headers: [String: String],
-        headOnly: Bool, connection: NWConnection
+        headOnly: Bool, connection: NWConnection, personalShare: Bool = false
     ) -> Bool {
         guard relativePath.lowercased().hasSuffix(".md"),
               !relativePath.contains("\\"),
@@ -1637,6 +1851,10 @@ public final class MCPServer {
             "X-Content-Type-Options": "nosniff",
             "Access-Control-Allow-Origin": "*"
         ]
+        if personalShare {
+            extra["Content-Security-Policy"] = "sandbox allow-scripts; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+            extra["Referrer-Policy"] = "no-referrer"
+        }
         if headOnly {
             extra["Content-Type"] = "text/html; charset=utf-8"
             extra["Content-Length"] = String(html.count)
@@ -1651,7 +1869,8 @@ public final class MCPServer {
         root: URL,
         rangeHeader: String?,
         headOnly: Bool,
-        connection: NWConnection
+        connection: NWConnection,
+        personalFile: NeoPersonalBrowser.Files? = nil, renewalCookie: String? = nil
     ) {
         // Never expose hidden project metadata, credentials, or traversal segments.
         let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
@@ -1732,6 +1951,17 @@ public final class MCPServer {
         if mime.lowercased().hasPrefix("text/markdown") {
             headers.append("Cache-Control: no-store, max-age=0")
             headers.append("Vary: Accept, Sec-Fetch-Dest")
+        }
+        if let mode = personalFile {
+            headers.append("Content-Security-Policy: sandbox allow-scripts; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+            headers.append("Service-Worker-Allowed: /files/no-service-worker/")
+            headers.append("Referrer-Policy: no-referrer")
+            if mode == .ownerDownload {
+                headers.removeAll { $0.hasPrefix("Access-Control-Allow-Origin") || $0.hasPrefix("Cross-Origin-Resource-Policy") }
+                headers.append("Cache-Control: no-store")
+                headers.append("Content-Disposition: attachment")
+                if let renewalCookie { headers.append("Set-Cookie: \(renewalCookie)") }
+            }
         }
         let headerData = Data((headers.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         if headOnly {

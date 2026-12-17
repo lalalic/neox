@@ -1,0 +1,145 @@
+import Foundation
+import CryptoKit
+import XCTest
+@testable import NeoY
+
+final class NeoPersonalBrowserTests: XCTestCase {
+    private final class Clock: @unchecked Sendable { var t = 10_000_000.0 }
+    private func fixture() throws -> (URL, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let otp = root.appendingPathComponent("otp")
+        let attrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: attrs)
+        try FileManager.default.createDirectory(at: otp, withIntermediateDirectories: false, attributes: attrs)
+        return (root, otp)
+    }
+    private func store(_ text:String, at file: URL) throws {
+        try Data(text.utf8).write(to:file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath:file.path)
+    }
+    private func mint(_ code:String, now:TimeInterval, at root:URL) throws {
+        let key=Data(repeating:0x44,count:32), id="isolated-fixture"
+        let mac=HMAC<SHA256>.authenticationCode(for:Data((id+":"+code).utf8),using:SymmetricKey(data:key))
+        try store(key.map{String(format:"%02x",$0)}.joined(),at:root.appendingPathComponent("dots-code-key"))
+        let record: [String:Any] = ["id":id,"expiresAt":Int64(now*1000+119_000),"failures":0,
+                                   "mac":mac.map{String(format:"%02x",$0)}.joined()]
+        try store(String(decoding:JSONSerialization.data(withJSONObject:record),as:UTF8.self),at:root.appendingPathComponent("dots-once.json"))
+    }
+    func testOneCodeAcrossAppsRollingActivityAndRestartRevocation() throws {
+        let (root, otp) = try fixture(); defer { try? FileManager.default.removeItem(at:root) }
+        let clock=Clock(),auth=NeoPersonalBrowser(root:root,otp:otp,now:{clock.t})
+        try mint("012345",now:clock.t,at:otp)
+        XCTAssertNil(auth.login(code:"942012"))
+        let set=try XCTUnwrap(auth.login(code:"012345"))
+        XCTAssertTrue(set.contains("Secure; HttpOnly; SameSite=Lax"))
+        let cookie=try XCTUnwrap(set.split(separator:";").first).description
+        XCTAssertNil(auth.login(code:"012345"))
+        let first=try XCTUnwrap(auth.proof(cookie:cookie, refresh:true))
+        XCTAssertNotEqual(first.capability,first.dashboardCSRF)
+        XCTAssertFalse(auth.validate(cap:first.dashboardCSRF))
+        XCTAssertFalse(auth.validate(cap:first.capability,scope:"dashboard-v1"))
+        let restarted=NeoPersonalBrowser(root:root,otp:otp,now:{clock.t})
+        XCTAssertEqual(restarted.proof(cookie:cookie,refresh:false)?.capability, first.capability)
+        XCTAssertEqual(restarted.proof(cookie:cookie,refresh:false)?.dashboardCSRF, first.dashboardCSRF)
+        clock.t += 29 * 86400
+        XCTAssertTrue(restarted.validate(cap:first.capability,active:true))
+        clock.t += 29 * 86400
+        XCTAssertTrue(restarted.validate(cap:first.capability)) // passive read cannot renew
+        clock.t += 2 * 86400
+        XCTAssertFalse(restarted.validate(cap:first.capability))
+        XCTAssertNil(restarted.proof(cookie:cookie,refresh:false))
+        try mint("442211",now:clock.t,at:otp)
+        let next=try XCTUnwrap(restarted.login(code:"442211").flatMap{$0.split(separator:";").first?.description})
+        let proof=try XCTUnwrap(restarted.proof(cookie:next,refresh:false))
+        XCTAssertTrue(restarted.validate(cap:proof.dashboardCSRF,revoke:true,scope:"dashboard-v1"))
+        XCTAssertNil(restarted.proof(cookie:next,refresh:false))
+        XCTAssertFalse(restarted.validate(cap:proof.capability))
+    }
+    func testBrowserIntentFileBoundariesAndRedirects() {
+        let p=NeoPersonalBrowser.Policy(enabled:true,publicFiles:["neo-mcp.py","capture-pages/signup.html"],privateMounts:["private"])
+        XCTAssertTrue(NeoPersonalBrowser.navigation(["sec-fetch-mode":"navigate","sec-fetch-dest":"document"]))
+        XCTAssertFalse(NeoPersonalBrowser.navigation(["sec-fetch-mode":"cors","sec-fetch-dest":"empty"]))
+        XCTAssertFalse(NeoPersonalBrowser.navigation(["sec-fetch-mode":"navigate","sec-fetch-dest":"iframe"]))
+        XCTAssertEqual(NeoPersonalBrowser.fileAccess(path:"/files/neo-mcp.py",policy:p,topLevel:false,signedIn:false),.shared)
+        XCTAssertEqual(NeoPersonalBrowser.fileAccess(path:"/files/private/",policy:p,topLevel:true,signedIn:true),.ownerDownload)
+        for name in ["/files/private/file", "/public/private/file"] {
+            XCTAssertEqual(NeoPersonalBrowser.fileAccess(path:name,policy:p,topLevel:false,signedIn:true),.denied)
+            XCTAssertEqual(NeoPersonalBrowser.fileAccess(path:name,policy:p,topLevel:true,signedIn:false),.denied)
+        }
+        for name in ["/files/private/%2e%2e/secret", "/files/private/.env", "/files/private/%252e", "/public/neo-mcp.py", "/files/unknown/index.html"] {
+            XCTAssertEqual(NeoPersonalBrowser.fileAccess(path:name,policy:p,topLevel:true,signedIn:true),.denied)
+        }
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("https://host.example",policy:p),"/dots")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("//host.example",policy:p),"/dots")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/files/private/a%20b",policy:p),"/files/private/a%20b")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/dashboard/#/jel/example%7Ctest",policy:p),"/dashboard/#/jel/example%7Ctest")
+    }
+    @MainActor
+    func testNativeHTTPGateAndMachineAuthRemainSeparate() async throws {
+        let (root,otp) = try fixture(); defer { try? FileManager.default.removeItem(at:root) }
+        let clock=Clock(),auth=NeoPersonalBrowser(root:root,otp:otp,now:{clock.t})
+        try mint("012345",now:clock.t,at:otp)
+        try store(#"{"enabled":true,"publicFiles":["fixture.txt"],"privateMounts":["private"]}"#, at:root.appendingPathComponent("policy.json"))
+        try store(String(repeating:"d",count:64),at:root.appendingPathComponent("dots-upstream.key"))
+        try store("public fixture",at:root.appendingPathComponent("fixture.txt"))
+        try store("not public",at:root.appendingPathComponent("unlisted.txt"))
+        let port=UInt16.random(in:30000...49000)
+        let server=MCPServer(name:"Personal fixture",version:"1",port:port,personalBrowser:auth,personalAdapterPort:port+1,fixtureLoopback:true)
+        server.configureOAuth(clientID:"fixture",consentToken:"test-mcp-only",stateURL:root.appendingPathComponent("oauth.json"))
+        server.setPrivilegedAccessToken("test-mcp-only")
+        server.setStaticFileRoot(root)
+        try server.start(); defer {server.stop()}
+        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds:20_000_000) }
+        XCTAssertTrue(server.isRunning)
+        let nav=["Sec-Fetch-Mode: navigate","Sec-Fetch-Dest: document"]
+        func request(_ url:String,_ headers:[String]=[],body:String?=nil) throws -> String {
+            let p=Process(),output=Pipe()
+            p.executableURL=URL(fileURLWithPath:"/usr/bin/curl")
+            p.arguments=["-sS","--noproxy","*","--max-time","5","-i","-H","Host: my.neo.qili2.com","-H","CF-Ray: fixture"] +
+                headers.flatMap{["-H",$0]} + (body.map{["--data",$0]} ?? []) + ["http://127.0.0.1:\(port)"+url]
+            p.standardOutput=output; p.standardError=Pipe(); try p.run()
+            let started=output.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus,0)
+            return String(decoding:started,as:UTF8.self)
+        }
+        XCTAssertTrue(try request("/mcp").contains(" 401 "))
+        XCTAssertTrue(try request("/.well-known/oauth-protected-resource").contains(" 200 "))
+        XCTAssertTrue(try request("/dots",nav).contains("Location: /personal/login"))
+        XCTAssertTrue(try request("/dots",["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
+        XCTAssertTrue(try request("/files/fixture.txt").contains("public fixture"))
+        XCTAssertTrue(try request("/files/unlisted.txt").contains(" 404 "))
+        XCTAssertTrue(try request("/files/private/nested.txt",nav).contains("return=/files/private/nested.txt"))
+        let signed=try request("/personal/login",nav+["Origin: https://my.neo.qili2.com","Content-Type: application/x-www-form-urlencoded"],
+                               body:"code=012345&return=%2Fdashboard%2F")
+        XCTAssertTrue(signed.contains("Location: /dashboard/"))
+        let cookie=try XCTUnwrap(signed.split(whereSeparator: { $0.isNewline }).first(where:{$0.lowercased().hasPrefix("set-cookie:")})?
+            .dropFirst("set-cookie: ".count).split(separator:";").first).description
+        XCTAssertTrue(try request("/dots",["Cookie: "+cookie, "Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
+        let cap=try XCTUnwrap(auth.proof(cookie:cookie,refresh:false)?.capability)
+        XCTAssertTrue(try request("/mcp",["Authorization: Bearer "+cap]).contains(" 401 "))
+        XCTAssertTrue(try request("/dots/api/state",["Origin: https://my.neo.qili2.com","Cookie: "+cookie]).contains(" 403 "))
+        let csrf=try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie])
+        XCTAssertTrue(csrf.contains(" 200 "))
+        XCTAssertTrue(try request("/dots/api/logout",["Origin: null","Authorization: Seat "+cap],body:"{}").contains(" 200 "))
+        XCTAssertTrue(try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie]).contains(" 401 "))
+        XCTAssertTrue(try request("/dots/api/state",["Origin: null","Authorization: Seat "+cap]).contains(" 401 "))
+        if let adapterTest = ProcessInfo.processInfo.environment["NEO_PERSONAL_ADAPTER_QA"] {
+            try mint("012345",now:clock.t,at:otp)
+            let p=Process(),output=Pipe()
+            p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
+            p.arguments=[adapterTest]
+            var env=ProcessInfo.processInfo.environment
+            env["NEO_DOTS_NATIVE_FIXTURE"]=String(port)
+            env["NEO_DOTS_ADAPTER_PORT"]=String(port+1)
+            env["NEO_DOTS_PRIVATE_UPSTREAM"]=root.appendingPathComponent("dots-upstream.key").path
+            p.environment=env; p.standardOutput=output; p.standardError=output
+            try p.run()
+            let actual=String(decoding:output.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus,0,actual)
+            XCTAssertTrue(actual.contains("actual native Gateway"))
+            print(actual)
+        }
+    }
+
+}
