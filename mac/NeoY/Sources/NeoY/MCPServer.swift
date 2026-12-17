@@ -76,6 +76,8 @@ public final class MCPServer {
     nonisolated private let personalBrowser: NeoPersonalBrowser
     nonisolated private let personalAdapterPort: UInt16
     private let fixtureLoopback: Bool
+    nonisolated private let fixtureFileMounts: [String:URL]?
+    private let fixtureRustFile: (binary:URL,mounts:URL)?
 
     private var listener: NWListener?
     private var toolHandlers: [String: ToolHandler] = [:]
@@ -132,12 +134,13 @@ public final class MCPServer {
         self.init(name: name, version: version, port: port, bonjourName: bonjourName, toolCallAudit: toolCallAudit,
                   personalBrowser: NeoPersonalBrowser(root: NeoYPaths.supportDirectory.appendingPathComponent("personal-browser"),
                     otp: NeoYPaths.supportDirectory.appendingPathComponent("dots-remote-private")),
-                  personalAdapterPort: 8989, fixtureLoopback: false)
+                  personalAdapterPort: 8990, fixtureLoopback: false)
     }
 
     init(name: String, version: String, port: UInt16, bonjourName: String? = nil,
          toolCallAudit: ToolCallAudit = ToolCallAudit(), personalBrowser: NeoPersonalBrowser,
-         personalAdapterPort: UInt16, fixtureLoopback: Bool) {
+         personalAdapterPort: UInt16, fixtureLoopback: Bool,
+         fixtureFileMounts:[String:URL]?=nil, fixtureRustFile:(URL,URL)?=nil) {
         self.name = name
         self.version = version
         self.port = port
@@ -146,6 +149,8 @@ public final class MCPServer {
         self.personalBrowser = personalBrowser
         self.personalAdapterPort = personalAdapterPort
         self.fixtureLoopback = fixtureLoopback
+        self.fixtureFileMounts=fixtureFileMounts
+        self.fixtureRustFile=fixtureRustFile
     }
 
     public nonisolated(unsafe) let toolCallAudit: ToolCallAudit
@@ -346,7 +351,9 @@ public final class MCPServer {
 
         // Optional, least-privileged file serving process. Swift remains the
         // single externally reachable gateway; missing sidecar is safe fallback.
-        if !fixtureLoopback { _rustFileSidecar = NeoYRustFileSidecar(staticRoot: _staticFileRoot) }
+        if !fixtureLoopback || fixtureRustFile != nil {
+            _rustFileSidecar = NeoYRustFileSidecar(staticRoot: _staticFileRoot,fixture:fixtureRustFile)
+        }
 
         let parameters = NWParameters.tcp
         if fixtureLoopback { parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:NWEndpoint.Port(integerLiteral:port)) }
@@ -975,6 +982,11 @@ public final class MCPServer {
                 UnifiedGatewayInFlight.shared.install(task, for: connection)
                 return
             }
+            // Tests must never forward authenticated fixture requests to a live service.
+            if fixtureLoopback {
+                sendHTTP(connection:connection,status:418,body:nil,extraHeaders:["Cache-Control":"no-store"])
+                return
+            }
             // Forward only the original query string, not any client credentials.
             let query=URLComponents(string:"http://127.0.0.1"+requestTarget)?.percentEncodedQuery
             let immutableBody=body
@@ -995,7 +1007,12 @@ public final class MCPServer {
             sendHTTP(connection:connection,status:503,body:nil,extraHeaders:["Cache-Control":"no-store"])
             return
         }
-        if let policy = personalPolicy, path.hasPrefix("/files/") || path.hasPrefix("/public/") {
+        let isolatedPublicFile = personalPolicy?.preservesPublicFiles == true && (path.hasPrefix("/files/") || path.hasPrefix("/public/"))
+        let fileIsolationHeaders = isolatedPublicFile ? NeoPublicFileIsolation.headers : [:]
+        if isolatedPublicFile && (headers["service-worker"] != nil || headers["sec-fetch-dest"] == "serviceworker") {
+            sendHTTP(connection:connection,status:403,body:nil,extraHeaders:fileIsolationHeaders);return
+        }
+        if let policy = personalPolicy, !policy.preservesPublicFiles, path.hasPrefix("/files/") || path.hasPrefix("/public/") {
             guard ["GET", "HEAD"].contains(method), headers["service-worker"] == nil,
                   let segments = NeoPersonalBrowser.canonicalFile(path) else {
                 sendHTTP(connection: connection, status: 404, body: nil); return
@@ -1009,7 +1026,7 @@ public final class MCPServer {
                 } else { sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: ["Cache-Control":"no-store"]) }
                 return
             }
-            let mount = NeoYFileMounts.load()[segments[2]]
+            let mount = (fixtureFileMounts ?? NeoYFileMounts.load())[segments[2]]
             if access == .ownerDownload, let mount, let page = NeoPersonalBrowser.directory(root: mount, segments: segments) {
                 var listHeaders = ["Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
                                    "Content-Security-Policy":"default-src 'none'; sandbox allow-top-navigation-by-user-activation; frame-ancestors 'none'"]
@@ -1098,7 +1115,7 @@ public final class MCPServer {
                 sendHTTP(connection: connection, status: response.status, body: response.body,
                           contentType: response.contentType ?? "application/json",
                           extraHeaders: (path == "/xchat/bootstrap" || path.hasPrefix("/mobile/"))
-                            ? ["Cache-Control": "no-store"] : [:])
+                            ? ["Cache-Control": "no-store"] : fileIsolationHeaders)
             }
             return
         }
@@ -1111,7 +1128,7 @@ public final class MCPServer {
                         "Access-Control-Allow-Origin": "*",
                         "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
                         "Access-Control-Allow-Headers": "Range"
-                     ] : [:])
+                     ].merging(fileIsolationHeaders){ _,v in v } : [:])
             return
         }
 
@@ -1185,23 +1202,23 @@ public final class MCPServer {
             if ["GET", "HEAD"].contains(method),
                let decoded = path.removingPercentEncoding,
                ["/files/_neoy/", "/public/_neoy/"].contains(where: { decoded.hasPrefix($0) }) {
-                sendHTTP(connection: connection, status: 404, body: nil)
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders:fileIsolationHeaders)
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/"),
                let tail = path.removingPercentEncoding?.dropFirst("/files/".count),
                let slash = tail.firstIndex(of: "/"),
-               let mount = NeoYFileMounts.load()[String(tail[..<slash])] {
+               let mount = (fixtureFileMounts ?? NeoYFileMounts.load())[String(tail[..<slash])] {
                 serveRustOrSwift(method: method, path: path, requestHeaders: immutableFileHeaders,
-                                 connection: connection) { [weak self] in
+                                 connection: connection, publicIsolation:isolatedPublicFile) { [weak self] in
                     let relative = String(tail[tail.index(after: slash)...])
                     if self?.servePublishedMarkcutMarkdown(relativePath: relative, root: mount,
                                                             headers: immutableFileHeaders,
-                                                            headOnly: method == "HEAD", connection: connection) == true {
+                                                            headOnly: method == "HEAD", connection: connection, publicIsolation:isolatedPublicFile) == true {
                         return
                     }
                     self?.serveStaticFile(relativePath: relative,
                                           root: mount, rangeHeader: immutableRangeHeader,
-                                          headOnly: method == "HEAD", connection: connection)
+                                          headOnly: method == "HEAD", connection: connection, publicIsolation:isolatedPublicFile)
                 }
             } else if ["GET", "HEAD"].contains(method),
                path.hasPrefix("/files/") || path.hasPrefix("/public/"),
@@ -1209,13 +1226,13 @@ public final class MCPServer {
                 let prefix = path.hasPrefix("/files/") ? "/files/" : "/public/"
                 let relativePath = String(path.dropFirst(prefix.count))
                 serveRustOrSwift(method: method, path: path, requestHeaders: immutableFileHeaders,
-                                 connection: connection) { [weak self] in
+                                 connection: connection, publicIsolation:isolatedPublicFile) { [weak self] in
                     self?.serveStaticFile(relativePath: relativePath, root: root,
                                           rangeHeader: immutableRangeHeader,
-                                          headOnly: method == "HEAD", connection: connection)
+                                          headOnly: method == "HEAD", connection: connection, publicIsolation:isolatedPublicFile)
                 }
             } else {
-                sendHTTP(connection: connection, status: 404, body: "Not found".data(using: .utf8))
+                sendHTTP(connection: connection, status: 404, body: "Not found".data(using: .utf8),extraHeaders:fileIsolationHeaders)
             }
         }
     }
@@ -1802,10 +1819,11 @@ public final class MCPServer {
     /// existing Swift fallback, URL surface and mount policy on failure.
     nonisolated private func serveRustOrSwift(method: String, path: String,
                                               requestHeaders: [String: String], connection: NWConnection,
+                                              publicIsolation: Bool = false,
                                               fallback: @escaping @Sendable () -> Void) {
         guard let sidecar = _rustFileSidecar,
               sidecar.forward(method: method, path: path, requestHeaders: requestHeaders,
-                              client: connection, queue: httpQueue, fallback: fallback) else {
+                              client: connection, queue: httpQueue, publicIsolation:publicIsolation, fallback: fallback) else {
             fallback()
             return
         }
@@ -1816,7 +1834,7 @@ public final class MCPServer {
     // No compilation or source rewrite occurs on an HTTP read.
     nonisolated private func servePublishedMarkcutMarkdown(
         relativePath: String, root: URL, headers: [String: String],
-        headOnly: Bool, connection: NWConnection, personalShare: Bool = false
+        headOnly: Bool, connection: NWConnection, personalShare: Bool = false, publicIsolation:Bool = false
     ) -> Bool {
         guard relativePath.lowercased().hasSuffix(".md"),
               !relativePath.contains("\\"),
@@ -1834,7 +1852,7 @@ public final class MCPServer {
         let source = root.appendingPathComponent(relativePath).resolvingSymlinksInPath().standardizedFileURL
         guard source.path.hasPrefix(base + "/"),
               FileManager.default.fileExists(atPath: source.path),
-              let markcut = NeoYFileMounts.load()["markcut"] else { return false }
+              let markcut = (fixtureFileMounts ?? NeoYFileMounts.load())["markcut"] else { return false }
         let key = SHA256.hash(data: Data(source.path.utf8)).map { String(format: "%02x", $0) }.joined()
         let compiled = markcut.appendingPathComponent("revisions/\(key).browser.json")
         let page = markcut.appendingPathComponent("player/browser.html")
@@ -1855,6 +1873,7 @@ public final class MCPServer {
             extra["Content-Security-Policy"] = "sandbox allow-scripts; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'"
             extra["Referrer-Policy"] = "no-referrer"
         }
+        if publicIsolation {extra.merge(NeoPublicFileIsolation.headers){_,v in v}}
         if headOnly {
             extra["Content-Type"] = "text/html; charset=utf-8"
             extra["Content-Length"] = String(html.count)
@@ -1870,13 +1889,14 @@ public final class MCPServer {
         rangeHeader: String?,
         headOnly: Bool,
         connection: NWConnection,
-        personalFile: NeoPersonalBrowser.Files? = nil, renewalCookie: String? = nil
+        personalFile: NeoPersonalBrowser.Files? = nil, renewalCookie: String? = nil, publicIsolation:Bool = false
     ) {
+        let isolation = publicIsolation ? NeoPublicFileIsolation.headers : [:]
         // Never expose hidden project metadata, credentials, or traversal segments.
         let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard !segments.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." || $0.hasPrefix(".") }),
               !relativePath.contains("\\") else {
-            sendHTTP(connection: connection, status: 403, body: Data("Forbidden".utf8))
+            sendHTTP(connection: connection, status: 403, body: Data("Forbidden".utf8),extraHeaders:isolation)
             return
         }
         // Security: prevent path traversal
@@ -1886,7 +1906,7 @@ public final class MCPServer {
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
         let rootPath = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
         guard fileURL.standardizedFileURL.path.hasPrefix(rootPath) else {
-            sendHTTP(connection: connection, status: 403, body: "Forbidden".data(using: .utf8))
+            sendHTTP(connection: connection, status: 403, body: "Forbidden".data(using: .utf8),extraHeaders:isolation)
             return
         }
 
@@ -1894,11 +1914,11 @@ public final class MCPServer {
               let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
               let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
               attrs[.type] as? FileAttributeType == .typeRegular else {
-            sendHTTP(connection: connection, status: 404, body: "Not found".data(using: .utf8))
+            sendHTTP(connection: connection, status: 404, body: "Not found".data(using: .utf8),extraHeaders:isolation)
             return
         }
 
-        guard fileSize > 0 else { sendHTTP(connection: connection, status: 200, body: Data()); return }
+        guard fileSize > 0 else { sendHTTP(connection: connection, status: 200, body: Data(),extraHeaders:isolation); return }
         let mime = Self.mime(forExtension: fileURL.pathExtension.lowercased())
 
         // Parse Range: bytes=a-b | bytes=a- | bytes=-suffix
@@ -1963,6 +1983,7 @@ public final class MCPServer {
                 if let renewalCookie { headers.append("Set-Cookie: \(renewalCookie)") }
             }
         }
+        headers += isolation.map{"\($0.key): \($0.value)"}
         let headerData = Data((headers.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         if headOnly {
             connection.send(content: headerData, completion: .contentProcessed { _ in
@@ -1972,7 +1993,7 @@ public final class MCPServer {
         }
 
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
-            sendHTTP(connection: connection, status: 500, body: "Read error".data(using: .utf8))
+            sendHTTP(connection: connection, status: 500, body: "Read error".data(using: .utf8),extraHeaders:isolation)
             return
         }
         if start > 0 { try? handle.seek(toOffset: start) }

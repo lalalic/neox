@@ -96,3 +96,63 @@ graceful browser close/reopen with the same persisted cookie, and sign-out.
 No real owner chat, key, or public production route was used by these fixtures.
 Authenticated private Markcut playback and the real owner's full public-share
 inventory have not been verified and remain explicit deployment gates.
+
+### Selected rollout: keep existing anonymous File Server
+
+Use the explicit policy value:
+
+    {"enabled":true,"fileExposure":"existing-public","publicFiles":[],"privateMounts":[]}
+
+This keeps existing File Server authorization, mount/listing decisions, accepted
+URLs, Rust-vs-Swift selection, published Markcut Markdown representation, CORS,
+cache/conditional logic, streaming bodies and Range handling. It does not enable
+a private Markcut manifest, require a file inventory, or copy the owner's files.
+NeoY adds browser isolation to every response under /files/ and /public/ (including
+errors, preflight and listings). The Rust reverse proxy rewrites only the bounded
+response header, not transfer framing or media bytes. It strips upstream
+Set-Cookie and Service-Worker-Allowed, appends sandbox without allow-same-origin,
+denies file worker-script requests and suppresses referrers. Existing preview
+embedding remains allowed; an arbitrary file cannot rely on same-origin DOM,
+cookies, storage or service workers after this intentional boundary change.
+
+Before issuing a central session to an existing browser, verify that no worker
+covers the origin or protected routes, and reload/close any old unsandboxed File
+Server documents. Use a clean browser profile for first acceptance rather than
+changing browser data without permission. The existing Dashboard worker is
+restricted to /dashboard/; never authorize a root-scope worker. Browser QA
+exercises both native Swift fallback and Rust-sidecar response routing without
+a production listener or Cloudflare connection.
+
+Deployment order (operator only):
+1. Stage the central-mode Dots adapter on loopback 8990 with the protected shared
+   bridge key. Leave 8989 and its existing tunnel override untouched; keep both
+   services off any other listener. They use the same existing private app
+   backend, not a copied transcript or roster.
+2. Install NeoY with no personal-browser policy directory, preserving prior
+   native behavior. Independently compare live public routes, the existing Dots
+   route and machine/OAuth contracts.
+3. Stage the protected policy directory and enable selected public-preserving
+   mode. Audit a clean browser and verify isolated File Server responses, real
+   Markcut preview/Range and private Dashboard. The old Dots override is still
+   the public Dots entry at this point.
+4. Remove only the old exact Dots ingress override, letting the existing
+   canonical NeoY host rule own /dots and its existing exact web API. Validate the
+   revised ingress before atomic replacement. Verify actual TLS and workers,
+   cookie/login, negative access, exact old public content and Markcut playback.
+5. Roll back in reverse if any checks fail. Keep 8989 available for immediate
+   rollback; retire only after the new route runs correctly and the operator
+   approves ending the old path. Do not modify unrelated routes or credentials.
+
+Isolated verified evidence for the selected public mode: both the real Rust
+File Server and Swift fallback delivered the existing public URLs, anonymous
+generated Markcut playback and seek, preview iframe, HEAD and byte Range.
+The Rust positive case also verified anonymous directory listing. A real
+signed-in Chromium session could read its Dashboard CSRF from a trusted
+first-party page, but a public HTML sibling ran opaque and could not retrieve
+Dashboard CSRF, issue an authorized Dashboard write, read Dots HTML/state
+or cookies, or register a worker. The native referrer/cookie stripping
+boundary was covered by exact transport header tests. Central Dots actual
+Chrome OTP, reload, graceful reopen and sign-out passed in the same suite.
+This evidence is from isolated synthetic fixtures, not the production edge.
+Check cached pre-cutover active content and service workers before enabling
+a central browser session on the real host.

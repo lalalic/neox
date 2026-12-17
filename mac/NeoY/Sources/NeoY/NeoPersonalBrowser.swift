@@ -13,6 +13,8 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         var enabled: Bool
         var publicFiles: [String]
         var privateMounts: [String]
+        var fileExposure: String? = nil
+        var preservesPublicFiles: Bool { fileExposure == "existing-public" }
     }
     enum Files { case shared, ownerDownload, denied }
     private struct Session: Codable { let id: String; var expiry: TimeInterval }

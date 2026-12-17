@@ -8,9 +8,9 @@ final class NeoYRustFileSidecar: @unchecked Sendable {
     let token: String
     private let child: Process
 
-    init?(staticRoot: URL?) {
+    init?(staticRoot: URL?, fixture: (binary:URL,mounts:URL)? = nil) {
         if ProcessInfo.processInfo.environment["NEOY_FILE_SERVER_BACKEND"] == "swift" { return nil }
-        guard let binary = Bundle.main.resourceURL?.appendingPathComponent("neoy-file-server"),
+        guard let binary = fixture?.binary ?? Bundle.main.resourceURL?.appendingPathComponent("neoy-file-server"),
               FileManager.default.isExecutableFile(atPath: binary.path) else { return nil }
         port = UInt16.random(in: 19000...59000)
         token = UUID().uuidString + UUID().uuidString
@@ -18,7 +18,7 @@ final class NeoYRustFileSidecar: @unchecked Sendable {
         child.executableURL = binary
         var arguments = [
             "--port", String(port),
-            "--mounts", NeoYFileMounts.configURL.path
+            "--mounts", (fixture?.mounts ?? NeoYFileMounts.configURL).path
         ]
         if let staticRoot { arguments += ["--static-root", staticRoot.path] }
         child.arguments = arguments
@@ -54,10 +54,10 @@ final class NeoYRustFileSidecar: @unchecked Sendable {
     /// for its previous 64 KiB send completion (explicit downstream backpressure).
     /// If the Rust process cannot answer at all, use the current Swift handler.
     func forward(method: String, path: String, requestHeaders: [String: String],
-                 client: NWConnection, queue: DispatchQueue, fallback: @escaping @Sendable () -> Void) -> Bool {
+                 client: NWConnection, queue: DispatchQueue, publicIsolation: Bool = false, fallback: @escaping @Sendable () -> Void) -> Bool {
         guard child.isRunning, let endpoint = NWEndpoint.Port(rawValue: port) else { return false }
         let upstream = NWConnection(host: "127.0.0.1", port: endpoint, using: .tcp)
-        let progress = FileForwardProgress()
+        let progress = FileForwardProgress(publicIsolation:publicIsolation)
         upstream.stateUpdateHandler = { status in
             switch status {
             case .ready:
@@ -93,8 +93,16 @@ final class NeoYRustFileSidecar: @unchecked Sendable {
                                             fallback: @escaping @Sendable () -> Void) {
         upstream.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, complete, error in
             if let data, !data.isEmpty {
-                progress.markResponse()
-                client.send(content: data, completion: .contentProcessed { sendError in
+                let framed=progress.transform(data)
+                if case .invalid=framed {
+                    Self.finish(upstream: upstream, client: client, progress: progress, fallback: fallback);return
+                }
+                guard case .send(let output)=framed else {
+                    if error != nil || complete {Self.finish(upstream:upstream,client:client,progress:progress,fallback:fallback)}
+                    else {Self.receive(upstream:upstream,client:client,progress:progress,fallback:fallback)}
+                    return
+                }
+                client.send(content: output, completion: .contentProcessed { sendError in
                     if error != nil || sendError != nil || complete {
                         Self.finish(upstream: upstream, client: client, progress: progress, fallback: fallback)
                     } else {
@@ -129,9 +137,23 @@ private final class FileForwardProgress: @unchecked Sendable {
     private var responseStarted = false
     private var finished = false
 
-    func markResponse() {
-        lock.lock(); defer { lock.unlock() }
-        responseStarted = true
+    private let publicIsolation: Bool
+    private var pendingHeader=Data()
+    enum Frame { case pending, invalid, send(Data) }
+    init(publicIsolation:Bool){self.publicIsolation=publicIsolation}
+    func transform(_ data:Data) -> Frame {
+        lock.lock();defer{lock.unlock()}
+        if finished { return .invalid }
+        if responseStarted || !publicIsolation { responseStarted=true;return .send(data) }
+        pendingHeader.append(data)
+        guard let split=pendingHeader.range(of:Data([13,10,13,10])) else {
+            return pendingHeader.count>65536 ? .invalid : .pending
+        }
+        guard split.lowerBound<=65536,
+              var output=NeoPublicFileIsolation.rewrite(Data(pendingHeader[..<split.lowerBound])) else{return .invalid}
+        output.append(pendingHeader[split.upperBound...]);pendingHeader.removeAll()
+        responseStarted=true
+        return .send(output)
     }
     func finish() -> End {
         lock.lock(); defer { lock.unlock() }

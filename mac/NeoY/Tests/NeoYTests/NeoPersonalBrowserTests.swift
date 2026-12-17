@@ -142,4 +142,52 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
+    func testPublicFileHeadersPreserveTransportAndDoNotForwardCredentials() throws {
+        let original="HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-3/16\r\nContent-Type: video/mp4\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 3\r\nSet-Cookie: never-forward=fixture\r\nService-Worker-Allowed: /\r\nContent-Security-Policy: default-src 'self'"
+        let result=String(decoding:try XCTUnwrap(NeoPublicFileIsolation.rewrite(Data(original.utf8))),as:UTF8.self)
+        XCTAssertTrue(result.contains("Content-Range: bytes 1-3/16"))
+        XCTAssertTrue(result.contains("Access-Control-Allow-Origin: *"))
+        XCTAssertTrue(result.contains("Content-Length: 3"))
+        XCTAssertTrue(result.contains("default-src 'self'"))
+        XCTAssertTrue(result.contains("sandbox allow-scripts"))
+        XCTAssertFalse(result.contains("allow-same-origin"))
+        XCTAssertFalse(result.contains("Set-Cookie"))
+        XCTAssertFalse(result.contains("Service-Worker-Allowed"))
+        XCTAssertNil(NeoPublicFileIsolation.rewrite(Data("invalid".utf8)))
+    }
+
+    @MainActor
+    func testPublicPreservingFileGatewayWithAuthenticatedChrome() async throws {
+        let env=ProcessInfo.processInfo.environment
+        guard let qa=env["NEO_PUBLIC_FILE_QA"],let player=env["NEO_PUBLIC_MARKCUT_PLAYER"],
+              let renderer=env["NEO_PUBLIC_MARKCUT_RENDERER"] else {throw XCTSkip("Optional real Chrome File Server fixture")}
+        for rust in [false,true] {
+            let (root,otp)=try fixture();defer{try? FileManager.default.removeItem(at:root)}
+            let clock=Clock(),auth=NeoPersonalBrowser(root:root,otp:otp,now:{clock.t})
+            try mint("012345",now:clock.t,at:otp)
+            try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,at:root.appendingPathComponent("policy.json"))
+            let pub=root.appendingPathComponent("public"),markcut=root.appendingPathComponent("markcut")
+            let movie=root.appendingPathComponent("demo")
+            for path in [pub,markcut,movie]{try FileManager.default.createDirectory(at:path,withIntermediateDirectories:false)}
+            let mounts=["markcut":markcut,"demo":movie]
+            let manifestFile=root.appendingPathComponent("mounts.json")
+            try JSONSerialization.data(withJSONObject:mounts.mapValues{$0.path}).write(to:manifestFile)
+            var binary:(URL,URL)?
+            if rust { binary=(URL(fileURLWithPath:try XCTUnwrap(env["NEO_PUBLIC_RUST_FILES"])),manifestFile) }
+            let port=UInt16.random(in:30000...49000)
+            let server=MCPServer(name:"File fixture",version:"1",port:port,personalBrowser:auth,personalAdapterPort:port+1,
+                                 fixtureLoopback:true,fixtureFileMounts:mounts,fixtureRustFile:binary)
+            server.setStaticFileRoot(pub);try server.start();defer{server.stop()}
+            for _ in 0..<100 where !server.isRunning {try await Task.sleep(nanoseconds:20_000_000)}
+            XCTAssertTrue(server.isRunning)
+            let p=Process(),out=Pipe();p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
+            p.arguments=[qa,String(port),pub.path,movie.path,markcut.path,player,renderer,rust ? "rust":"swift"]
+            p.standardOutput=out;p.standardError=out;try p.run()
+            let report=String(decoding:out.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
+            p.waitUntilExit();XCTAssertEqual(p.terminationStatus,0,report)
+            XCTAssertTrue(report.contains("PASS: "+(rust ? "rust":"swift")),report)
+            print(report)
+        }
+    }
+
 }
