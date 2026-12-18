@@ -730,7 +730,7 @@ public final class MCPServer {
             } else {
                 let routes = ["/dots/api/state":"GET", "/dots/api/answer":"POST", "/dots/api/steer":"POST",
                              "/dots/api/delete-steer":"POST", "/dots/api/delete-archive":"POST",
-                             "/dots/api/close":"POST", "/dots/api/logout":"POST"]
+                             "/dots/api/close":"POST", "/dots/api/mode":"POST", "/dots/api/logout":"POST"]
                 guard let expected = routes[path], headers["origin"] == "null" else {
                     sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
                     return
@@ -929,6 +929,46 @@ public final class MCPServer {
                     extraHeaders:["Cache-Control":"no-store"]);return
             }
             sendJSON(connection:connection,status:200,json:["csrf":csrf]);return
+        }
+        // Add only the Dots alias and its own response IDs; other model requests keep their old route.
+        if let command = NeoDotsResponsesRoute.command(method: method, path: path, body: body,
+                                                         idempotencyKey: headers["idempotency-key"]) {
+            let noStore = ["Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]
+            guard personalHost, personalPolicy != nil, requestTarget == path,
+                  loopbackConnection, isCloudflareProxy, headers["x-forwarded-proto"]?.lowercased() == "https",
+                  headers["origin"] == nil, headers["sec-fetch-mode"] == nil,
+                  UnifiedGatewayMobileHistory.isMasterOwnerBearer(bearerToken, masterToken: _snapshotPrivilegedAccessToken),
+                  let bridge = personalBrowser.bridgeKey() else {
+                sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                return
+            }
+            guard (method != "POST" || path != NeoDotsResponsesRoute.base ||
+                   headers["content-type"]?.split(separator: ";").first?.lowercased() == "application/json") else {
+                sendHTTP(connection: connection, status: 415, body: nil, extraHeaders: noStore)
+                return
+            }
+            let task = Task.detached(priority: .userInitiated) {
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                do {
+                    let url = URL(string: "http://127.0.0.1:\(self.personalAdapterPort)/dots/_machine/responses")!
+                    var upstream = URLRequest(url: url, timeoutInterval: 6)
+                    upstream.httpMethod = "POST"
+                    upstream.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+                    upstream.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+                    upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    upstream.httpBody = command
+                    let (bytes, raw) = try await NeoPersonalUpstream.session.data(for: upstream)
+                    guard let reply = raw as? HTTPURLResponse, bytes.count <= 65536,
+                          reply.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
+                    else { throw URLError(.badServerResponse) }
+                    self.sendHTTP(connection: connection, status: reply.statusCode, body: bytes,
+                                  contentType: "application/json", extraHeaders: noStore)
+                } catch {
+                    self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: noStore)
+                }
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
         }
         if path.hasPrefix("/dashboard/") || path.hasPrefix("/relay/") || path.hasPrefix("/orchestrator-chat/") || path.hasPrefix("/neo-model/") {
             guard let route=UnifiedGatewayRoute.match(method:method,path:path,

@@ -255,6 +255,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
             env["NEO_DOTS_NATIVE_FIXTURE"]=String(port)
             env["NEO_DOTS_ADAPTER_PORT"]=String(port+1)
             env["NEO_DOTS_MOBILE_TEST_BEARER"]=mobileBearer
+            env["NEO_DOTS_OWNER_TEST_BEARER"]="test-mcp-only"
             env["NEO_DOTS_MOBILE_TEST_DEVICE"]=deviceID
 
             env["NEO_DOTS_PRIVATE_UPSTREAM"]=root.appendingPathComponent("dots-upstream.key").path
