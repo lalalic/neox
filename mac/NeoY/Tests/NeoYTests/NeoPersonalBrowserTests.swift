@@ -294,6 +294,39 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSpriteStudioWithAuthenticatedChrome() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let qa = env["NEO_SPRITE_STUDIO_QA"]
+                ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA"] else {
+            throw XCTSkip("Optional Chromium synthetic-camera fixture")
+        }
+        let (root, otp) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
+        try mint("012345", now: clock.t, at: otp)
+        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,
+                  at: root.appendingPathComponent("policy.json"))
+        let port = UInt16.random(in: 30000...49000)
+        let server = MCPServer(name: "Sprite camera fixture", version: "1", port: port,
+                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true)
+        try server.start()
+        defer { server.stop() }
+        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(server.isRunning)
+        let runner = Process(), output = Pipe()
+        runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+        runner.arguments = [qa, String(port)]
+        runner.standardOutput = output
+        runner.standardError = output
+        try runner.run()
+        let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        runner.waitUntilExit()
+        XCTAssertEqual(runner.terminationStatus, 0, report)
+        XCTAssertTrue(report.contains("PASS: Chromium signed in, refused mic, captured fake video frames"), report)
+        print(report)
+    }
+
     func testPublicFileHeadersPreserveTransportAndDoNotForwardCredentials() throws {
         let original="HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-3/16\r\nContent-Type: video/mp4\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 3\r\nSet-Cookie: never-forward=fixture\r\nService-Worker-Allowed: /\r\nContent-Security-Policy: default-src 'self'"
         let result=String(decoding:try XCTUnwrap(NeoPublicFileIsolation.rewrite(Data(original.utf8))),as:UTF8.self)
