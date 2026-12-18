@@ -206,7 +206,7 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         let expiresAt: Date
     }
 
-    /// Local UI only, after device-owner verification. Shares the Terminal
+    /// Local desktop UI only. Shares the Terminal
     /// issuer's private ticket format and filesystem lock; never an HTTP/MCP route.
     func mintLocalCode() -> LocalCode? {
         lock.withLock {

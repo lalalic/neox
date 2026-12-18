@@ -135,9 +135,17 @@ final class NativeUISmokeTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
     @MainActor
-    func testPersonalCodeWindowDoesNotUseModalSession() throws {
+    func testPersonalCodeMenuIssuesImmediatelyWithoutModalSession() throws {
         let ui = NeoPersonalCodePanel()
-        ui.display(.init(digits: "012345", expiresAt: Date().addingTimeInterval(120)))
+        var issued = 0
+        func mint() -> NeoPersonalBrowser.LocalCode? {
+            issued += 1
+            return .init(digits: "012345", expiresAt: Date().addingTimeInterval(120))
+        }
+        ui.request(mint: mint)
+        XCTAssertEqual(issued, 1)
+        ui.request(mint: mint)
+        XCTAssertEqual(issued, 1, "Reopening the visible window must not replace its code")
         let panel = try XCTUnwrap(NSApp.windows.first { $0.title == "Neo Personal sign-in" } as? NSPanel)
         defer { panel.close() }
         XCTAssertTrue(panel.styleMask.contains(.closable))

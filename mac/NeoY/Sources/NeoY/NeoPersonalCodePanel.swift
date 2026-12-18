@@ -1,44 +1,19 @@
 import AppKit
-import LocalAuthentication
 
-/// Local UI only. Neither macOS verification nor this panel runs an app-modal loop.
+/// Local desktop UI only; this panel never prompts for a password or runs a modal loop.
 @MainActor
 final class NeoPersonalCodePanel: NSObject, NSWindowDelegate {
-    private var authentication: LAContext?
     private var panel: NSPanel?
     private var timer: Timer?
     private var visibleCode: NeoPersonalBrowser.LocalCode?
 
-    func request(mint: @escaping @MainActor () -> NeoPersonalBrowser.LocalCode?) {
-        if let panel = panel { bringForward(panel); return }
-        guard authentication == nil else { return }
-        let context = LAContext()
-        NSApp.activate(ignoringOtherApps: true)
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            showError("Mac owner verification is unavailable.")
+    func request(mint: () -> NeoPersonalBrowser.LocalCode?) {
+        if let panel { bringForward(panel); return }
+        guard let code = mint() else {
+            showError("Make sure Neo Personal is running on this Mac, then try again.")
             return
         }
-        authentication = context
-        context.evaluatePolicy(.deviceOwnerAuthentication,
-            localizedReason: "Generate a one-time code for Neo Personal") { [weak self] approved, error in
-            let status = (error as? LAError)?.code.rawValue
-            Task { @MainActor in
-                guard let self = self else { return }
-                self.authentication = nil
-                guard approved else {
-                    if status != LAError.Code.userCancel.rawValue && status != LAError.Code.systemCancel.rawValue
-                        && status != LAError.Code.appCancel.rawValue {
-                        self.showError("Mac verification didn’t finish. No code was generated.")
-                    }
-                    return
-                }
-                guard let code = mint() else {
-                    self.showError("Make sure Neo Personal is running on this Mac, then try again.")
-                    return
-                }
-                self.display(code)
-            }
-        }
+        display(code)
     }
 
     static func makeWindow() -> NSPanel {
@@ -82,7 +57,7 @@ final class NeoPersonalCodePanel: NSObject, NSWindowDelegate {
         show([NSTextField(wrappingLabelWithString: message), closeButton()])
     }
 
-    func display(_ code: NeoPersonalBrowser.LocalCode) {
+    private func display(_ code: NeoPersonalBrowser.LocalCode) {
         visibleCode = code
         let digits = NSTextField(labelWithString: "")
         digits.font = .monospacedDigitSystemFont(ofSize: 31, weight: .semibold)
