@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 
@@ -133,4 +134,19 @@ final class NativeUISmokeTests: XCTestCase {
         let data = try XCTUnwrap(Data(base64Encoded: String(encoded.dropFirst(prefix.count))))
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
+    @MainActor
+    func testPersonalCodeWindowDoesNotUseModalSession() throws {
+        let ui = NeoPersonalCodePanel()
+        ui.display(.init(digits: "012345", expiresAt: Date().addingTimeInterval(120)))
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.title == "Neo Personal sign-in" } as? NSPanel)
+        defer { panel.close() }
+        XCTAssertTrue(panel.styleMask.contains(.closable))
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertFalse(panel.hidesOnDeactivate)
+        XCTAssertNil(NSApp.modalWindow)
+        let menu = NeoYAppDelegate().makeStatusMenu()
+        menu.update()
+        XCTAssertTrue(menu.items.contains { $0.title == "Get Personal Sign-In Code…" && $0.isEnabled })
+    }
+
 }
