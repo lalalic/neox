@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="用摄像头或照片，在浏览器里制作属于自己的 Neo 卡通头像。"><title>Neo Sprite Studio · 我的卡通头像</title><link rel="stylesheet" href="./style.css"></head>
+<body>
+<header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a><span class="privacy"><span aria-hidden="true">◉</span> 仅在本机处理</span></header>
+<main>
+<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个像你的<br><em>卡通头像。</em></h1><p>拍一张正脸，试试你在桌面小精灵里的样子。无需安装 Neo.app，也不会上传照片。</p></section>
+<div class="studio">
+<section class="panel" aria-labelledby="capture-heading">
+<h2 id="capture-heading">拍摄或导入</h2>
+<div class="picture capture" id="capture"><video id="video" playsinline muted hidden aria-label="摄像头预览"></video><canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas><div class="guide" aria-hidden="true"></div><p id="capture-tip">脸对准轮廓，正视镜头</p></div>
+<div class="actions"><button class="primary" id="camera" type="button">打开摄像头</button><button class="primary" id="shoot" type="button" hidden>拍照</button><button id="stop" type="button" hidden>关闭摄像头</button><label class="button upload" for="upload">上传照片</label><input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></div>
+<p class="meta">支持内置和系统识别的外接摄像头。<button id="demo" class="inline" type="button">试用示例</button></p>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+</section>
+<section class="panel preview-panel" aria-labelledby="preview-heading">
+<h2 id="preview-heading">卡通预览</h2>
+<div class="picture result"><canvas id="result" width="480" height="480" hidden role="img" aria-label="卡通头像预览"></canvas><p id="empty">拍照或选一张照片后，预览会出现在这里。</p><canvas id="thumb" width="72" height="72" hidden role="img" aria-label="桌面小尺寸预览"></canvas></div>
+<fieldset id="presets" disabled><legend>画风</legend><label><input type="radio" name="style" value="soft" checked> 柔和卡通</label><label><input type="radio" name="style" value="ink"> 手绘线稿</label><label><input type="radio" name="style" value="pop"> 亮色漫画</label></fieldset>
+<div class="actions"><button class="primary" id="download" type="button" disabled>下载 PNG</button><button id="clear" type="button" disabled>清除照片</button></div>
+<p class="meta">这是 2D 本机卡通效果。不会生成可动的 3D Sprite。</p>
+</section>
+</div>
+</main>
+<footer>NEO SPRITE STUDIO <span>不录音 · 不上传 · 关闭页面即清除</span></footer>
+<script type="module" src="./studio.mjs"></script>
+</body></html>

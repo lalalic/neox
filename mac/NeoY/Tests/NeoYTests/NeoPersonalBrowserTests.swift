@@ -125,6 +125,10 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("https://host.example",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("//host.example",policy:p),"/dots")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio",policy:p),"/sprite-studio/")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/",policy:p),"/sprite-studio/")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/studio.mjs",policy:p),"/dots")
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/?x=1",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/files/private/a%20b",policy:p),"/files/private/a%20b")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/dashboard/#/jel/example%7Ctest",policy:p),"/dashboard/#/jel/example%7Ctest")
     }
@@ -186,6 +190,11 @@ final class NeoPersonalBrowserTests: XCTestCase {
 
         XCTAssertTrue(try request("/.well-known/oauth-protected-resource").contains(" 200 "))
         XCTAssertTrue(try request("/dots",nav).contains("Location: /personal/login"))
+        XCTAssertTrue(try request("/sprite-studio/",nav).contains("return=/sprite-studio/"))
+        XCTAssertTrue(try request("/sprite-studio/",["Sec-Fetch-Mode: navigate","Sec-Fetch-Dest: iframe"]).contains(" 403 "))
+        let scriptHeaders = ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: script"]
+        XCTAssertTrue(try request("/sprite-studio/studio.mjs",scriptHeaders).contains(" 401 "))
+        XCTAssertTrue(try request("/sprite-studio/unlisted.js",scriptHeaders).contains(" 404 "))
         XCTAssertTrue(try request("/dots",["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
         XCTAssertTrue(try request("/files/fixture.txt").contains("public fixture"))
         XCTAssertTrue(try request("/files/unlisted.txt").contains(" 404 "))
@@ -200,11 +209,25 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(retry.contains("role=\"alert\""))
         XCTAssertTrue(retry.contains("aria-invalid=\"true\""))
         let signed=try request("/personal/login",nav+["Origin: https://my.neo.qili2.com","Content-Type: application/x-www-form-urlencoded"],
-                               body:"code=012345&return=%2Fdashboard%2F")
-        XCTAssertTrue(signed.contains("Location: /dashboard/"))
+                               body:"code=012345&return=%2Fsprite-studio%2F")
+        XCTAssertTrue(signed.contains("Location: /sprite-studio/"))
         let cookie=try XCTUnwrap(signed.split(whereSeparator: { $0.isNewline }).first(where:{$0.lowercased().hasPrefix("set-cookie:")})?
             .dropFirst("set-cookie: ".count).split(separator:";").first).description
         XCTAssertTrue(try request("/dots",["Cookie: "+cookie, "Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
+        let owner = ["Cookie: "+cookie]
+        let studio = try request("/sprite-studio/", owner + nav)
+        XCTAssertTrue(studio.contains(" 200 "))
+        XCTAssertTrue(studio.contains("Neo Sprite Studio"))
+        XCTAssertTrue(studio.lowercased().contains("permissions-policy: camera=(self), microphone=()"))
+        XCTAssertTrue(studio.contains("connect-src 'none'"))
+        XCTAssertTrue(try request("/sprite-studio", owner + nav).contains("Location: /sprite-studio/"))
+        XCTAssertTrue(try request("/sprite-studio/", owner + nav, body:"image").contains(" 405 "))
+        XCTAssertTrue(try request("/sprite-studio/style.css", owner + ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: style"]).contains(" 200 "))
+        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 200 "))
+        XCTAssertTrue(try request("/sprite-studio/cartoon.mjs", owner + scriptHeaders).contains(" 200 "))
+        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders + ["Service-Worker: script"]).contains(" 403 "))
+        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Dest: script"]).contains(" 403 "))
+        XCTAssertTrue(try request("/sprite-studio/%73tudio.mjs", owner + scriptHeaders).contains(" 404 "))
         let cap=try XCTUnwrap(auth.proof(cookie:cookie,refresh:false)?.capability)
         XCTAssertTrue(try request("/mcp",["Authorization: Bearer "+cap]).contains(" 401 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: https://my.neo.qili2.com","Cookie: "+cookie]).contains(" 403 "))
@@ -217,6 +240,8 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(csrf.contains(" 200 "))
         XCTAssertTrue(try request("/dots/api/logout",["Origin: null","Authorization: Seat "+cap],body:"{}").contains(" 200 "))
         XCTAssertTrue(try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie]).contains(" 401 "))
+        XCTAssertTrue(try request("/sprite-studio/", owner + nav).contains(" 303 "))
+        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 401 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: null","Authorization: Seat "+cap]).contains(" 401 "))
         clock.t = Date().timeIntervalSince1970
         let pairedHeaders = phoneHeaders + ["Authorization: Bearer " + mobileBearer]

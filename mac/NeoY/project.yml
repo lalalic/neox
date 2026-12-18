@@ -14,6 +14,14 @@ targets:
       - Sources/NeoY
       - path: Resources/features.json
         buildPhase: resources
+      - path: Resources/SpriteStudio.html
+        buildPhase: resources
+      - path: Resources/SpriteStudioStyle.css
+        buildPhase: resources
+      - path: Resources/SpriteStudioApp.mjs
+        buildPhase: resources
+      - path: Resources/SpriteStudioCartoon.mjs
+        buildPhase: resources
       - path: Resources/Assets.xcassets
       - path: Resources/Scripts/neo-connect-ai.mjs
         buildPhase: resources

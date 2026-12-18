@@ -59,6 +59,9 @@ final class NeoPersonalBrowser: @unchecked Sendable {
     }
     static func loginTarget(_ value: String?, policy: Policy) -> String {
         if value == "/dashboard/" || value == "/dashboard/index.html" { return "/dashboard/" }
+        if value == NeoSpriteStudioWeb.entry || value == NeoSpriteStudioWeb.entryWithoutSlash {
+            return NeoSpriteStudioWeb.entry
+        }
         if let value, value.hasPrefix("/dashboard/#/jel/"),
            let decoded=String(value.dropFirst("/dashboard/#/jel/".count)).removingPercentEncoding,
            let pipe=decoded.lastIndex(of:"|"),

@@ -37,6 +37,18 @@ is not a claim that an entire Agents Relay job finished. UI notifications use
 only tool ID/name/status, never input arguments, results, tokens, or credentials.
 Reduced Motion is respected, and hiding the sprite pauses rendering.
 
+### Sprite Studio on Neo Personal
+
+The owner's browser can open `/sprite-studio/` on the enrolled Neo Personal
+HTTPS origin. A signed-out document navigation returns through the existing
+Neo Personal browser sign-in; Dots and Dashboard keep their existing routes.
+The gateway serves only the bundled page, stylesheet and two scripts, with
+no upload route and no access through a public File Server mount. The page
+requests video (not audio), renders the 2D preview in the requesting browser,
+and releases the camera after the shot or upon leaving the page. PNG export is
+a local browser download and is not a 3D model. The desktop Sprite menu is not
+changed by this page.
+
 ### Agent-controlled Sprite over MCP
 
 The built-in **`sprite`** MCP tool allows an authorized agent to directly

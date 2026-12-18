@@ -1,0 +1,28 @@
+:root{color-scheme:dark;--bg:#0b1314;--panel:#142323;--stroke:#344a47;--ink:#fff7e9;--muted:#b7c9c3;--accent:#c7f78b;--dark:#172415}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 75% 10%,#263b30 0,transparent 48%),var(--bg);font:1rem/1.6 system-ui,-apple-system,sans-serif}
+button,input,legend{font:inherit} button,label.upload,a{touch-action:manipulation}
+.top,footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;max-width:75rem;margin:auto;padding:1.2rem clamp(1rem,4vw,2.5rem)}
+.logo{color:var(--ink);display:flex;align-items:center;gap:.55rem;text-decoration:none;font-weight:800;white-space:nowrap}.logo>span:last-child{font-weight:600;color:var(--muted)}
+.mark{background:var(--accent);color:var(--dark);display:grid;width:2rem;height:2rem;place-items:center;border-radius:.65rem}.mark svg{width:1.55rem}
+.privacy{color:var(--muted);font-size:.88rem;white-space:nowrap}.privacy span{color:var(--accent)}
+main{max-width:75rem;margin:auto;padding:clamp(2rem,6vw,4rem) clamp(1rem,4vw,2.5rem) 2rem}
+.intro{max-width:41rem;margin-bottom:2rem}.eyebrow{font-size:.9rem;font-weight:750;letter-spacing:.13em;color:var(--accent);margin:0 0 .5rem}
+h1{font-size:clamp(2.6rem,7vw,5.1rem);line-height:1.05;letter-spacing:-.055em;margin:0}h1 em{font-style:normal;color:var(--accent)}.intro>p:last-child{margin:.9rem 0 0;color:var(--muted)}
+.studio{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.panel{background:var(--panel);border:1px solid var(--stroke);border-radius:1.5rem;padding:clamp(1rem,2vw,1.5rem);min-width:0}
+h2{font-size:1.35rem;margin:0 0 .7rem}.picture{height:clamp(15rem,34vw,25rem);background:#0d1919;position:relative;overflow:hidden;border:1px solid var(--stroke);border-radius:1rem;display:grid;place-items:center}
+.picture p{z-index:2;color:var(--muted);max-width:15rem;text-align:center;padding:.35rem .6rem;margin:0}.capture p{position:absolute;bottom:1rem;background:#102222db;border-radius:.55rem}
+.picture video,.picture #reference,.picture #result{position:absolute;width:100%;height:100%;object-fit:contain;background:#101a1b}
+.picture video{object-fit:cover;transform:scaleX(-1)}.guide{position:absolute;width:42%;height:70%;border:1.5px dashed #b9d9c894;border-radius:51%;pointer-events:none}
+.capture.has-photo .guide,.capture.has-photo #capture-tip{display:none}
+#thumb{position:absolute;bottom:.75rem;right:.75rem;width:3.5rem;height:3.5rem;box-shadow:0 .2rem .5rem #0007;border:2px solid #eefbdc;border-radius:50%;background:#202f2b}
+.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.85rem}
+button,.button{padding:.58rem .85rem;color:var(--ink);cursor:pointer;background:#253b37;border:1px solid #526963;border-radius:.6rem;font-weight:670;min-height:2.75rem;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button:hover,.button:hover{background:#345049}button.primary{background:var(--accent);border-color:var(--accent);color:var(--dark)}button.primary:hover{background:#dcffa8}
+button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,input:focus-visible+label,.upload:focus-within{outline:2px solid var(--accent);outline-offset:3px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}label.upload:has(+input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.meta,.status{font-size:.9rem;color:var(--muted);margin:.6rem 0 0}.status{min-height:1.3rem}.inline{border:0;background:none;color:var(--accent);padding:0 0 0 .2rem;min-height:1.8rem;text-decoration:underline}
+fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:.55rem;margin:.85rem 0 0;color:var(--muted)}legend{padding:0;margin-bottom:.2rem;font-weight:700}
+fieldset label{white-space:nowrap} input[type=radio]{accent-color:var(--accent)}
+footer{border-top:1px solid var(--stroke);color:var(--muted);font-size:.86rem}
+@media(max-width:700px){.studio{grid-template-columns:1fr}.picture{height:min(76vw,24rem)}footer{flex-wrap:wrap}.top{align-items:start}}

@@ -665,6 +665,15 @@ public final class MCPServer {
         // Opt-in owner-browser routes. Machine auth and OAuth retain their original paths.
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
+        if personalHost && NeoSpriteStudioWeb.owns(path) {
+            let page = NeoSpriteStudioWeb.reply(method: method, path: path, headers: headers,
+                                                enabled: personalPolicy != nil) { refresh in
+                personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
+            }
+            sendHTTP(connection: connection, status: page.status, body: page.body,
+                     contentType: page.contentType, extraHeaders: page.headers)
+            return
+        }
         if personalHost && (path == "/personal/login" || path == "/dots" || path.hasPrefix("/dots/api/")) {
             guard let personalPolicy else {
                 sendHTTP(connection: connection, status: 404, body: nil)
