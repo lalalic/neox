@@ -3,6 +3,13 @@
 #import <Foundation/Foundation.h>
 #import <React/RCTBridgeModule.h>
 
+// Swift implements the existing module's scoped REST method. No token or
+// signed request object is ever returned to the React Native caller.
+@protocol NeoMobileRESTDispatchTarget
++ (void)callWithSession:(NSString *)session method:(NSString *)method route:(NSString *)route
+                   body:(NSString *)body completion:(void (^)(NSNumber *, NSString * _Nullable))completion;
+@end
+
 @interface NeoMobileBridge : NSObject <RCTBridgeModule>
 @end
 
@@ -39,6 +46,32 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)session
   dispatch_async(dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter] postNotificationName:@"NeoMobileReactAction"
                                                         object:nil userInfo:event];
+  });
+}
+RCT_EXPORT_METHOD(rest:(NSString *)session
+                  method:(NSString *)method
+                  route:(NSString *)route
+                  body:(NSString *)body
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+  if (![session isKindOfClass:NSString.class] || session.length > 64 ||
+      ![method isKindOfClass:NSString.class] || method.length > 8 ||
+      ![route isKindOfClass:NSString.class] || route.length > 49 ||
+      ![body isKindOfClass:NSString.class] || body.length > 8192) {
+    reject(@"400", @"Invalid action request", nil);
+    return;
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Class cls = NSClassFromString(@"NeoMobileRESTSession");
+    if (!cls || ![cls respondsToSelector:@selector(callWithSession:method:route:body:completion:)]) {
+      reject(@"501", @"Authenticated actions are unavailable", nil);
+      return;
+    }
+    Class<NeoMobileRESTDispatchTarget> target = (Class<NeoMobileRESTDispatchTarget>)cls;
+    [target callWithSession:session method:method route:route body:body completion:^(NSNumber *status, NSString *json) {
+      if (json && status.integerValue >= 200 && status.integerValue < 300) resolve(json);
+      else reject(status.stringValue, @"Neo action could not complete", nil);
+    }];
   });
 }
 @end

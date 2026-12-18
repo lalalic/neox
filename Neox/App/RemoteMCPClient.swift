@@ -1050,29 +1050,121 @@ final class RemoteMCPClient: ObservableObject {
         let expiresAt: Date
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private var dotsFixturePosts: [String: String] = [:]
+
+    private func simulatorDotsREST(_ action: NeoMobileRESTRequest) throws -> String {
+        let first = String(repeating: "a", count: 48), second = String(repeating: "b", count: 48)
+        let agents: [[String: Any]] = [
+            ["id": first, "slot": 1, "generation": 1, "title": "Research", "state": "working"],
+            ["id": second, "slot": 2, "generation": 2, "title": "Video review", "state": "waiting"]
+        ]
+        var response: [String: Any]
+        if action.route == "/dots-agents", action.method == "GET" { response = ["agents": agents] }
+        else {
+            guard action.method == "POST", let input = action.data,
+                  let tuple = try JSONSerialization.jsonObject(with: input) as? [String: Any],
+                  let identity = tuple["seatId"] as? String,
+                  let agent = agents.first(where: { $0["id"] as? String == identity }) else {
+                throw RemoteError.http(409)
+            }
+            if action.route == "/dots-thread" {
+                var posts: [[String: Any]] = [[
+                    "id": String(repeating: "c", count: 48), "role": "assistant", "kind": "question",
+                    "text": identity == second ? "What should I review?" : "What should I research?",
+                    "at": "2026-12-18T15:11:00Z"
+                ]]
+                if let text = dotsFixturePosts[identity] {
+                    posts.append(["id": String(repeating: "d", count: 48), "role": "user", "kind": "answer",
+                                  "text": text, "at": "2026-12-18T15:12:00Z"])
+                }
+                let pending: Any = dotsFixturePosts[identity] == nil
+                    ? ["id": String(repeating: "e", count: 48)] as Any : NSNull()
+                response = ["agent": agent, "messages": posts, "pending": pending,
+                            "canSteer": dotsFixturePosts[identity] != nil]
+            } else if action.route == "/dots-send",
+                      tuple["questionId"] as? String == String(repeating: "e", count: 48),
+                      let text = tuple["text"] as? String {
+                dotsFixturePosts[identity] = text
+                response = ["answered": true]
+            } else { throw RemoteError.http(404) }
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+    }
+    #endif
+
+    var canUseAuthenticatedMobileREST: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-neo-personal-code-ui-fixture") { return true }
+        if ProcessInfo.processInfo.arguments.contains("-neo-dots-mobile-ui-fixture") { return true }
+        #endif
+        guard connected, let grant = oauthGrant,
+              let origin = try? NeoMobileOAuth.origin(for: endpoint) else { return false }
+        return grant.origin == origin
+    }
+
     var canRequestPersonalSignInCode: Bool {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-neo-personal-code-ui-fixture") { return true }
         #endif
-        return connected && endpoint == Self.canonicalNeoEndpoint && oauthGrant != nil
+        return canUseAuthenticatedMobileREST && endpoint == Self.canonicalNeoEndpoint
     }
 
-    func requestPersonalSignInCode() async throws -> PersonalSignInCode {
+    func authenticatedMobileREST(_ action: NeoMobileRESTRequest) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-neo-dots-mobile-ui-fixture") {
+            return try simulatorDotsREST(action)
+        }
         if ProcessInfo.processInfo.arguments.contains("-neo-personal-code-ui-fixture") {
-            return PersonalSignInCode(digits: "012345", expiresAt: .now.addingTimeInterval(120))
+            guard action.method == "POST", action.route == "/get-code" else { throw RemoteError.http(404) }
+            return #"{"code":"012345","expiresIn":120}"#
         }
         #endif
-        guard canRequestPersonalSignInCode else { throw RemoteError.missingCredential }
-        let started = Date()
+        guard canUseAuthenticatedMobileREST, let grant = oauthGrant,
+              let url = URL(string: grant.origin + action.gatewayPath) else { throw RemoteError.missingCredential }
         let selected = endpoint, generation = credentialGeneration
-        let value = try await mobileDeviceREST(path: "/mobile/personal/sign-in-code",
-                                              body: ["deviceId": Self.persistentDeviceID()])
-        try Task.checkCancellation()
-        guard endpoint == selected, credentialGeneration == generation, canRequestPersonalSignInCode else {
+        let token = try await currentBearer()
+        guard endpoint == selected, credentialGeneration == generation, oauthGrant?.origin == grant.origin else {
             throw RemoteError.missingCredential
         }
-        guard let code = value["code"] as? String, code.utf8.count == 6,
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = action.method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.persistentDeviceID(), forHTTPHeaderField: "X-Neo-Mobile-Device")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let data = action.data {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = data
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration, delegate: NeoMobileOAuthNoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (data, rawResponse) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard endpoint == selected, credentialGeneration == generation, oauthGrant?.origin == grant.origin else {
+            throw RemoteError.missingCredential
+        }
+        guard let response = rawResponse as? HTTPURLResponse else { throw RemoteError.invalidResponse }
+        guard (200..<300).contains(response.statusCode) else { throw RemoteError.http(response.statusCode) }
+        if response.statusCode == 204 && data.isEmpty { return "{}" }
+        guard data.count <= 65_536,
+              response.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/json") == true,
+              let json = String(data: data, encoding: .utf8),
+              (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) != nil else {
+            throw RemoteError.invalidResponse
+        }
+        return json
+    }
+
+    // SwiftUI fallback uses the same transport and registered server action as JS.
+    func requestPersonalSignInCode() async throws -> PersonalSignInCode {
+        guard canRequestPersonalSignInCode else { throw RemoteError.missingCredential }
+        let started = Date()
+        let reply = try await authenticatedMobileREST(.init(method: "POST", route: "/get-code", body: "{}"))
+        guard let value = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any],
+              let code = value["code"] as? String, code.utf8.count == 6,
               code.utf8.allSatisfy({ (48...57).contains($0) }),
               let seconds = value["expiresIn"] as? Int, (1...120).contains(seconds),
               started.addingTimeInterval(Double(seconds)) > Date() else { throw RemoteError.invalidResponse }

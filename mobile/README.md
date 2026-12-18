@@ -145,3 +145,24 @@ TypeScript typecheck and 33/33 JS tests passed. The personal OTA server and offi
 Private evidence on Neo Master (do not commit screenshot/user metadata): ~/Workspace/.tmp/neo-personal-ota/runtime7-native/iphone-runtime7-baseline.log, iphone-v4-ota-fetch2.log, iphone-v4-apply.log, iphone-v4-cold-persist.log, v4-connector-menu-cold.png, v4-connector-about-cold.png, plus ~/Workspace/.tmp/neo-personal-ota/runtime7-v4-js-only-publish.log.
 
 Release boundaries: STAGING ONLY on a developer-signed physical iPhone Release configuration, not an App Store/TestFlight public rollout. Changes to Swift, native dependencies, permissions or native bridge need a new binary. The native OTA bootstrap URL and pinned certificate remain a trust anchor; Expo URL override needs disabling anti-bricking and is deliberately not used. Keep the personal manifest URL stable while rerouting its Neo Master tunnel backend. JS-owned business/UI URLs in mobile/src/config/endpoints.ts may change via OTA; existing Swift OAuth/Keychain endpoints remain native-managed until a supported bridge is implemented.
+
+### Reusable authenticated actions and Dots chat (native runtime 9)
+
+Connector now describes server-backed rows in `src/connector/actions.ts`.
+JavaScript uses `pairedREST` with a method and one relative action name
+(e.g. `POST /get-code`). The existing React Native module delegates to
+Swift, which binds the request to the active tab and selected paired
+Master, keeps OAuth credentials in Keychain, and adds the fixed
+`/mobile/actions/` prefix. No raw URL, arbitrary headers, redirects, or
+credential access are exposed to JavaScript. Neo Master registers and
+authorizes each action with its own input schema. UI and new server-backed
+action calls can change with signed OTA once runtime 9 is installed. Native
+Photos, local file actions, and device permissions remain native.
+
+The Chat composer starts in **Neo Chat**. Its destination picker lists
+the active **Dots** seats for an explicitly paired phone. A selected
+seat has its own transcript and draft. A waiting question receives an
+answer; otherwise the message becomes a direction for that exact seat
+and generation. A changed seat is never silently substituted. The
+mobile Dots composer is text-only; it does not clear, replace, or delete
+agents or archives. The recent transcript is bounded for mobile.

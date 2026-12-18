@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {connectorActions} from './actions';
 import {ConnectorSettingsScreen,connectorSettingsPages,type ConnectorSettingsPage} from './ConnectorSettingsScreen';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
 import {ActivityIndicator, PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
@@ -109,17 +110,16 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     </Section>
 
     <Section title="Actions" testID="connector-section-actions">
-      <ActionRow title="Create Vlog" symbol="film.stack" onPress={() => dispatch('createVlog')}
-        testID="connectorCreateVlog" accessibilityLabel="Create a vlog using the native Photos workflow"/>
-      {props.personalSignInCode ? <>
-        <View style={styles.separator}/>
-        <ActionRow title="Get A Sign-In Code" symbol="key"
-          onPress={() => dispatch('getPersonalSignInCode')}
-          disabled={!props.personalSignInCode.available || props.personalSignInCode.busy}
-          trailing={props.personalSignInCode.trailing} busy={props.personalSignInCode.busy}
-          testID="connectorGetPersonalSignInCode" accessibilityLabel="Get A Sign-In Code"/>
-      </> : null}
-
+      {connectorActions.map((item,index)=>{
+        const feedback=item.kind==='rest'?props.personalSignInCode:undefined;
+        if(item.kind==='rest'&&!feedback)return null;
+        return <React.Fragment key={item.id}>
+          {index>0?<View style={styles.separator}/>:null}
+          <ActionRow title={item.title} symbol={item.symbol} onPress={()=>dispatch(item.id)}
+            disabled={feedback?(!feedback.available||feedback.busy):false} trailing={feedback?.trailing} busy={feedback?.busy}
+            testID={item.testID} accessibilityLabel={item.kind==='native'?item.accessibilityLabel:item.title}/>
+        </React.Fragment>;
+      })}
     </Section>
 
     {captureTour.state !== 'none' && captureTour.state !== 'completed' && captureTour.state !== 'cancelled' ? <>

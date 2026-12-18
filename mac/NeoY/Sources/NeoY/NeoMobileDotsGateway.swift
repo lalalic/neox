@@ -1,0 +1,52 @@
+import Foundation
+
+/// Adapter for the existing Dots workspace. The phone never receives a Dots
+/// browser capability, bridge key, archived transcript, or loopback address.
+enum NeoMobileDotsGateway {
+    static let methods = ["/mobile/actions/dots-agents": "GET", "/mobile/actions/dots-thread": "POST",
+                          "/mobile/actions/dots-send": "POST"]
+
+    struct Call {
+        let route: String
+        let body: Data?
+    }
+
+    static func call(path: String, body: Data?) -> Call? {
+        if path == "/mobile/actions/dots-agents" {
+            return (body?.isEmpty ?? true) ? Call(route: "mobile-agents", body: nil) : nil
+        }
+        guard let body, body.count <= 16_384,
+              let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let seat = fields["seatId"] as? String, validID(seat),
+              let slot = fields["slot"] as? Int, (1...5).contains(slot),
+              let generation = fields["generation"] as? Int, generation > 0 else { return nil }
+        let tuple: [String: Any] = ["seatId": seat, "slot": slot, "generation": generation]
+        if path == "/mobile/actions/dots-thread" && Set(fields.keys) == Set(tuple.keys) {
+            return Call(route: "mobile-thread", body: try? JSONSerialization.data(withJSONObject: tuple))
+        }
+        guard path == "/mobile/actions/dots-send",
+              Set(fields.keys) == Set(["seatId", "slot", "generation", "questionId", "text", "requestId"]),
+              let text = fields["text"] as? String, text.utf8.count <= 8_000,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let requestID = fields["requestId"] as? String,
+              requestID.range(of: #"^[A-Za-z0-9_-]{1,96}\z"#, options: .regularExpression) != nil else { return nil }
+        var message = tuple
+        message["attachments"] = [String]()
+        message["composer"] = 1
+        let route: String
+        if let question = fields["questionId"] as? String, validID(question) {
+            route = "answer"
+            message["questionId"] = question
+            message["answer"] = text
+        } else if fields["questionId"] is NSNull {
+            route = "steer"
+            message["requestId"] = requestID
+            message["text"] = text
+        } else { return nil }
+        return Call(route: route, body: try? JSONSerialization.data(withJSONObject: message))
+    }
+
+    private static func validID(_ value: String) -> Bool {
+        value.utf8.count == 48 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}

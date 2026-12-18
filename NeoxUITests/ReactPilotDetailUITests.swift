@@ -5,6 +5,39 @@ import XCTest
 /// owner data and not a physically connected iPhone.
 final class ReactPilotDetailUITests: XCTestCase {
     @MainActor
+    func testChatComposerSelectsADotsAgentAndSendsToOnlyThatSeat() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-neo-dots-mobile-ui-fixture"]
+        app.launch()
+        let composer = app.textViews["neoChatComposer"]
+        let destination = app.buttons["neoChatDestination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 20))
+        XCTAssertTrue(destination.label.contains("Neo Chat"))
+        destination.tap()
+        let agent = app.buttons["neoChatChooseDot-2"]
+        XCTAssertTrue(agent.waitForExistence(timeout: 10))
+        agent.tap()
+        XCTAssertTrue(app.staticTexts["What should I review?"].waitForExistence(timeout: 12))
+        XCTAssertTrue(destination.label.contains("Video review"))
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        composer.coordinate(withNormalizedOffset: CGVector(dx:0.18,dy:0.45)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), "The Dots composer must receive focus")
+        composer.typeText("Check the opening scene.")
+        app.buttons["neoChatSend"].tap()
+        XCTAssertTrue(app.staticTexts["Check the opening scene."].waitForExistence(timeout: 10))
+        destination.tap()
+        let other = app.buttons["neoChatChooseDot-1"]
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        other.tap()
+        XCTAssertTrue(app.staticTexts["What should I research?"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Check the opening scene."].exists)
+        destination.tap()
+        app.buttons["neoChatChooseDefault"].tap()
+        XCTAssertTrue(destination.label.contains("Neo Chat"))
+        XCTAssertFalse(app.staticTexts["Check the opening scene."].exists)
+    }
+
+    @MainActor
     func testConnectorPresentsPersonalCodeOnTheActionRow() {
         let app = XCUIApplication()
         app.launchArguments = ["-neo-personal-code-ui-fixture"]
@@ -26,7 +59,8 @@ final class ReactPilotDetailUITests: XCTestCase {
         app.buttons["neoTopTabChat"].tap()
         connector.tap()
         XCTAssertTrue(action.waitForExistence(timeout: 8))
-        XCTAssertFalse(action.label.contains("012345"))
+        expectation(for: NSPredicate(format: "NOT (label CONTAINS %@)", "012345"), evaluatedWith: action)
+        waitForExpectations(timeout: 5)
     }
 
     @MainActor

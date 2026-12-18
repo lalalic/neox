@@ -36,7 +36,7 @@ test('Connector retains Master, Actions, conditional Capture Tour and Settings l
   assert.deepEqual(sections, ['connector-section-neo-master', 'connector-section-actions', 'connector-section-capture-tour', 'connectorSettingsMenu']);
   assert.doesNotMatch(screen, /connectorRequestsDisclosure|connectorToolsDisclosure|connectorShortcutsDisclosure|requestsLog|registeredTools|Siri \/ Shortcuts/);
   assert.doesNotMatch(bridge, /requestsLog=|registeredTools=/);
-  assert.match(screen, /connectorCreateVlog/);
+  assert.match(readFileSync('src/connector/actions.ts', 'utf8'), /connectorCreateVlog/);
   assert.match(screen, /captureTour\.state !== 'none'/);
 });
 
@@ -132,6 +132,6 @@ test('personal sign-in is available only with a ready native connector', () => {
   assert.equal(isConnectorActionAllowed('getPersonalSignInCode', {...props,
     personalSignInCode: {available: true, busy: false, trailing: ''}}), true);
   const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
-  assert.match(screen, /title="Get A Sign-In Code"/);
+  assert.match(readFileSync('src/connector/actions.ts', 'utf8'), /title:'Get A Sign-In Code'/);
   assert.match(screen, /connectorPersonalSignInCodeValue/);
 });

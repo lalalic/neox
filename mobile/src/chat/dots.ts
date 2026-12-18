@@ -1,0 +1,37 @@
+import type {ChatItem} from './model';
+
+export type DotAgent = {id:string;slot:number;generation:number;title:string;state:string};
+export type DotThread = {agent:DotAgent;items:ChatItem[];questionId:string|null;canSteer:boolean;status:string};
+const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
+const hex=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{48}$/.test(v)&&v.length===48;
+const routing=(v:unknown):DotAgent|null=>{
+  const a=record(v);
+  if(!hex(a.id)||typeof a.slot!=='number'||!Number.isInteger(a.slot)||a.slot<1||a.slot>5||
+    typeof a.generation!=='number'||!Number.isSafeInteger(a.generation)||a.generation<1)return null;
+  return {id:a.id,slot:a.slot,generation:a.generation,title:typeof a.title==='string'&&a.title.trim()?a.title.slice(0,80):'Agent '+a.slot,
+    state:typeof a.state==='string'?a.state:'offline'};
+};
+export const dotTuple=(a:DotAgent)=>({seatId:a.id,slot:a.slot,generation:a.generation});
+export const sameDot=(a:DotAgent,b:DotAgent)=>a.id===b.id&&a.slot===b.slot&&a.generation===b.generation;
+
+export function dotAgents(value:Record<string,unknown>):DotAgent[]{
+  return Array.isArray(value.agents)?value.agents.slice(0,5).map(routing).filter((a):a is DotAgent=>a!==null):[];
+}
+
+export function dotThread(value:Record<string,unknown>,requested:DotAgent):DotThread|null{
+  const a=routing(value.agent);
+  if(!a||!sameDot(a,requested))return null;
+  const q=record(value.pending);
+  const items:ChatItem[]=Array.isArray(value.messages)?value.messages.slice(-60).flatMap((raw:unknown)=>{
+    const row=record(raw);
+    if(!hex(row.id)||typeof row.at!=='string'||typeof row.text!=='string'||
+      (row.role!=='user'&&row.role!=='assistant'))return [];
+    return [{id:row.id, kind:row.role==='user'?'owner':'report',text:row.text,at:row.at,
+      dateLabel:'',source:null} as ChatItem];
+  }):[];
+  const status:Record<string,string>={working:'Agent is working',delivered:'Delivered · waiting for the agent',
+    queued:'Saved · waiting for the agent',offline:'Saved · worker not connected'};
+  return {agent:a,items,questionId:hex(q.id)?q.id:null,canSteer:value.canSteer===true,
+    status: typeof value.ownerProgress==='string' ? status[value.ownerProgress]??'' :
+      hex(q.id)?'Waiting for your answer': a.state==='working'?'Agent is working':''};
+}

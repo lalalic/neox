@@ -31,6 +31,11 @@ export type ChatScreenProps = {
   voiceState: ChatVoiceState;
   dictationState: ChatDictationState;
   onAction: (action: string, payload?: Record<string, unknown>) => void;
+  destination?: {label:string;choose:()=>void};
+  textOnly?: boolean;
+  blocked?: boolean;
+  composerStatus?: string;
+  placeholder?: string;
 };
 
 const action = {
@@ -51,7 +56,7 @@ export function ChatScreen({
   draft,
   voiceState,
   dictationState,
-  onAction,
+  onAction, destination, textOnly=false, blocked=false, composerStatus, placeholder,
 }: ChatScreenProps) {
   const [localDraft, setLocalDraft] = useState(draft);
   const [addVisible, setAddVisible] = useState(false);
@@ -87,7 +92,7 @@ export function ChatScreen({
     voiceState.phase === 'thinking' || voiceState.phase === 'speaking';
   const dictationBusy = dictationState.phase === 'starting' || dictationState.phase === 'recording';
   const canSend = composerCanSend(localDraft, attachments.length) &&
-    Array.from(localDraft).length <= CHAT_MAX_LENGTH && !submitting;
+    Array.from(localDraft).length <= CHAT_MAX_LENGTH && !submitting && !blocked;
 
   function updateDraft(value: string) {
     const next = clampDraft(value);
@@ -99,7 +104,7 @@ export function ChatScreen({
   function send() {
     const currentDraft = draftRef.current;
     if (!composerCanSend(currentDraft, attachments.length) ||
-        Array.from(currentDraft).length > CHAT_MAX_LENGTH || sendPending.current) return;
+        Array.from(currentDraft).length > CHAT_MAX_LENGTH || sendPending.current || blocked) return;
     sendPending.current = true;
     setSubmitting(true);
     onAction(action.send);
@@ -136,16 +141,22 @@ export function ChatScreen({
 
       <View style={styles.composerOuter}>
         <View style={styles.composer}>
+          {destination ? <Pressable accessibilityRole="button" accessibilityLabel={`Chat destination, ${destination.label}`}
+            testID="neoChatDestination" onPress={destination.choose} style={styles.destination}>
+            <Text numberOfLines={1} style={styles.choiceText}>{destination.label} ▾</Text>
+          </Pressable> : null}
+          {composerStatus ? <Text style={styles.routeStatus} accessibilityLiveRegion="polite">{composerStatus}</Text> : null}
+
           <TextInput
             testID="neoChatComposer"
             accessibilityLabel="Message"
             value={localDraft}
             onChangeText={updateDraft}
-            placeholder={voiceBusy ? voiceState.phase === 'thinking' ? 'Waiting for reply…' : 'Listening…' : 'Message'}
+            placeholder={placeholder??(voiceBusy ? voiceState.phase === 'thinking' ? 'Waiting for reply…' : 'Listening…' : 'Message')}
             placeholderTextColor={PlatformColor('placeholderText')}
             multiline
             textAlignVertical="top"
-            style={styles.input}
+            style={[styles.input,textOnly&&styles.dotInput]}
           />
 
           {(dictationState.error || voiceState.error) ? (
@@ -173,6 +184,7 @@ export function ChatScreen({
           ) : null}
 
           <View style={styles.actions}>
+            {!textOnly ? <>
             <ActionButton
               testID="neoChatAdd"
               label={attachments.length >= CHAT_MAX_ATTACHMENTS ? 'Attachment limit reached' : 'Add photo or file'}
@@ -198,6 +210,7 @@ export function ChatScreen({
               color={dictationState.phase === 'recording' ? '#FF3B30' : undefined}
               onPress={() => onAction(action.toggleDictation)}
             />
+            </> : <View style={styles.spacer}/>}
             <ActionButton
               testID="neoChatSend"
               label="Send"
@@ -349,6 +362,8 @@ function renderInline(text: string) {
 }
 
 const styles = StyleSheet.create({
+  destination: {alignSelf:'flex-start', maxWidth:'100%', paddingHorizontal:12, paddingVertical:5},
+  routeStatus: {fontSize:12, color:PlatformColor('secondaryLabel'), paddingHorizontal:12, paddingVertical:2},
   screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },
   transcript: { flex: 1 },
   transcriptContent: { paddingHorizontal: 16, paddingVertical: 14, gap: 12, flexGrow: 1 },
@@ -391,6 +406,7 @@ const styles = StyleSheet.create({
   date: { color: PlatformColor('secondaryLabel'), fontSize: 11 },
   composerOuter: { paddingHorizontal: 10, paddingTop: 5, paddingBottom: 7 },
   composer: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 25, backgroundColor: PlatformColor('secondarySystemBackground'), borderWidth: StyleSheet.hairlineWidth, borderColor: '#0000000C', gap: 7 },
+  dotInput: {minHeight:38,paddingVertical:5},
   input: { minHeight: 24, maxHeight: 124, padding: 0, color: PlatformColor('label'), fontSize: 16, lineHeight: 22 },
   error: { color: PlatformColor('systemRed'), fontSize: 12 },
   attachments: { gap: 8, paddingVertical: 2 },

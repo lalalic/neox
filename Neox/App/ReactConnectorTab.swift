@@ -3,6 +3,7 @@ import SwiftUI
 
 /// React Native presentation for Connector; native services remain authoritative.
 struct ReactConnectorTab: View {
+    let isActive: Bool
     @EnvironmentObject private var bridge: ServerController
     @EnvironmentObject private var savedMaster: RemoteMCPClient
     @Environment(\.scenePhase) private var scenePhase
@@ -10,6 +11,7 @@ struct ReactConnectorTab: View {
     @StateObject private var runtime = NeoReactRuntime.shared
     @StateObject private var tours = CaptureTourStore.shared
     @State private var session = UUID().uuidString
+    @State private var restRevision = UUID().uuidString
     @State private var usingNativeFallback = false
     @State private var showingRemote = false
     @State private var showingMasterPairing = false
@@ -19,6 +21,12 @@ struct ReactConnectorTab: View {
     @State private var hasTemp = false
     @State private var clearingTemp = false
     @State private var remoteChecked = false
+
+    private var canBindREST: Bool {
+        isActive && runtime.ready && !runtime.failed && !usingNativeFallback && scenePhase == .active
+            && !showingRemote && !showingMasterPairing && pendingMaster == nil
+            && !showingVlogSubmission && !showingTourRunner
+    }
 
     var body: some View {
         Group {
@@ -56,11 +64,15 @@ struct ReactConnectorTab: View {
         }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
-        .onDisappear { personalCode.clear() }
+        .onDisappear { personalCode.clear(); NeoMobileRESTSession.unbind(session) }
+        .onChange(of: canBindREST, initial: true) { _, enabled in
+            if enabled { NeoMobileRESTSession.bind(session, master: savedMaster) }
+            else { personalCode.clear(); NeoMobileRESTSession.unbind(session) }
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { personalCode.clear() } }
-        .onChange(of: savedMaster.endpoint) { _, _ in personalCode.clear() }
-        .onChange(of: savedMaster.selectedMasterName) { _, _ in personalCode.clear() }
-        .onChange(of: savedMaster.connected) { _, connected in if !connected { personalCode.clear() } }
+        .onChange(of: savedMaster.endpoint) { _, _ in resetREST() }
+        .onChange(of: savedMaster.selectedMasterName) { _, _ in resetREST() }
+        .onChange(of: savedMaster.connected) { _, connected in if !connected { resetREST() } }
         .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
             handleReactAction(event)
         }
@@ -82,6 +94,13 @@ struct ReactConnectorTab: View {
                 catch { return }
             }
         }
+    }
+
+    private func resetREST() {
+        personalCode.clear()
+        restRevision = UUID().uuidString
+        NeoMobileRESTSession.unbind(session)
+        if canBindREST { NeoMobileRESTSession.bind(session, master: savedMaster) }
     }
 
     private var reactProps: [AnyHashable: Any] {
@@ -119,6 +138,7 @@ struct ReactConnectorTab: View {
             "registeredTools": toolNames,
             "logLines": safeLogLines,
             "hasTemporaryFiles": hasTemp,
+            "pairedREST": ["enabled": canBindREST, "revision": restRevision],
             "personalSignInCode": [
                 "available": savedMaster.canRequestPersonalSignInCode,
                 "busy": personalCode.busy,

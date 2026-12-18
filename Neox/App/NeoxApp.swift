@@ -69,7 +69,7 @@ struct NeoxApp: App {
                     .toolbar(.hidden, for: .tabBar)
                 Group {
                     #if NEO_RN_PILOT
-                    ReactConnectorTab()
+                    ReactConnectorTab(isActive: selectedTab == .connector)
                     #else
                     StatusView()
                     #endif

@@ -10,6 +10,8 @@ struct ReactChatTab: View {
     let isActive: Bool
     @ObservedObject private var store: ChatGatewayStore
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var restRevision = UUID().uuidString
     @ObservedObject private var runtime = NeoReactRuntime.shared
     @StateObject private var dictation = ChatComposerDictation()
     @StateObject private var voice = ChatVoiceConversation()
@@ -128,7 +130,22 @@ struct ReactChatTab: View {
                 catch { return }
             }
         }
-        .onDisappear { stopAudio() }
+        .onChange(of: ownsRESTSession, initial: true) { _, enabled in
+            if enabled { NeoMobileRESTSession.bind(sessionID.uuidString, master: master) }
+            else { NeoMobileRESTSession.unbind(sessionID.uuidString) }
+        }
+        .onChange(of: master.endpoint) { _, _ in resetREST() }
+        .onChange(of: master.selectedMasterName) { _, _ in resetREST() }
+        .onChange(of: master.connected) { _, connected in if !connected { resetREST() } }
+        .onDisappear { stopAudio(); NeoMobileRESTSession.unbind(sessionID.uuidString) }
+    }
+
+    private var ownsRESTSession: Bool { ownsReactSession && scenePhase == .active }
+
+    private func resetREST() {
+        restRevision = UUID().uuidString
+        NeoMobileRESTSession.unbind(sessionID.uuidString)
+        if ownsRESTSession { NeoMobileRESTSession.bind(sessionID.uuidString, master: master) }
     }
 
     private var props: [AnyHashable: Any] {
@@ -149,6 +166,7 @@ struct ReactChatTab: View {
         }
         return [
             "session": sessionID.uuidString,
+            "pairedREST": ["enabled": ownsRESTSession && master.canUseAuthenticatedMobileREST, "revision": restRevision],
             "items": items,
             "draft": store.draft,
             "attachments": store.draftAttachments.map { ["id": $0.id, "name": $0.name] },
@@ -191,6 +209,9 @@ struct ReactChatTab: View {
               let payload = info["payload"] as? [String: Any] else { return }
 
         switch action {
+        case "stopChatAudio":
+            guard payload.isEmpty else { return }
+            stopAudio()
         case "send":
             guard payload.isEmpty, store.draft.count <= 2000 else { return }
             dictation.stop()

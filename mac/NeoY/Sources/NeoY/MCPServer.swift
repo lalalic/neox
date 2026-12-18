@@ -1072,7 +1072,51 @@ public final class MCPServer {
             return
         }
 
-        if path == "/mobile/personal/sign-in-code" {
+        if let expected = NeoMobileDotsGateway.methods[path] {
+            let noStore = ["Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]
+            guard personalHost, personalPolicy != nil, method == expected, requestTarget == path,
+                  loopbackConnection, isCloudflareProxy, headers["x-forwarded-proto"]?.lowercased() == "https",
+                  headers["origin"] == nil, headers["sec-fetch-mode"] == nil,
+                  let rawID = headers["x-neo-mobile-device"], let deviceID = UUID(uuidString: rawID),
+                  _snapshotOAuthService?.permitsPersonalCode(bearerToken, deviceID: deviceID) == true,
+                  let bridge = personalBrowser.bridgeKey() else {
+                sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                return
+            }
+            guard (method == "GET" || headers["content-type"]?.lowercased() == "application/json"),
+                  let forward = NeoMobileDotsGateway.call(path: path, body: body) else {
+                sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: noStore)
+                return
+            }
+            let task = Task.detached(priority: .userInitiated) {
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                do {
+                    var request = URLRequest(url: URL(string: "http://127.0.0.1:\(self.personalAdapterPort)/dots/api/\(forward.route)")!,
+                                             timeoutInterval: 12)
+                    request.httpMethod = method
+                    request.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+                    request.setValue("null", forHTTPHeaderField: "Origin")
+                    request.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+                    if let input = forward.body {
+                        request.httpBody = input
+                        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    }
+                    let (data, response) = try await NeoPersonalUpstream.session.data(for: request)
+                    guard let http = response as? HTTPURLResponse, data.count <= 65_536,
+                          http.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/json") == true else {
+                        throw URLError(.badServerResponse)
+                    }
+                    self.sendHTTP(connection: connection, status: http.statusCode, body: data,
+                                  contentType: "application/json", extraHeaders: noStore)
+                } catch {
+                    self.sendHTTP(connection: connection, status: 502, body: nil, extraHeaders: noStore)
+                }
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
+        }
+
+        if path == "/mobile/personal/sign-in-code" || path == "/mobile/actions/get-code" {
             let noStore = ["Cache-Control": "no-store", "Pragma": "no-cache",
                            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"]
             guard personalHost, personalPolicy != nil, method == "POST", requestTarget == path,
@@ -1081,7 +1125,10 @@ public final class MCPServer {
                   headers["content-type"]?.lowercased() == "application/json",
                   let body, body.count <= 256,
                   let object = try? JSONSerialization.jsonObject(with: body) as? [String: String],
-                  object.count == 1, let rawID = object["deviceId"], let deviceID = UUID(uuidString: rawID),
+                  let rawID = path == "/mobile/actions/get-code"
+                    ? (object.isEmpty ? headers["x-neo-mobile-device"] : nil)
+                    : (object.count == 1 ? object["deviceId"] : nil),
+                  let deviceID = UUID(uuidString: rawID),
                   _snapshotOAuthService?.permitsPersonalCode(bearerToken, deviceID: deviceID) == true else {
                 sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
                 return

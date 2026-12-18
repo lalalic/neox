@@ -14,6 +14,7 @@ export function chatIntent(action:string,payload:Record<string,unknown>={}):Nati
       return typeof payload.draft==='string'&&Array.from(payload.draft).length<=2000
         ? command('setDraft',{text:payload.draft}) : null;
     case 'send':return command('send');
+    case 'destination.dots':return command('stopChatAudio');
     case 'attachment.add':
       return payload.source==='photo'?command('attachPhoto'):payload.source==='file'?command('attachFile'):null;
     case 'attachment.remove':return typeof payload.id==='string'?command('removeAttachment',{id:payload.id}):null;

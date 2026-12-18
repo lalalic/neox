@@ -25,6 +25,28 @@ final class NeoPersonalBrowserTests: XCTestCase {
                                    "mac":mac.map{String(format:"%02x",$0)}.joined()]
         try store(String(decoding:JSONSerialization.data(withJSONObject:record),as:UTF8.self),at:root.appendingPathComponent("dots-once.json"))
     }
+    func testDotsMobileRoutingAcceptsExactSeatAndAnswerOnly() throws {
+        let seat = String(repeating: "a", count: 48), q = String(repeating: "b", count: 48)
+        let select: [String:Any] = ["seatId": seat, "slot": 2, "generation": 7]
+        var answer = select
+        answer["questionId"] = q
+        answer["requestId"] = "fixture-request"
+        answer["text"] = "hello"
+        func data(_ object:[String:Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+        XCTAssertEqual(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-agents",body:nil)?.route, "mobile-agents")
+        XCTAssertNotNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-thread",body:try data(select)))
+        let call = try XCTUnwrap(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
+        XCTAssertEqual(call.route,"answer")
+        let mapped = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(call.body)) as? [String:Any])
+        XCTAssertEqual(mapped["answer"] as? String,"hello")
+        XCTAssertEqual(mapped["questionId"] as? String,q)
+        answer["questionId"] = NSNull()
+        XCTAssertEqual(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer))?.route,"steer")
+        answer["operation"]="delete-archive"
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/close",body:try data(select)))
+    }
+
     func testNativeMenuIssuerSharesExistingCodeContract() throws {
         let (root, otp) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let clock = Clock()
@@ -216,6 +238,14 @@ final class NeoPersonalBrowserTests: XCTestCase {
             .contains("Location: /dots"))
         XCTAssertTrue(try request("/personal/login", formHeaders, body:"code=\(code)&return=%2Fdots")
             .contains("retry=1"))
+        let actionHeaders = pairedHeaders + ["X-Neo-Mobile-Device: "+deviceID]
+        XCTAssertTrue(try request("/mobile/actions/get-code", phoneHeaders,body:"{}").contains(" 403 "))
+        XCTAssertTrue(try request("/mobile/actions/dots-agents", phoneHeaders).contains(" 403 "))
+        XCTAssertTrue(try request("/mobile/actions/dots-thread", phoneHeaders,body:"{}").contains(" 403 "))
+        clock.t += 4
+        XCTAssertTrue(try request("/mobile/actions/get-code",actionHeaders,body:"{}").contains(" 200 "))
+        XCTAssertTrue(try request("/mobile/actions/get-code",actionHeaders,body:"{\"deviceId\":\"\(deviceID)\"}").contains(" 403 "))
+        XCTAssertTrue(try request("/mobile/actions/dots-send",actionHeaders,body:"{}").contains(" 422 "))
         if let adapterTest = ProcessInfo.processInfo.environment["NEO_PERSONAL_ADAPTER_QA"] {
             try mint("012345",now:clock.t,at:otp)
             let p=Process(),output=Pipe()
@@ -224,6 +254,9 @@ final class NeoPersonalBrowserTests: XCTestCase {
             var env=ProcessInfo.processInfo.environment
             env["NEO_DOTS_NATIVE_FIXTURE"]=String(port)
             env["NEO_DOTS_ADAPTER_PORT"]=String(port+1)
+            env["NEO_DOTS_MOBILE_TEST_BEARER"]=mobileBearer
+            env["NEO_DOTS_MOBILE_TEST_DEVICE"]=deviceID
+
             env["NEO_DOTS_PRIVATE_UPSTREAM"]=root.appendingPathComponent("dots-upstream.key").path
             p.environment=env; p.standardOutput=output; p.standardError=output
             try p.run()

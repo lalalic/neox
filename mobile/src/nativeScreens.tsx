@@ -1,11 +1,15 @@
 import React from 'react';
 import {NativeModules} from 'react-native';
 import {ChatScreen} from './chat/ChatScreen';
+import {DotsDestinationPicker} from './chat/DotsDestinationPicker';
+import {useDotsChat} from './chat/useDotsChat';
 import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
 import {type ReviewGroup} from './review/model';
 import {ConnectorScreen} from './connector/ConnectorScreen';
 import {type ConnectorScreenProps} from './connector/model';
+import {usePersonalCode} from './connector/usePersonalCode';
+import type {RESTTransport} from './services/pairedREST';
 import {chatIntent,reviewIntent,connectorIntent} from './services/nativeIntents';
 
 type NativePayload = Record<string,string|number|boolean|null>;
@@ -49,8 +53,28 @@ export function ReactChatRoot(props:NativeProps) {
     const intent=chatIntent(action,payload);
     if(intent)dispatch(props.session,'chat',intent.action,intent.payload);
   };
-  return <ChatScreen items={items} attachments={attachments} draft={str(props.draft)}
-    voiceState={voiceState} dictationState={dictationState} onAction={onAction}/>;
+  const paired=props.pairedREST && typeof props.pairedREST==='object'?props.pairedREST as Record<string,unknown>:null;
+  const bridge=NativeModules.NeoMobileBridge;
+  const rest:RESTTransport|undefined=typeof bridge?.rest==='function'
+    ? (session,method,route,body)=>bridge.rest(session,method,route,body) : undefined;
+  const dots=useDotsChat(rest,str(props.session),paired?.enabled===true,str(paired?.revision));
+  const selected=dots.selected;
+  const destination=dots.canUse?{label:selected?.title??'Neo Chat',choose:()=>void dots.openPicker()}:undefined;
+  return <>
+    {selected ? <ChatScreen key={selected.id} items={dots.thread?.items??[]} attachments={[]} draft={dots.draft}
+      voiceState={{phase:'idle'}} dictationState={{phase:'idle'}} textOnly destination={destination}
+      blocked={dots.sending||!(dots.thread?.canSteer||dots.thread?.questionId)}
+      composerStatus={dots.error||(dots.sending?'Sending…':dots.thread?.status||undefined)}
+      placeholder={dots.thread?.questionId?'Answer this agent':`Message ${selected.title}`}
+      onAction={(action,payload)=>{
+        if(action==='draft.change'&&typeof payload?.draft==='string')dots.updateDraft(payload.draft);
+        else if(action==='send')void dots.send();
+        else if(action==='preview.markcut')onAction(action,payload);
+      }}/> : <ChatScreen key="neo-chat" items={items} attachments={attachments} draft={str(props.draft)}
+      voiceState={voiceState} dictationState={dictationState} onAction={onAction} destination={destination}/>}
+    <DotsDestinationPicker visible={dots.picker} agents={dots.agents} error={dots.error} loading={dots.loading}
+      onClose={dots.closePicker} onChoose={agent=>{if(agent)onAction('destination.dots');dots.select(agent);}}/>
+  </>;
 }
 
 export function ReactReviewRoot(props:NativeProps) {
@@ -101,10 +125,6 @@ export function ReactConnectorRoot(props:NativeProps) {
   }:null;
   const tour=props.captureTour && typeof props.captureTour==='object' ?props.captureTour as Record<string,unknown>:{};
   const tourState=str(tour.state);
-  const onAction=(action:string,payload:Record<string,unknown>={})=>{
-    const intent=connectorIntent(action,payload,preferred,nearby);
-    if(intent)dispatch(props.session,'connector',intent.action,intent.payload);
-  };
   const personal = props.personalSignInCode && typeof props.personalSignInCode === 'object'
     ? props.personalSignInCode as Record<string,unknown> : null;
   const trailing = str(personal?.trailing);
@@ -113,13 +133,26 @@ export function ReactConnectorRoot(props:NativeProps) {
     busy: personal.busy === true,
     trailing: /^[0-9]{6}$/.test(trailing) || ['Pair again','Update Neo.app','Try again'].includes(trailing) ? trailing : '',
   } : undefined;
+  const restState=props.pairedREST && typeof props.pairedREST==='object'
+    ? props.pairedREST as Record<string,unknown> : null;
+  const bridge=NativeModules.NeoMobileBridge;
+  const transport:RESTTransport|undefined=typeof bridge?.rest==='function'
+    ? (session,method,route,body)=>bridge.rest(session,method,route,body) : undefined;
+  const canRunREST=restState?.enabled===true&&personalSignInCode?.available===true;
+  const local=usePersonalCode(transport,str(props.session),canRunREST,str(restState?.revision));
+  const onAction=(action:string,payload:Record<string,unknown>={})=>{
+    if(action==='getPersonalSignInCode'&&transport&&restState){void local.request();return;}
+    const intent=connectorIntent(action,payload,preferred,nearby);
+    if(intent)dispatch(props.session,'connector',intent.action,intent.payload);
+  };
+  const codeDisplay=transport&&restState ? {...local.view,available:canRunREST} : personalSignInCode;
   return <ConnectorScreen transaction={transaction} preferredMaster={preferred}
     nearbyBridges={nearby} credentialState={{
       hasCredential:state.hasCredential===true,
       checked:state.checked===true,
       authenticated:state.authenticated===true,
     }}
-    hasTemporaryFiles={props.hasTemporaryFiles===true} personalSignInCode={personalSignInCode}
+    hasTemporaryFiles={props.hasTemporaryFiles===true} personalSignInCode={codeDisplay}
     captureTour={{
       state:(['none','pending','ready','recording','completed','cancelled'].includes(tourState)?tourState:'none') as ConnectorScreenProps['captureTour']['state'],
       title:str(tour.title),currentIndex:typeof tour.currentIndex==='number'?tour.currentIndex:0,
