@@ -1,28 +1,27 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="拍一张照片，预览你的 Q 版 3D Sprite。"><title>Neo Sprite Studio · 我的 Q 版 Sprite</title><link rel="stylesheet" href="./style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="先做一张像你的 Q 版设定图，再决定是否做 3D。"><title>Neo Sprite Studio · 我的 Q 版 Sprite</title><link rel="stylesheet" href="./style.css"></head>
 <body>
 <header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a></header>
 <main>
-<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个<em>Q 版的你。</em></h1><p>拍一张正脸，生成可以转身、眨眼和走动的 3D Sprite。先看效果，不会换掉桌上的 Neo。</p></section>
+<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个<em>Q 版的你。</em></h1><p>拍一张清楚的正脸，先看全身 Q 版设定图。选中你喜欢的一版，再考虑做 3D。</p></section>
 <div class="studio">
 <section class="panel" aria-labelledby="capture-heading">
 <h2 id="capture-heading">1. 拍摄或选图</h2>
 <div class="picture capture" id="capture"><video id="video" playsinline muted hidden aria-label="摄像头预览"></video><canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas><div class="guide" aria-hidden="true"></div><p id="capture-tip">脸对准轮廓，正视镜头</p></div>
 <div class="actions"><button class="primary" id="camera" type="button">打开摄像头</button><button class="primary" id="shoot" type="button" hidden>拍照</button><button id="stop" type="button" hidden>关闭摄像头</button><label class="button upload" for="upload">选择照片</label><input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></div>
-<div class="actions"><button class="primary" id="fit" type="button" aria-describedby="photo-use" disabled>生成 3D</button><button id="clear" type="button" disabled>清除照片</button></div>
-<p class="meta" id="photo-use">只有点「生成 3D」才把这一张送到你的 Neo Master，不保存原图。</p>
+<div class="actions"><button class="primary" id="generate" type="button" aria-describedby="photo-use" disabled>生成 Q 版</button><button id="clear" type="button" disabled>清除</button></div>
+<p class="meta" id="photo-use">点「生成 Q 版」才会把这一张交给 OpenAI 的图像生成服务。</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>
 </section>
 <section class="panel preview-panel" aria-labelledby="preview-heading">
-<div class="preview-title"><h2 id="preview-heading">2. 看看你的 Sprite</h2><span class="preview-tag" id="preview-kind">示例 · 3D</span></div>
+<div class="preview-title"><h2 id="preview-heading">2. 看看像不像你</h2><span class="preview-tag" id="preview-kind">2D 设定图</span></div>
 <div class="picture result">
- <canvas id="avatar" width="480" height="480" role="img" aria-label="可旋转的全身 Q 版 3D Sprite"></canvas>
- <p id="viewer-unavailable" hidden>这个浏览器没有启用 WebGL。可以换一个支持 3D 的浏览器再试。</p>
+ <img id="concept" hidden alt="为你生成的全身 Q 版设定图">
+ <p id="preview-empty">生成后，Q 版设定图会出现在这儿。</p>
 </div>
-<div class="rotation"><label for="rotate">转个身</label><input id="rotate" type="range" min="-180" max="180" value="0" step="1"><output id="angle" for="rotate">0°</output></div>
-<div class="actions"><button class="primary" id="motion" type="button">看动作</button><button id="demo" type="button">恢复示例</button></div>
-<p class="meta">这版先按照片调整脸部比例。发型、衣服和身体仍是示例造型。</p>
+<div class="actions"><button class="primary" id="approve" type="button" disabled>用这版</button></div>
+<p class="meta">这一步不换桌面的 Sprite，也不会自行开始生成 3D。</p>
 </section>
 </div>
 </main>

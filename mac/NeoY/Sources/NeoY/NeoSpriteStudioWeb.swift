@@ -24,9 +24,11 @@ enum NeoSpriteStudioWeb {
         entry + "chibi.mjs": Asset(name: "SpriteStudioChibi", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
         entry + "chibi-sample.mjs": Asset(name: "SpriteStudioChibiSample", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script")
     ]
+    private static let conceptSources = NeoSpriteStudioConcepts.Action.allCases
+        .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
     private static let security: [String: String] = [
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit) \(conceptSources); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
         "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",

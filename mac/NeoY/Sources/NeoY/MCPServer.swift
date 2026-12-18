@@ -497,12 +497,15 @@ public final class MCPServer {
                 let expected=Int(value ?? "0") ?? -1
                 guard expected>=0 && expected<=48*1024*1024 else {connection.cancel();return}
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
-                   let path = target.split(separator: "?", maxSplits: 1).first,
-                   NeoSpriteStudioWeb.processesStill(String(path)),
-                   expected > NeoSpriteStill.maxBytes {
-                    self.sendHTTP(connection: connection, status: 413, body: nil,
-                                  extraHeaders: ["Cache-Control": "no-store"])
-                    return
+                   let path = target.split(separator: "?", maxSplits: 1).first {
+                    let detail = String(path)
+                    let bound = NeoSpriteStudioConcepts.action(detail)?.maxBytes ??
+                        (NeoSpriteStudioWeb.processesStill(detail) ? NeoSpriteStill.maxBytes : nil)
+                    if let bound, expected > bound {
+                        self.sendHTTP(connection: connection, status: 413, body: nil,
+                                      extraHeaders: ["Cache-Control": "no-store"])
+                        return
+                    }
                 }
                 let bodyOffset=terminator.upperBound
                 if data.count-bodyOffset>=expected {
@@ -674,6 +677,46 @@ public final class MCPServer {
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
         if personalHost && NeoSpriteStudioWeb.owns(path) {
+            if let operation = NeoSpriteStudioConcepts.action(path) {
+                if let failure = NeoSpriteStudioConcepts.rejection(operation, method: method, target: requestTarget,
+                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
+                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
+                    }) {
+                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
+                    return
+                }
+                let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
+                guard let body, let command = try? NeoSpriteStudioConcepts.command(operation, body: body) else {
+                    sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
+                    return
+                }
+                guard let bridge = personalBrowser.bridgeKey() else {
+                    sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
+                    return
+                }
+                let task = Task.detached(priority: .userInitiated) {
+                    defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                    do {
+                        let url = URL(string: "http://127.0.0.1:\(self.personalAdapterPort)/dots/_machine/sprite-concepts")!
+                        var upstream = URLRequest(url: url, timeoutInterval: 9)
+                        upstream.httpMethod = "POST"
+                        upstream.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+                        upstream.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+                        upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        upstream.httpBody = command
+                        let (bytes, raw) = try await NeoPersonalUpstream.session.data(for: upstream)
+                        guard let response = raw as? HTTPURLResponse, bytes.count <= 7_100_000,
+                              response.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
+                        else { throw URLError(.badServerResponse) }
+                        self.sendHTTP(connection: connection, status: response.statusCode, body: bytes,
+                                      contentType: "application/json; charset=utf-8", extraHeaders: secure)
+                    } catch {
+                        self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
+                    }
+                }
+                UnifiedGatewayInFlight.shared.install(task, for: connection)
+                return
+            }
             if NeoSpriteStudioWeb.processesStill(path) {
                 if let failure = NeoSpriteStudioWeb.stillRejection(method: method, target: requestTarget,
                     headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {

@@ -222,6 +222,15 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(studio.contains("connect-src https://my.neo.qili2.com/sprite-studio/api/cutout"))
         XCTAssertTrue(try request("/sprite-studio", owner + nav).contains("Location: /sprite-studio/"))
         XCTAssertTrue(try request("/sprite-studio/", owner + nav, body:"image").contains(" 405 "))
+        let concept = "/sprite-studio/api/concepts"
+        let conceptHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
+                              "X-Neo-Sprite-Processing: openai-concept-generate-v1", "Content-Type: image/png"]
+        XCTAssertTrue(studio.contains("https://my.neo.qili2.com/sprite-studio/api/concepts/approve"))
+        XCTAssertTrue(try request(concept, owner).contains(" 405 "))
+        XCTAssertTrue(try request(concept, conceptHeaders, body:"fake-png").contains(" 401 "))
+        XCTAssertTrue(try request(concept, owner + conceptHeaders + ["Origin: https://example.invalid"],
+                                  body:"fake-png").contains(" 403 "))
+        XCTAssertTrue(try request(concept+"?unexpected=1", owner+conceptHeaders, body:"fake").contains(" 404 "))
         let cutout = "/sprite-studio/api/cutout"
         let cutoutHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
                              "X-Neo-Sprite-Processing: cutout-v1", "Content-Type: image/png"]
@@ -320,10 +329,14 @@ final class NeoPersonalBrowserTests: XCTestCase {
     @MainActor
     func testSpriteStudioWithAuthenticatedChrome() async throws {
         let env = ProcessInfo.processInfo.environment
-        guard let qa = env["NEO_SPRITE_STUDIO_QA"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA"],
-              let camera = env["NEO_SPRITE_STUDIO_QA_CAMERA"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA_CAMERA"] else {
-            throw XCTSkip("Optional Chromium fixture with a synthetic Y4M face")
+        func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }
+        guard let qa = fixtureSetting("NEO_SPRITE_STUDIO_QA"),
+              let camera = fixtureSetting("NEO_SPRITE_STUDIO_QA_CAMERA"),
+              let dots = fixtureSetting("NEO_SPRITE_STUDIO_QA_DOTS"),
+              let hosted = fixtureSetting("NEO_SPRITE_STUDIO_QA_OPENAI_PNG") else {
+            throw XCTSkip("Optional authenticated Chromium, Dots, and synthetic concept fixture")
         }
+        let handoff = fixtureSetting("NEO_SPRITE_STUDIO_QA_HANDOFF")
         let (root, otp) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
@@ -331,6 +344,8 @@ final class NeoPersonalBrowserTests: XCTestCase {
         try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,
                   at: root.appendingPathComponent("policy.json"))
         let port = UInt16.random(in: 30000...49000)
+        let bridgeFile = root.appendingPathComponent("dots-upstream.key")
+        try store(String(repeating: "e", count: 64), at: bridgeFile)
         let server = MCPServer(name: "Sprite camera fixture", version: "1", port: port,
                                personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true)
         try server.start()
@@ -342,7 +357,8 @@ final class NeoPersonalBrowserTests: XCTestCase {
         let (status, report) = try await Task.detached {
             let runner = Process(), output = Pipe()
             runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-            runner.arguments = [qa, String(port), camera]
+            runner.arguments = [qa, String(port), camera, String(port + 1), dots, bridgeFile.path, hosted] +
+                (handoff.map { [$0] } ?? [])
             runner.standardOutput = output
             runner.standardError = output
             try runner.run()
@@ -351,7 +367,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
             return (runner.terminationStatus, report)
         }.value
         XCTAssertEqual(status, 0, report)
-        XCTAssertTrue(report.contains("PASS: authenticated Chromium, synthetic camera, native Vision, and rotating 3D"), report)
+        XCTAssertTrue(report.contains("PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept"), report)
         print(report)
     }
 
