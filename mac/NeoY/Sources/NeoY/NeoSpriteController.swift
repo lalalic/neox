@@ -15,6 +15,7 @@ final class NeoSpriteController {
     private let onOpenSetup: () -> Void
     private let onListen: () -> Void
     private let voice: VoiceSessionController
+    private let appearance: NeoSpriteRenderer.Appearance
     private var motion = NeoSpriteMotion()
     private var motionTimer: Timer?
     private var lastMotionTick = Date()
@@ -52,8 +53,9 @@ final class NeoSpriteController {
     private(set) var isEnabled: Bool
 
     init(voice: VoiceSessionController, onOpenSetup: @escaping () -> Void,
-         onListen: @escaping () -> Void) {
+         onListen: @escaping () -> Void, appearance: NeoSpriteRenderer.Appearance = .robot) {
         self.voice = voice
+        self.appearance = appearance
         self.onOpenSetup = onOpenSetup
         self.onListen = onListen
         UserDefaults.standard.register(defaults: [Self.enabledKey: true,
@@ -292,7 +294,8 @@ final class NeoSpriteController {
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.clear.cgColor
-        let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width, height: 176))
+        let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width, height: 176),
+                                      appearance: appearance)
         robot.autoresizingMask = [.width]
         robot.toolTip = nil
         robot.onClick = { [weak self] in

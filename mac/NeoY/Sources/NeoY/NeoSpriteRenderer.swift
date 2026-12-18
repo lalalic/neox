@@ -4,6 +4,8 @@ import SceneKit
 /// A real, fully local 3D character. No WebKit, downloads, model hosting, or new permissions.
 @MainActor
 final class NeoSpriteRenderer: SCNView {
+    enum Appearance { case robot, chibiPrototype }
+
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onRightClick: ((NSEvent) -> Void)?
@@ -17,26 +19,35 @@ final class NeoSpriteRenderer: SCNView {
     private var arms: [SCNNode] = []
     private var legs: [SCNNode] = []
     private var mouth: SCNNode?
+    private var chibiRig: NeoSpriteChibiRig?
     private var currentPose: NeoSpritePose = .idle
     private var speakingOverlay = false
     private let leftEye = SCNNode()
     private let rightEye = SCNNode()
     private let eyeMaterial = SCNMaterial()
     private let heartMaterial = SCNMaterial()
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private let reduceMotion: Bool
     private var dragStart: NSPoint?
     private var windowStart: NSPoint?
     private var didDrag = false
     private var pendingSingleClick: DispatchWorkItem?
 
     override init(frame: NSRect, options: [String: Any]? = nil) {
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         super.init(frame: frame, options: options)
-        setupScene()
+        setupScene(appearance: .robot)
+    }
+
+    init(frame: NSRect, appearance: Appearance, reduceMotion: Bool? = nil) {
+        self.reduceMotion = reduceMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        super.init(frame: frame, options: nil)
+        setupScene(appearance: appearance)
     }
 
     required init?(coder: NSCoder) {
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         super.init(coder: coder)
-        setupScene()
+        setupScene(appearance: .robot)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -62,7 +73,7 @@ final class NeoSpriteRenderer: SCNView {
         return result
     }
 
-    private func setupScene() {
+    private func setupScene(appearance: Appearance) {
         let world = SCNScene()
         world.background.contents = NSColor.clear
         scene = world
@@ -97,15 +108,47 @@ final class NeoSpriteRenderer: SCNView {
         character.name = "NeoSpriteCharacter"
         world.rootNode.addChildNode(character)
 
+        eyeMaterial.lightingModel = .constant
+        heartMaterial.lightingModel = .constant
+        setGlow(.systemTeal)
+        head.name = "NeoSpriteHead"
+        character.position = restPosition
+
+        switch appearance {
+        case .robot:
+            setupRobot()
+        case .chibiPrototype:
+            // Keep the face readable at desktop scale, with headroom for the jump.
+            camera.camera?.orthographicScale = 1.77
+            softLight.light?.intensity = 525
+            fill.light?.color = NSColor(white: 0.54, alpha: 1)
+            let rig = NeoSpriteChibiRig.install(character: character, head: head, glow: heartMaterial)
+            chibiRig = rig
+            arms = rig.arms
+            legs = rig.legs
+            if !reduceMotion {
+                let blink = SCNAction.repeatForever(.sequence([
+                    .wait(duration: 3.8),
+                    .customAction(duration: 0.085) { node, time in
+                        node.scale.y = 1 - 0.92 * min(time / 0.085, 1)
+                    },
+                    .customAction(duration: 0.12) { node, time in
+                        node.scale.y = 0.08 + 0.92 * min(time / 0.12, 1)
+                    }
+                ]))
+                for eye in rig.eyes { eye.runAction(blink, forKey: "chibiBlink") }
+            }
+        }
+        apply(.idle)
+    }
+
+    private func setupRobot() {
         let shell = material(NSColor(calibratedRed: 0.86, green: 0.94, blue: 1, alpha: 1),
                              metal: 0.17, roughness: 0.22)
         let dark = material(NSColor(calibratedRed: 0.05, green: 0.11, blue: 0.20, alpha: 1),
                             metal: 0.3, roughness: 0.15)
         let seam = material(NSColor(calibratedRed: 0.32, green: 0.51, blue: 0.67, alpha: 1),
                             metal: 0.4, roughness: 0.36)
-        eyeMaterial.lightingModel = .constant
-        heartMaterial.lightingModel = .constant
-        setGlow(.systemTeal)
 
         // Body and limbs are separate meshes, so animation can evolve without rig files.
         ellipsoid(0.42, scale: SCNVector3(1, 1.05, 0.74),
@@ -131,7 +174,6 @@ final class NeoSpriteRenderer: SCNView {
         ellipsoid(0.12, scale: SCNVector3(1, 1, 0.35),
                   at: SCNVector3(0, -0.56, 0.27), material: heartMaterial, parent: character)
 
-        head.name = "NeoSpriteHead"
         character.addChildNode(head)
         ellipsoid(0.67, scale: SCNVector3(1.08, 0.78, 0.75),
                   at: SCNVector3(0, 0, 0), material: shell, parent: head)
@@ -155,7 +197,6 @@ final class NeoSpriteRenderer: SCNView {
         character.addChildNode(antennaNode)
         ellipsoid(0.08, scale: SCNVector3(1, 1, 1),
                   at: SCNVector3(0, 1.05, 0), material: heartMaterial, parent: character)
-        character.position = restPosition
 
         if !reduceMotion {
             let blink = SCNAction.repeatForever(.sequence([
@@ -168,7 +209,6 @@ final class NeoSpriteRenderer: SCNView {
                 eye.runAction(blink)
             }
         }
-        apply(.idle)
     }
 
     private func setGlow(_ color: NSColor) {
@@ -210,6 +250,17 @@ final class NeoSpriteRenderer: SCNView {
                 .rotateTo(x: 0, y: 0, z: 0, duration: 0.42)
             ])), forKey: "look")
         }
+    }
+
+    /// Apply a timed cue supplied by the preview/player, not by an assumed voice rhythm.
+    func setChibiMouthShape(_ shape: NeoSpriteChibiRig.MouthShape) {
+        chibiRig?.setMouthShape(shape)
+    }
+
+    /// Deterministic pose sampling for the isolated prototype renders.
+    func setChibiBlink(_ closed: Bool) {
+        for eye in chibiRig?.eyes ?? [] { eye.removeAction(forKey: "chibiBlink") }
+        chibiRig?.setBlink(closed)
     }
 
     func setTalkingOverlay(_ enabled: Bool) {
