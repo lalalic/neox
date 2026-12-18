@@ -68,7 +68,8 @@ actor NeoYNodeStore {
 
 actor NeoYNodeService {
     private let store: NeoYNodeStore
-    private static var allowedRemoteCoreTools: Set<String> { NeoYCoreRuntime.toolNames }
+    // This legacy cluster facade returns strings. A typed result must use direct MCP.
+    private static var allowedRemoteCoreTools: Set<String> { NeoYCoreRuntime.toolNames.subtracting(["content"]) }
     private static let clusterAliases: Set<String> = ["exec", "fs"]
 
     init(store: NeoYNodeStore = NeoYNodeStore()) {

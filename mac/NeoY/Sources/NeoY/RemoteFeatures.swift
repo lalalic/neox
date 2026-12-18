@@ -1,10 +1,7 @@
 import Foundation
 
 enum NeoYRemoteToolCatalog {
-    static let coreToolNames: Set<String> = [
-        "setup", "cluster", "status", "shell", "fs", "apply_file_patch",
-        "codex", "terminal", "chatgpt_self",
-    ]
+    static let coreToolNames = NeoYCoreRuntime.toolNames
 
     static let askQuestionsToolNames: Set<String> = [
         "ask_questions",
@@ -45,6 +42,11 @@ enum NeoYRemoteToolCatalog {
                 || name == "mcp.family-tutor" { return false }
             return true
         }.sorted()
+    }
+
+    /// Pre-selection deployment files must not silently grant newer, explicit-only tools.
+    static func legacyAllRemoteToolNames(configuration: NeoYControlPlaneConfiguration) -> Set<String> {
+        Set(availableToolNames(configuration: configuration)).subtracting(["content"])
     }
 
     /// App-only helpers are usable remotely only with their parent intent.

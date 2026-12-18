@@ -148,6 +148,45 @@
     }
   },
   {
+    "name": "content",
+    "title": "Read typed content",
+    "description": "Read an authorized local file and return one typed MCP image, audio or text block. Uses Core filesystem path and access rules. Requires explicit MIME type; rejects URLs, mismatched file signatures and files over 2 MiB.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Local file path using existing Core filesystem path rules."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "audio/wav",
+            "text/plain"
+          ],
+          "description": "The intended type; the file data must match."
+        }
+      },
+      "required": [
+        "path",
+        "mimeType"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "apply_file_patch",
     "title": "Apply file patch",
     "description": "Apply a standard unified diff (git apply format). REQUIRED: patch (full diff string) and cwd (absolute working directory). Example patch: diff --git a/file.txt b/file.txt\\n--- a/file.txt\\n+++ b/file.txt\\n@@ -1 +1 @@\\n-old\\n+new\\n. Use check_only:true to validate before applying. Do not pass command/args wrappers or Codex Begin Patch markers. Supports reverse and three_way.",

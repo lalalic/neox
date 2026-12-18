@@ -1,3 +1,4 @@
+mod content;
 mod context;
 mod error;
 mod gc;
@@ -311,7 +312,12 @@ fn main() {
                     }))
                     .unwrap_or_else(|_| Err(error::ToolError::new("internal tool panic")));
                     let result = match outcome {
-                        Ok(value) => {
+                        Ok(CallOutput::Content(block)) => complete(
+                            json!({"content":[block],"isError":false}),
+                            modern_request,
+                            None,
+                        ),
+                        Ok(CallOutput::Structured(value)) => {
                             let is_error = name == "apply_file_patch"
                                 && value
                                     .get("exitCode")
@@ -344,8 +350,20 @@ fn main() {
     std::process::exit(0);
 }
 
-fn dispatch(handlers: &Handlers, name: &str, arguments: &Value) -> error::ToolResult {
-    match name {
+enum CallOutput {
+    Structured(Value),
+    Content(Value),
+}
+
+fn dispatch(
+    handlers: &Handlers,
+    name: &str,
+    arguments: &Value,
+) -> Result<CallOutput, error::ToolError> {
+    if name == "content" {
+        return content::read(handlers, arguments).map(CallOutput::Content);
+    }
+    let result = match name {
         "status" => handlers.status(),
         "shell" => handlers.shell(arguments),
         "fs" => handlers.filesystem(arguments),
@@ -355,7 +373,8 @@ fn dispatch(handlers: &Handlers, name: &str, arguments: &Value) -> error::ToolRe
         "chatgpt_self" => handlers.chatgpt_self(arguments),
         "terminal" => handlers.terminal(arguments),
         _ => Err(error::ToolError::new(format!("Unknown tool: {name}"))),
-    }
+    };
+    result.map(CallOutput::Structured)
 }
 
 fn modern(message: &Value) -> bool {

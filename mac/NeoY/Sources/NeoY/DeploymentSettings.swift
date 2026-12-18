@@ -191,7 +191,7 @@ enum NeoYDeploymentSettingsStore {
             } else if value.tunnelMode != .off {
                 let config = (try? NeoYFileControlPlaneStore(directory: NeoYPaths.supportDirectory)
                     .loadOrCreate().document.configuration) ?? NeoYControlPlaneConfiguration()
-                value.remoteTools = Set(NeoYRemoteToolCatalog.availableToolNames(configuration: config))
+                value.remoteTools = NeoYRemoteToolCatalog.legacyAllRemoteToolNames(configuration: config)
             } else {
                 value.remoteTools = []
             }

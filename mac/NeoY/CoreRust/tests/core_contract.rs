@@ -203,6 +203,113 @@ impl Server {
 }
 
 #[test]
+fn content_returns_typed_mcp_blocks_without_a_text_or_structured_wrapper() {
+    let temp = std::env::temp_dir().join(format!(
+        "neoy-typed-content-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut server = Server::start_with_data_dir(true, temp.join("core"));
+    server.initialize();
+    let png = temp.join("color-swatches.dat");
+    let wav = temp.join("quiet.dat");
+    let plain = temp.join("note.dat");
+    std::fs::write(
+        &png,
+        [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 144, 233,
+            46, 7, 0, 1, 229, 1, 31, 214, 44, 138, 114, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+            130,
+        ],
+    )
+    .unwrap();
+    std::fs::write(
+        &wav,
+        [
+            82, 73, 70, 70, 38, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 1,
+            0, 64, 31, 0, 0, 128, 62, 0, 0, 2, 0, 16, 0, 100, 97, 116, 97, 2, 0, 0, 0, 0, 0,
+        ],
+    )
+    .unwrap();
+    std::fs::write(&plain, "Neo typed content\n你好").unwrap();
+    let image = server.call(2, "content", json!({"path":png,"mimeType":"image/png"}));
+    assert_eq!(
+        image["result"],
+        json!({"isError":false,"content":[
+            {"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ6S4HAAHlAR/WLIpyAAAAAElFTkSuQmCC"}
+        ]})
+    );
+    let audio = server.request(
+        3,
+        "tools/call",
+        json!({
+            "name":"content","arguments":{"path":wav,"mimeType":"audio/wav"},
+            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}
+        }),
+    );
+    assert_eq!(audio["result"]["resultType"], "complete");
+    assert_eq!(audio["result"]["isError"], false);
+    assert_eq!(
+        audio["result"]["content"],
+        json!([
+            {"type":"audio","mimeType":"audio/wav","data":"UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA=="}
+        ])
+    );
+    assert!(audio["result"].get("structuredContent").is_none());
+    let text = server.call(4, "content", json!({"path":plain,"mimeType":"text/plain"}));
+    assert_eq!(
+        text["result"]["content"],
+        json!([{"type":"text","text":"Neo typed content\n你好"}])
+    );
+    let oversized = temp.join("over-ceiling");
+    std::fs::File::create(&oversized)
+        .unwrap()
+        .set_len(2 * 1024 * 1024 + 1)
+        .unwrap();
+    let fifo = temp.join("named-pipe");
+    use std::os::unix::ffi::OsStrExt;
+    let fifo_name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
+    let mismatched = [
+        json!({"path":plain,"mimeType":"image/png"}),
+        json!({"path":plain,"mimeType":"application/octet-stream"}),
+        json!({"path":png,"mimeType":"text/plain"}),
+        json!({"path":fifo,"mimeType":"text/plain"}),
+        json!({"path":temp,"mimeType":"text/plain"}),
+        json!({"path":oversized,"mimeType":"text/plain"}),
+        json!({"path":temp.join("missing"),"mimeType":"text/plain"}),
+        json!({"path":"https://example.invalid/not-a-file.png","mimeType":"image/png"}),
+        json!({"path":plain}),
+    ];
+    for (index, args) in mismatched.into_iter().enumerate() {
+        let denied = server.call(5 + index as u64, "content", args);
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert_eq!(denied["result"]["content"][0]["type"], "text", "{denied}");
+        assert!(
+            denied["result"]["content"][0].get("data").is_none(),
+            "{denied}"
+        );
+    }
+    let extra = server.call(
+        20,
+        "content",
+        json!({"path":png,"mimeType":"image/png","extra":true}),
+    );
+    assert_eq!(extra["error"]["code"], -32602);
+    assert_eq!(
+        server.call(21, "fs", json!({"command":"read","args":{"path":plain}}))["result"]["isError"],
+        false
+    );
+    let _ = server.child.kill();
+    let _ = server.child.wait();
+    std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn old_chatgpt_facade_is_removed() {
     let mut server = Server::start(true);
     server.initialize();
@@ -619,6 +726,7 @@ fn mcp_inventory_and_representative_calls() {
             "status",
             "shell",
             "fs",
+            "content",
             "apply_file_patch",
             "codex",
             "discord",

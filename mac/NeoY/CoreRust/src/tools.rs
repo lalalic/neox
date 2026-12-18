@@ -27,6 +27,7 @@ mod tests {
                 "status",
                 "shell",
                 "fs",
+                "content",
                 "apply_file_patch",
                 "codex",
                 "discord",

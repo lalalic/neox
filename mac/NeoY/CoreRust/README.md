@@ -5,7 +5,9 @@ behind the existing NeoY authenticated gateway. This is the single executor for
 `shell`, `fs`, `terminal`, `codex`, `apply_file_patch` and other Core tools.
 Node Core, its npm package, differential runtime, and provider fallback are
 retired. Unrelated Node services such as Markcut, WebHelm, Neo Harness and
-Events Bus are not changed.
+Events Bus are not changed. The [typed content contract](../docs/core-typed-content.md)
+covers the Core `content` tool and how its file-access and remote opt-in
+rules differ from putting bytes or a path into JSON text.
 
 ## Build, version and test
 

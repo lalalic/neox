@@ -424,6 +424,16 @@ public final class MCPServer {
         return nil
     }
 
+    nonisolated static func remoteToolAllowed(_ name: String, tools: Set<String>,
+                                              providers: Set<String>, ownership: [String: String]) -> Bool {
+        if name == "content" {
+            // A new representation is not permission to read files or a provider-wide grant.
+            return tools.contains("content") && tools.contains("fs")
+        }
+        return tools.contains(name)
+            || remoteProvider(forToolName: name, ownership: ownership).map { providers.contains($0) } == true
+    }
+
     nonisolated private static func remoteProvider(forResourceURI uri: String) -> String? {
         for prefix in ["ui://", "mcp-federation://"] where uri.hasPrefix(prefix) {
             let rest = uri.dropFirst(prefix.count)
@@ -1564,8 +1574,8 @@ public final class MCPServer {
                     guard let name = $0["name"] as? String else { return false }
                     guard !_snapshotDisabledFeatureTools.contains(name) else { return false }
                     guard masterAuthorized || !Self.requiresMasterCode(name) else { return false }
-                    return _snapshotRemoteAllowedTools.contains(name)
-                        || Self.remoteProvider(forToolName: name, ownership: _snapshotFederatedToolProviders).map { _snapshotRemoteAllowedProviders.contains($0) } == true
+                    return Self.remoteToolAllowed(name, tools: _snapshotRemoteAllowedTools,
+                        providers: _snapshotRemoteAllowedProviders, ownership: _snapshotFederatedToolProviders)
                 }.map(Self.normalizeRemoteTool)
             } else {
                 visibleTools = []
@@ -1626,9 +1636,8 @@ public final class MCPServer {
                         message: "Remote MCP requires a valid Neo token")
                     return
                 }
-                let toolAllowed = _snapshotRemoteAllowedTools.contains(toolName)
-                let providerAllowed = Self.remoteProvider(forToolName: toolName, ownership: _snapshotFederatedToolProviders).map { _snapshotRemoteAllowedProviders.contains($0) } ?? false
-                guard toolAllowed || providerAllowed else {
+                guard Self.remoteToolAllowed(toolName, tools: _snapshotRemoteAllowedTools,
+                    providers: _snapshotRemoteAllowedProviders, ownership: _snapshotFederatedToolProviders) else {
                     toolCallAudit.record(
                         callID: callID,
                         toolName: toolName,
@@ -1682,16 +1691,20 @@ public final class MCPServer {
             let arguments = params["arguments"] as? [String: Any] ?? [:]
             let jsonArgs = Self.toJSONValue(arguments)
             let startedAt = Date()
+            // Core typed content can carry private files. Log the call lifecycle, not media or paths.
+            let metadataOnly = toolName == "content"
             toolCallAudit.record(
                 callID: callID,
                 toolName: toolName,
                 provenance: provenance,
                 status: .started,
-                input: jsonArgs
+                input: metadataOnly ? nil : jsonArgs
             )
             if let onToolCall {
                 let argsPreview: String
-                if let data = try? JSONSerialization.data(withJSONObject: Self.jsonValueToAny(jsonArgs), options: [.sortedKeys]) {
+                if metadataOnly {
+                    argsPreview = ""
+                } else if let data = try? JSONSerialization.data(withJSONObject: Self.jsonValueToAny(jsonArgs), options: [.sortedKeys]) {
                     argsPreview = String(data: data, encoding: .utf8) ?? ""
                 } else { argsPreview = "" }
                 onToolCall(callID, toolName, argsPreview)
@@ -1709,7 +1722,7 @@ public final class MCPServer {
                             provenance: provenance,
                             status: status,
                             errorCode: code,
-                            output: output,
+                            output: metadataOnly ? nil : output,
                             startedAt: startedAt
                         )
                     }
@@ -1746,8 +1759,8 @@ public final class MCPServer {
                         provenance: provenance,
                         status: .failed,
                         errorCode: .handlerError,
-                        underlyingError: error,
-                        output: Self.toJSONValue(["content": [["type": "text", "text": "Error: \(error.localizedDescription)"]], "isError": true]),
+                        underlyingError: metadataOnly ? nil : error,
+                        output: metadataOnly ? nil : Self.toJSONValue(["content": [["type": "text", "text": "Error: \(error.localizedDescription)"]], "isError": true]),
                         startedAt: startedAt
                     )
                     self?.sendJSONRPCResult(connection: connection, id: id, result: [

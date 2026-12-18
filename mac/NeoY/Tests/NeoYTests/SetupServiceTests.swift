@@ -227,12 +227,30 @@ final class SetupServiceTests: XCTestCase {
 
     func testCanonicalCoreToolSetIsSmallAndStable() {
         XCTAssertEqual(NeoYCoreRuntime.toolNames, [
-            "setup", "cluster", "status", "shell", "fs", "apply_file_patch",
+            "setup", "cluster", "status", "shell", "fs", "content", "apply_file_patch",
             "codex", "terminal", "chatgpt_self"
         ])
         XCTAssertFalse(NeoYCoreRuntime.toolNames.contains("bridge_status"))
         XCTAssertFalse(NeoYCoreRuntime.toolNames.contains("shell_exec"))
         XCTAssertFalse(NeoYCoreRuntime.toolNames.contains("pty_start"))
+    }
+
+    func testTypedContentRequiresSeparateRemoteOptInAndExistingFilesystemAccess() {
+        let catalog = NeoYControlPlaneConfiguration()
+        XCTAssertTrue(NeoYRemoteToolCatalog.availableToolNames(configuration: catalog).contains("content"))
+        XCTAssertFalse(NeoYRemoteToolCatalog.legacyAllRemoteToolNames(configuration: catalog).contains("content"))
+        XCTAssertFalse(NeoYRemoteToolCatalog.migrateLegacyFeatures(["files"]).contains("content"))
+        let providers: Set<String> = ["core", "other"]
+        let ownership = ["content": "core", "mcp.other": "other"]
+        func allowed(_ name: String, tools: Set<String>) -> Bool {
+            MCPServer.remoteToolAllowed(name, tools: tools, providers: providers, ownership: ownership)
+        }
+        XCTAssertFalse(allowed("content", tools: []))
+        XCTAssertFalse(allowed("content", tools: ["fs"]))
+        XCTAssertFalse(allowed("content", tools: ["content"]))
+        XCTAssertTrue(allowed("content", tools: ["content", "fs"]))
+        XCTAssertTrue(allowed("fs", tools: ["fs"]))
+        XCTAssertTrue(allowed("mcp.other", tools: []))
     }
 
     func testNeoVersionComesFromBundleVersionMetadata() {
