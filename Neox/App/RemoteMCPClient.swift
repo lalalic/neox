@@ -1045,6 +1045,40 @@ final class RemoteMCPClient: ObservableObject {
         return result
     }
 
+    struct PersonalSignInCode {
+        let digits: String
+        let expiresAt: Date
+    }
+
+    var canRequestPersonalSignInCode: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-neo-personal-code-ui-fixture") { return true }
+        #endif
+        return connected && endpoint == Self.canonicalNeoEndpoint && oauthGrant != nil
+    }
+
+    func requestPersonalSignInCode() async throws -> PersonalSignInCode {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-neo-personal-code-ui-fixture") {
+            return PersonalSignInCode(digits: "012345", expiresAt: .now.addingTimeInterval(120))
+        }
+        #endif
+        guard canRequestPersonalSignInCode else { throw RemoteError.missingCredential }
+        let started = Date()
+        let selected = endpoint, generation = credentialGeneration
+        let value = try await mobileDeviceREST(path: "/mobile/personal/sign-in-code",
+                                              body: ["deviceId": Self.persistentDeviceID()])
+        try Task.checkCancellation()
+        guard endpoint == selected, credentialGeneration == generation, canRequestPersonalSignInCode else {
+            throw RemoteError.missingCredential
+        }
+        guard let code = value["code"] as? String, code.utf8.count == 6,
+              code.utf8.allSatisfy({ (48...57).contains($0) }),
+              let seconds = value["expiresIn"] as? Int, (1...120).contains(seconds),
+              started.addingTimeInterval(Double(seconds)) > Date() else { throw RemoteError.invalidResponse }
+        return PersonalSignInCode(digits: code, expiresAt: started.addingTimeInterval(Double(seconds)))
+    }
+
     func acquireEscalations(ackIDs: [String] = []) async throws -> [String: Any] {
         try await mobileDeviceREST(path: "/mobile/escalations/acquire",
             body: ["deviceId": Self.persistentDeviceID(), "ackIds": ackIDs])

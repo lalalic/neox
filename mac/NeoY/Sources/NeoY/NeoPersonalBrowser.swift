@@ -25,6 +25,7 @@ final class NeoPersonalBrowser: @unchecked Sendable {
     private let now: @Sendable () -> TimeInterval
     private var tokens: Double = 6
     private var lastAttempt: TimeInterval = 0
+    private var lastMobileIssue: TimeInterval?
 
     init(root: URL, otp: URL, now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }) {
         self.root = root; self.otp = otp; self.now = now
@@ -206,11 +207,13 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         let expiresAt: Date
     }
 
-    /// Local desktop UI only. Shares the Terminal
-    /// issuer's private ticket format and filesystem lock; never an HTTP/MCP route.
-    func mintLocalCode() -> LocalCode? {
+    /// Shares the Terminal issuer's private ticket format and lock. Callers
+    /// are the desktop menu and the explicitly paired Mobile device route.
+    func mintLocalCode(mobile: Bool = false) -> LocalCode? {
         lock.withLock {
             guard policy() != nil, safe(otp, type: .typeDirectory, mode: 0o700) else { return nil }
+            let t = now()
+            if mobile, let lastMobileIssue, t - lastMobileIssue < 3 { return nil }
             let codeLock = otp.appendingPathComponent(".code-lock")
             guard mkdir(codeLock.path, 0o700) == 0 else { return nil }
             defer { _ = rmdir(codeLock.path) }
@@ -221,10 +224,11 @@ final class NeoPersonalBrowser: @unchecked Sendable {
             }
             guard let key = codeKey() else { return nil }
             let digits = String(format: "%06d", Int.random(in: 0..<1_000_000))
-            let expiry = Int64(now() * 1000) + 120_000
+            let expiry = Int64(t * 1000) + 120_000
             let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             let record = Code(id: id, expiresAt: expiry, failures: 0, mac: Self.codeMAC(id: id, digits: digits, key: key))
             guard write(record, otp.appendingPathComponent("dots-once.json")) else { return nil }
+            if mobile { lastMobileIssue = t }
             return LocalCode(digits: digits, expiresAt: Date(timeIntervalSince1970: Double(expiry) / 1000))
         }
     }

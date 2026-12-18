@@ -198,6 +198,18 @@ final class NeoYOAuthTests: XCTestCase {
             stateURL: directory.appendingPathComponent("oauth.json"),
             mobilePairingApproval: { _, _, _, completion in completion(true) })
         let callback = "http://127.0.0.1:8765/neo/oauth/callback"
+        let verifier = String(repeating: "b", count: 43)
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        func exchange(_ response: NeoYOAuthHTTPResponse, client: String) throws -> [String: Any] {
+            let url = try XCTUnwrap(URLComponents(string: try XCTUnwrap(response.headers["Location"])))
+            let code = try XCTUnwrap(url.queryItems?.first(where: { $0.name == "code" })?.value)
+            let data = Data("grant_type=authorization_code&client_id=\(client)&code=\(code)&code_verifier=\(verifier)".utf8)
+            let tokens = try XCTUnwrap(service.handle(method: "POST", path: "/token", requestTarget: "/token", headers: headers, body: data))
+            XCTAssertEqual(tokens.status, 200)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(tokens.body)) as? [String: Any])
+        }
 
         func postJSON(_ path: String, _ value: [String: Any]) throws -> NeoYOAuthHTTPResponse? {
             service.handle(method: "POST", path: path, requestTarget: path, headers: headers,
@@ -217,7 +229,7 @@ final class NeoYOAuthTests: XCTestCase {
                 URLQueryItem(name: "response_type", value: "code"),
                 URLQueryItem(name: "client_id", value: clientID),
                 URLQueryItem(name: "redirect_uri", value: callback),
-                URLQueryItem(name: "code_challenge", value: String(repeating: "a", count: 43)),
+                URLQueryItem(name: "code_challenge", value: challenge),
                 URLQueryItem(name: "code_challenge_method", value: "S256"),
             ]
             let response = service.handle(method: "GET", path: "/authorize",
@@ -270,6 +282,32 @@ final class NeoYOAuthTests: XCTestCase {
         let allowed = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
             headers: headers, body: Data("rid=\(rid)&token=\(voucher)".utf8))
         XCTAssertEqual(allowed?.status, 302)
+        let issued = try exchange(XCTUnwrap(allowed), client: clientID)
+        let device = try XCTUnwrap(UUID(uuidString: deviceID))
+        let access = try XCTUnwrap(issued["access_token"] as? String)
+        XCTAssertTrue(service.permitsPersonalCode(access, deviceID: device))
+        XCTAssertFalse(service.permitsPersonalCode(access, deviceID: UUID()))
+        XCTAssertFalse(service.permitsPersonalCode(secret, deviceID: device))
+        let refresh = try XCTUnwrap(issued["refresh_token"] as? String)
+        let rotated = try XCTUnwrap(service.handle(method: "POST", path: "/token", requestTarget: "/token",
+            headers: headers, body: Data("grant_type=refresh_token&client_id=\(clientID)&refresh_token=\(refresh)".utf8)))
+        let refreshed = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(rotated.body)) as? [String: Any])
+        let updated = try XCTUnwrap(refreshed["access_token"] as? String)
+        XCTAssertTrue(service.permitsPersonalCode(updated, deviceID: device))
+        let reloaded = NeoYOAuthService(clientID: "configured", consentToken: secret,
+                                         stateURL: directory.appendingPathComponent("oauth.json"))
+        XCTAssertTrue(reloaded.permitsPersonalCode(updated, deviceID: device))
+        let nextRefresh = try XCTUnwrap(refreshed["refresh_token"] as? String)
+        _ = reloaded.handle(method: "POST", path: "/revoke", requestTarget: "/revoke", headers: headers,
+                             body: Data("token=\(nextRefresh)&client_id=\(clientID)".utf8))
+        XCTAssertFalse(reloaded.permitsPersonalCode(updated, deviceID: device))
+        let legacyRID = try beginAuthorization(clientID)
+        let legacyApproval = try XCTUnwrap(service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
+            headers: headers, body: Data("rid=\(legacyRID)&token=\(secret)".utf8)))
+        let legacyTokens = try exchange(legacyApproval, client: clientID)
+        XCTAssertFalse(service.permitsPersonalCode(legacyTokens["access_token"] as? String, deviceID: device),
+                       "A client name and ordinary operator OAuth grant do not prove device pairing.")
+
         let replay = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
             headers: headers, body: Data("rid=\(rid)&token=\(voucher)".utf8))
         XCTAssertEqual(replay?.status, 400, "Consumed OAuth request and voucher cannot be replayed.")

@@ -1071,6 +1071,31 @@ public final class MCPServer {
             return
         }
 
+        if path == "/mobile/personal/sign-in-code" {
+            let noStore = ["Cache-Control": "no-store", "Pragma": "no-cache",
+                           "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"]
+            guard personalHost, personalPolicy != nil, method == "POST", requestTarget == path,
+                  loopbackConnection, isCloudflareProxy, headers["x-forwarded-proto"]?.lowercased() == "https",
+                  headers["origin"] == nil, headers["sec-fetch-mode"] == nil,
+                  headers["content-type"]?.lowercased() == "application/json",
+                  let body, body.count <= 256,
+                  let object = try? JSONSerialization.jsonObject(with: body) as? [String: String],
+                  object.count == 1, let rawID = object["deviceId"], let deviceID = UUID(uuidString: rawID),
+                  _snapshotOAuthService?.permitsPersonalCode(bearerToken, deviceID: deviceID) == true else {
+                sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                return
+            }
+            guard let ticket = personalBrowser.mintLocalCode(mobile: true) else {
+                sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: noStore)
+                return
+            }
+            let duration = max(1, min(120, Int(ticket.expiresAt.timeIntervalSinceNow)))
+            let response = try? JSONSerialization.data(withJSONObject: ["code": ticket.digits, "expiresIn": duration])
+            sendHTTP(connection: connection, status: 200, body: response,
+                     contentType: "application/json", extraHeaders: noStore)
+            return
+        }
+
         // Mobile device registration is protected by the Master Access Code.
         // Notification submission is strictly loopback-only. Neither is MCP.
         if path.hasPrefix("/mobile/") && path != "/mobile/pair/request" && path != "/mobile/pair/status" {

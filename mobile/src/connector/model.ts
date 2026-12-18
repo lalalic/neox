@@ -29,6 +29,7 @@ export type ConnectorAction =
   | 'pairMaster'
   | 'openRemoteSetup'
   | 'createVlog'
+  | 'getPersonalSignInCode'
   | 'clearTemp'
   | 'captureTourStart'
   | 'captureTourResume'
@@ -41,6 +42,7 @@ export type ConnectorScreenProps = {
   nearbyBridges: NearbyBridge[];
   credentialState: MasterCredentialState;
   hasTemporaryFiles: boolean;
+  personalSignInCode?: {available: boolean; busy: boolean; trailing: string};
   captureTour: CaptureTourStatus;
   onAction: (action: string, payload?: ConnectorActionPayload) => void;
 };
@@ -60,7 +62,7 @@ export function masterStatus(
 
 export function isConnectorActionAllowed(
   action: string,
-  props: Pick<ConnectorScreenProps, 'transaction' | 'preferredMaster' | 'nearbyBridges' | 'hasTemporaryFiles' | 'captureTour'>,
+  props: Pick<ConnectorScreenProps, 'transaction' | 'preferredMaster' | 'nearbyBridges' | 'hasTemporaryFiles' | 'captureTour' | 'personalSignInCode'>,
   payload?: ConnectorActionPayload,
 ): action is ConnectorAction {
   switch (action) {
@@ -75,6 +77,8 @@ export function isConnectorActionAllowed(
         payload?.masterName === props.preferredMaster.name;
     case 'createVlog':
       return true;
+    case 'getPersonalSignInCode':
+      return props.personalSignInCode?.available === true && !props.personalSignInCode.busy;
     case 'clearTemp':
       return props.hasTemporaryFiles;
     case 'captureTourStart':

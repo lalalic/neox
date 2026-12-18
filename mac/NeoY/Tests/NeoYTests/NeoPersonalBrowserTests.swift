@@ -117,7 +117,25 @@ final class NeoPersonalBrowserTests: XCTestCase {
         try store("not public",at:root.appendingPathComponent("unlisted.txt"))
         let port=UInt16.random(in:30000...49000)
         let server=MCPServer(name:"Personal fixture",version:"1",port:port,personalBrowser:auth,personalAdapterPort:port+1,fixtureLoopback:true)
-        server.configureOAuth(clientID:"fixture",consentToken:"test-mcp-only",stateURL:root.appendingPathComponent("oauth.json"))
+        let deviceID = UUID().uuidString
+        let mobileClient = "neo-dcr-fixture-owner-phone"
+        let mobileBearer = "synthetic-approval-access"
+        func digest(_ value: String) -> String {
+            SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        let wallTime = Date().timeIntervalSince1970
+        let oauthFile = root.appendingPathComponent("oauth.json")
+        let records: [String: Any] = [
+            "version": 1, "clientID": "fixture", "tokenEpoch": digest(digest("test-mcp-only")),
+            "clients": [["id": mobileClient, "clientName": "Neo Mobile registered device: \(deviceID)",
+                         "createdAt": wallTime]],
+            "access": [["digest": digest(mobileBearer), "clientID": mobileClient, "expiresAt": wallTime + 600,
+                        "grantID": "fixture-family", "ownerMobileDeviceID": deviceID]],
+            "refresh": [["digest": digest("synthetic-refresh"), "clientID": mobileClient, "expiresAt": wallTime + 900,
+                         "grantID": "fixture-family", "ownerMobileDeviceID": deviceID]]
+        ]
+        try JSONSerialization.data(withJSONObject: records).write(to: oauthFile)
+        server.configureOAuth(clientID:"fixture",consentToken:"test-mcp-only",stateURL:oauthFile)
         server.setPrivilegedAccessToken("test-mcp-only")
         server.setStaticFileRoot(root)
         try server.start(); defer {server.stop()}
@@ -135,6 +153,15 @@ final class NeoPersonalBrowserTests: XCTestCase {
             return String(decoding:started,as:UTF8.self)
         }
         XCTAssertTrue(try request("/mcp").contains(" 401 "))
+        let phoneRoute = "/mobile/personal/sign-in-code"
+        let phoneHeaders = ["Content-Type: application/json", "X-Forwarded-Proto: https"]
+        let phoneBody = "{\"deviceId\":\"\(UUID().uuidString)\"}"
+        XCTAssertTrue(try request(phoneRoute, phoneHeaders, body: phoneBody).contains(" 403 "))
+        XCTAssertTrue(try request(phoneRoute, phoneHeaders + ["Authorization: Bearer test-mcp-only"],
+                                  body: phoneBody).contains(" 403 "))
+        XCTAssertTrue(try request(phoneRoute + "?token=test-mcp-only", phoneHeaders,
+                                  body: phoneBody).contains(" 403 "))
+
         XCTAssertTrue(try request("/.well-known/oauth-protected-resource").contains(" 200 "))
         XCTAssertTrue(try request("/dots",nav).contains("Location: /personal/login"))
         XCTAssertTrue(try request("/dots",["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
@@ -164,6 +191,26 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(try request("/dots/api/logout",["Origin: null","Authorization: Seat "+cap],body:"{}").contains(" 200 "))
         XCTAssertTrue(try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie]).contains(" 401 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: null","Authorization: Seat "+cap]).contains(" 401 "))
+        clock.t = Date().timeIntervalSince1970
+        let pairedHeaders = phoneHeaders + ["Authorization: Bearer " + mobileBearer]
+        let deviceBody = "{\"deviceId\":\"\(deviceID)\"}"
+        XCTAssertTrue(try request(phoneRoute, pairedHeaders, body: phoneBody).contains(" 403 "))
+        XCTAssertTrue(try request(phoneRoute, pairedHeaders + ["Origin: https://my.neo.qili2.com"],
+                                  body: deviceBody).contains(" 403 "))
+        let phone = try request(phoneRoute, pairedHeaders, body: deviceBody)
+        XCTAssertTrue(phone.contains(" 200 "))
+        XCTAssertTrue(phone.lowercased().contains("cache-control: no-store"))
+        let payload = try XCTUnwrap(phone.components(separatedBy: "\r\n\r\n").last)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        let code = try XCTUnwrap(object["code"] as? String)
+        XCTAssertTrue(code.count == 6)
+        XCTAssertTrue((115...120).contains(object["expiresIn"] as? Int ?? 0))
+        XCTAssertTrue(try request(phoneRoute, pairedHeaders, body: deviceBody).contains(" 503 "))
+        let formHeaders = nav + ["Origin: https://my.neo.qili2.com", "Content-Type: application/x-www-form-urlencoded"]
+        XCTAssertTrue(try request("/personal/login", formHeaders, body:"code=\(code)&return=%2Fdots")
+            .contains("Location: /dots"))
+        XCTAssertTrue(try request("/personal/login", formHeaders, body:"code=\(code)&return=%2Fdots")
+            .contains("retry=1"))
         if let adapterTest = ProcessInfo.processInfo.environment["NEO_PERSONAL_ADAPTER_QA"] {
             try mint("012345",now:clock.t,at:otp)
             let p=Process(),output=Pipe()

@@ -124,3 +124,14 @@ test('active Master tap preserves the native pairing guard and exact current nam
   assert.match(intents,/masterCommand\(action,payload,preferred,nearby\)/);
   assert.doesNotMatch(bridge,/'showRemote'/);
 });
+
+test('personal sign-in is available only with a ready native connector', () => {
+  assert.equal(isConnectorActionAllowed('getPersonalSignInCode', props), false);
+  assert.equal(isConnectorActionAllowed('getPersonalSignInCode', {...props,
+    personalSignInCode: {available: true, busy: true, trailing: ''}}), false);
+  assert.equal(isConnectorActionAllowed('getPersonalSignInCode', {...props,
+    personalSignInCode: {available: true, busy: false, trailing: ''}}), true);
+  const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
+  assert.match(screen, /title="Get A Sign-In Code"/);
+  assert.match(screen, /connectorPersonalSignInCodeValue/);
+});

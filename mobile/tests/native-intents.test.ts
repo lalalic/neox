@@ -38,4 +38,6 @@ test('Connector preserves current Master and stages only known nearby candidates
   assert.equal(connectorIntent('openRemoteSetup',{masterName:'nearby-mac'},preferred,nearby),null);
   assert.deepEqual(connectorIntent('clearTemp',{},preferred,nearby),{action:'clearTemp',payload:{}});
   assert.equal(connectorIntent('readSecrets',{},preferred,nearby),null);
+  assert.deepEqual(connectorIntent('getPersonalSignInCode',{},preferred,nearby),{action:'getPersonalSignInCode',payload:{}});
+  assert.equal(connectorIntent('getPersonalSignInCode',{url:'https://other.invalid'},preferred,nearby),null);
 });

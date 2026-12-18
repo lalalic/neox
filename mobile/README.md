@@ -17,6 +17,12 @@ Connector offers an explicit **Pair with nearby Mac** action. Nearby discovery i
 
 The narrow native bridges validate per-tab session and exact action types. JavaScript does not receive OAuth/Keychain secrets, private media paths or unrestricted filesystem/model tools. Approval/changes events only open the authoritative native review workflow.
 
+## Personal sign-in code
+
+**Connector → Actions → Get A Sign-In Code** displays the six-digit code on the right of the same row. Use it on the Neo Personal login page. It expires after two minutes and is not stored or logged on the phone. If the row says **Pair again**, pair with Neo Master once to upgrade an older grant that does not record Mac approval. There is no password prompt when requesting a code from a paired phone.
+
+This requires the Neo.app gateway update and a new Neo Mobile native build (`neo-mobile-native-8`); it cannot be enabled by an OTA on runtime 7. The same upstream issuer and browser cookie are reused. No OAuth token is passed to JavaScript, and the route is not available to ordinary MCP clients.
+
 ## Build
 
 Requires Node 22 LTS, Xcode/XcodeGen and CocoaPods. From a clean checkout:

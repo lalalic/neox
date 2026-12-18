@@ -5,6 +5,31 @@ import XCTest
 /// owner data and not a physically connected iPhone.
 final class ReactPilotDetailUITests: XCTestCase {
     @MainActor
+    func testConnectorPresentsPersonalCodeOnTheActionRow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-neo-personal-code-ui-fixture"]
+        app.launch()
+        let connector = app.buttons["neoTopTabConnector"]
+        XCTAssertTrue(connector.waitForExistence(timeout: 20))
+        connector.tap()
+        let action = app.buttons["connectorGetPersonalSignInCode"]
+        XCTAssertTrue(action.waitForExistence(timeout: 20))
+        XCTAssertFalse(action.label.contains("012345"))
+        action.tap()
+        let inline = NSPredicate(format: "label CONTAINS %@", "012345")
+        expectation(for: inline, evaluatedWith: action)
+        waitForExpectations(timeout: 8)
+        XCTAssertTrue(action.label.hasPrefix("Get A Sign-In Code"))
+        let code = app.staticTexts["connectorPersonalSignInCodeValue"]
+        if code.exists { XCTAssertGreaterThan(code.frame.midX, action.frame.midX) }
+
+        app.buttons["neoTopTabChat"].tap()
+        connector.tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        XCTAssertFalse(action.label.contains("012345"))
+    }
+
+    @MainActor
     func testReactJobDetailActivityMetadataAndReturn() {
         let app = XCUIApplication()
         app.launchArguments = ["-neo-jobs-ui-fixture"]

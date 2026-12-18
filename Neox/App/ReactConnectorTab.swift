@@ -5,6 +5,8 @@ import SwiftUI
 struct ReactConnectorTab: View {
     @EnvironmentObject private var bridge: ServerController
     @EnvironmentObject private var savedMaster: RemoteMCPClient
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var personalCode = PersonalSignInCodePresentation()
     @StateObject private var runtime = NeoReactRuntime.shared
     @StateObject private var tours = CaptureTourStore.shared
     @State private var session = UUID().uuidString
@@ -54,6 +56,11 @@ struct ReactConnectorTab: View {
         }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
+        .onDisappear { personalCode.clear() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { personalCode.clear() } }
+        .onChange(of: savedMaster.endpoint) { _, _ in personalCode.clear() }
+        .onChange(of: savedMaster.selectedMasterName) { _, _ in personalCode.clear() }
+        .onChange(of: savedMaster.connected) { _, connected in if !connected { personalCode.clear() } }
         .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
             handleReactAction(event)
         }
@@ -112,6 +119,11 @@ struct ReactConnectorTab: View {
             "registeredTools": toolNames,
             "logLines": safeLogLines,
             "hasTemporaryFiles": hasTemp,
+            "personalSignInCode": [
+                "available": savedMaster.canRequestPersonalSignInCode,
+                "busy": personalCode.busy,
+                "trailing": personalCode.trailing
+            ],
             "transactionState": bridge.transaction.map { Self.transactionState($0.state) } ?? "idle",
             "captureTourDescription": captureTourDescription,
             "toolSummaries": Self.toolSummaries,
@@ -256,6 +268,10 @@ struct ReactConnectorTab: View {
             }
         case "showRemote" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingRemote = true
+        case "getPersonalSignInCode" where !showingRemote && !showingMasterPairing &&
+            pendingMaster == nil && !showingVlogSubmission && !showingTourRunner:
+            guard payload.isEmpty else { return }
+            personalCode.request(from: savedMaster)
         case "createVlog" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingVlogSubmission = true
         case "tour", "captureTourStart", "captureTourResume"

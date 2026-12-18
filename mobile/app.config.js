@@ -18,7 +18,7 @@ module.exports = () => {
     name: 'Neo Mobile',
     slug: 'neo-mobile',
     version: '0.1.0',
-    runtimeVersion: 'neo-mobile-native-7',
+    runtimeVersion: 'neo-mobile-native-8',
     platforms: ['ios'],
     ios: {bundleIdentifier: 'com.neox.app', supportsTablet: false},
     updates: url ? {

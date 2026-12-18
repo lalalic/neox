@@ -19,6 +19,8 @@ struct StatusView: View {
     // Bonjour is a *nearby* signal, not the authoritative online status.
     // Test the saved HTTPS address with its existing Keychain credential.
     @EnvironmentObject private var savedMaster: RemoteMCPClient
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var personalCode = PersonalSignInCodePresentation()
     @State private var remoteChecked = false
 
     var body: some View {
@@ -82,6 +84,11 @@ struct StatusView: View {
             }
             .environmentObject(bridge)
         }
+        .onDisappear { personalCode.clear() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { personalCode.clear() } }
+        .onChange(of: savedMaster.endpoint) { _, _ in personalCode.clear() }
+        .onChange(of: savedMaster.selectedMasterName) { _, _ in personalCode.clear() }
+        .onChange(of: savedMaster.connected) { _, connected in if !connected { personalCode.clear() } }
         .task {
             while !Task.isCancelled {
                 if !clearingTemp { hasTemp = bridge.hasTemporaryFiles }
@@ -231,6 +238,21 @@ struct StatusView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityIdentifier("connectorCreateVlog")
+
+                Button { personalCode.request(from: savedMaster) } label: {
+                    HStack {
+                        Label("Get A Sign-In Code", systemImage: "key")
+                        Spacer()
+                        if personalCode.busy {
+                            ProgressView().controlSize(.small)
+                        } else if !personalCode.trailing.isEmpty {
+                            Text(personalCode.trailing).monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(!savedMaster.canRequestPersonalSignInCode || personalCode.busy)
+                .accessibilityIdentifier("connectorGetPersonalSignInCode")
 
                 Button {
                     guard hasTemp && !clearingTemp else { return }

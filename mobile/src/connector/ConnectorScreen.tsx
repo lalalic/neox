@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {ConnectorSettingsScreen,connectorSettingsPages,type ConnectorSettingsPage} from './ConnectorSettingsScreen';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
-import {PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, PlatformColor, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {
   isConnectorActionAllowed,
   masterStatus,
@@ -111,6 +111,14 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     <Section title="Actions" testID="connector-section-actions">
       <ActionRow title="Create Vlog" symbol="film.stack" onPress={() => dispatch('createVlog')}
         testID="connectorCreateVlog" accessibilityLabel="Create a vlog using the native Photos workflow"/>
+      {props.personalSignInCode ? <>
+        <View style={styles.separator}/>
+        <ActionRow title="Get A Sign-In Code" symbol="key"
+          onPress={() => dispatch('getPersonalSignInCode')}
+          disabled={!props.personalSignInCode.available || props.personalSignInCode.busy}
+          trailing={props.personalSignInCode.trailing} busy={props.personalSignInCode.busy}
+          testID="connectorGetPersonalSignInCode" accessibilityLabel="Get A Sign-In Code"/>
+      </> : null}
 
     </Section>
 
@@ -180,12 +188,14 @@ function formatDuration(milliseconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function ActionRow({title, symbol, disabled = false, onPress, testID, accessibilityLabel}: {
-  title: string; symbol: string; disabled?: boolean; onPress: () => void; testID: string; accessibilityLabel: string;
+function ActionRow({title, symbol, disabled = false, onPress, testID, accessibilityLabel, trailing, busy}: {
+  title: string; symbol: string; disabled?: boolean; onPress: () => void; testID: string; accessibilityLabel: string; trailing?: string; busy?: boolean;
 }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{disabled}}
+  return <Pressable accessibilityRole="button" accessibilityLabel={trailing ? `${accessibilityLabel}, ${trailing}` : accessibilityLabel} accessibilityState={{disabled, busy}}
     disabled={disabled} testID={testID} onPress={onPress} style={({pressed}) => [styles.row, disabled && styles.disabled, pressed && !disabled && styles.pressed]}>
-    <Icon name={symbol} tint={disabled ? color.gray : color.blue}/><Text style={[styles.actionText, disabled && styles.disabledText]}>{title}</Text>
+    <Icon name={symbol} tint={disabled ? color.gray : color.blue}/><Text style={[styles.actionText, styles.flex, disabled && styles.disabledText]}>{title}</Text>
+    {busy ? <ActivityIndicator size="small"/> : trailing ?
+      <Text testID="connectorPersonalSignInCodeValue" style={styles.actionValue}>{trailing}</Text> : null}
   </Pressable>;
 }
 
@@ -214,6 +224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 11},
   rowTitle: {color: color.label, fontSize: 16},
   actionText: {color: color.blue, fontSize: 16},
+  actionValue: {color: color.secondary, fontSize: 15, fontVariant: ["tabular-nums"]},
   flex: {flex: 1, minWidth: 0},
   muted: {color: color.secondary, fontSize: 14},
   nearby: {color: color.secondary, fontSize: 13},

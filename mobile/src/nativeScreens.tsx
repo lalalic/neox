@@ -105,13 +105,21 @@ export function ReactConnectorRoot(props:NativeProps) {
     const intent=connectorIntent(action,payload,preferred,nearby);
     if(intent)dispatch(props.session,'connector',intent.action,intent.payload);
   };
+  const personal = props.personalSignInCode && typeof props.personalSignInCode === 'object'
+    ? props.personalSignInCode as Record<string,unknown> : null;
+  const trailing = str(personal?.trailing);
+  const personalSignInCode = personal ? {
+    available: personal.available === true,
+    busy: personal.busy === true,
+    trailing: /^[0-9]{6}$/.test(trailing) || ['Pair again','Update Neo.app','Try again'].includes(trailing) ? trailing : '',
+  } : undefined;
   return <ConnectorScreen transaction={transaction} preferredMaster={preferred}
     nearbyBridges={nearby} credentialState={{
       hasCredential:state.hasCredential===true,
       checked:state.checked===true,
       authenticated:state.authenticated===true,
     }}
-    hasTemporaryFiles={props.hasTemporaryFiles===true}
+    hasTemporaryFiles={props.hasTemporaryFiles===true} personalSignInCode={personalSignInCode}
     captureTour={{
       state:(['none','pending','ready','recording','completed','cancelled'].includes(tourState)?tourState:'none') as ConnectorScreenProps['captureTour']['state'],
       title:str(tour.title),currentIndex:typeof tour.currentIndex==='number'?tour.currentIndex:0,

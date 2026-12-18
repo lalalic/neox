@@ -56,6 +56,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         let challenge: String
         let resource: String?
         let expiresAt: Date
+        var ownerMobileDeviceID: UUID? = nil
     }
 
     private struct StoredToken: Codable {
@@ -65,6 +66,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         let expiresAt: TimeInterval
         var renewUntil: TimeInterval? = nil
         var grantID: String? = nil
+        var ownerMobileDeviceID: UUID? = nil
     }
 
     private struct RegisteredClient: Codable {
@@ -271,6 +273,23 @@ final class NeoYOAuthService: @unchecked Sendable {
             return refresh.values.contains {
                 $0.clientID == current.clientID && $0.grantID == grantID &&
                 $0.audience == current.audience && $0.expiresAt > now
+            }
+        }
+    }
+
+    // Unlike ordinary Mobile reads, issuing a Personal browser code requires
+    // provenance from the Mac-approved pairing voucher, not a claimed client name.
+    func permitsPersonalCode(_ bearer: String?, deviceID: UUID) -> Bool {
+        guard let bearer, !bearer.isEmpty else { return false }
+        let now = Date().timeIntervalSince1970
+        return lock.withLock {
+            sweepLocked(now: now)
+            guard let current = access[Self.sha256(bearer)], current.expiresAt > now,
+                  current.ownerMobileDeviceID == deviceID, clientAllowedLocked(current.clientID),
+                  let family = current.grantID else { return false }
+            return refresh.values.contains {
+                $0.clientID == current.clientID && $0.grantID == family &&
+                $0.audience == current.audience && $0.ownerMobileDeviceID == deviceID && $0.expiresAt > now
             }
         }
     }
@@ -514,8 +533,9 @@ final class NeoYOAuthService: @unchecked Sendable {
             return html(status: 400, title: "Authorization failed", body: "This approval link expired. Start again from ChatGPT.")
         }
         let presented = form["token"] ?? ""
-        guard Self.constantTimeEqual(presented, consentToken)
-            || redeemMobilePairing(presented, rid: rid, pending: pending)
+        let isOperator = Self.constantTimeEqual(presented, consentToken)
+        let pairing = isOperator ? nil : redeemMobilePairing(presented, rid: rid, pending: pending)
+        guard isOperator || pairing != nil
             || redeemSetupAuthorization(presented, pending: pending) else {
             return html(status: 403, title: "Authorization failed", body: "The Neo token did not match. Start the authorization flow again.")
         }
@@ -527,7 +547,8 @@ final class NeoYOAuthService: @unchecked Sendable {
         lock.withLock {
             codes[codeDigest] = PendingCode(clientID: pending.clientID, redirectURI: pending.redirectURI,
                                             challenge: pending.challenge, resource: pending.resource,
-                                            expiresAt: Date().addingTimeInterval(codeTTL))
+                                            expiresAt: Date().addingTimeInterval(codeTTL),
+                                            ownerMobileDeviceID: pairing.flatMap { $0.externalClient ? nil : UUID(uuidString: $0.deviceID) })
         }
         var params = ["code": code, "iss": pending.issuer]
         if let state = pending.state { params["state"] = state }
@@ -661,16 +682,16 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
     }
 
-    private func redeemMobilePairing(_ value: String, rid: String, pending: PendingAuth) -> Bool {
+    private func redeemMobilePairing(_ value: String, rid: String, pending: PendingAuth) -> MobilePairing? {
         let digest = Self.sha256(value)
         return lock.withLock {
             guard let entry = mobilePairings.first(where: { $0.value.voucher.map(Self.sha256) == digest }),
                   var pairing = mobilePairings[entry.key], pairing.approved, !pairing.denied,
                   pairing.expiresAt > Date(), pairing.rid == rid, pairing.clientID == pending.clientID,
-                  pending.redirectURI == mobileCallback else { return false }
+                  pending.redirectURI == mobileCallback else { return nil }
             pairing.voucher = nil
             mobilePairings[entry.key] = pairing
-            return true
+            return pairing
         }
     }
 
@@ -722,7 +743,7 @@ final class NeoYOAuthService: @unchecked Sendable {
             guard Self.pkceChallenge(verifier) == record.challenge else {
                 return oauthError(status: 400, code: "invalid_grant", description: "PKCE verification failed")
             }
-            return issueTokens(clientID: record.clientID, audience: record.resource)
+            return issueTokens(clientID: record.clientID, audience: record.resource, ownerMobileDeviceID: record.ownerMobileDeviceID)
 
         case "refresh_token":
             guard let token = form["refresh_token"], !token.isEmpty else { return oauthError(status: 400, code: "invalid_request", description: "refresh_token is required") }
@@ -737,7 +758,7 @@ final class NeoYOAuthService: @unchecked Sendable {
                     return oauthError(status:400,code:"invalid_grant",description:"unknown or expired refresh token")
                 }
                 refresh.removeValue(forKey:digest)
-                return issueTokensLocked(clientID:record.clientID,audience:record.audience,grantID:record.grantID)
+                return issueTokensLocked(clientID:record.clientID,audience:record.audience,grantID:record.grantID,ownerMobileDeviceID:record.ownerMobileDeviceID)
             }
 
         default:
@@ -914,14 +935,14 @@ final class NeoYOAuthService: @unchecked Sendable {
         return client.redirectUris?.contains(value) ?? true
     }
 
-    private func issueTokens(clientID: String, audience: String?) -> NeoYOAuthHTTPResponse {
+    private func issueTokens(clientID: String, audience: String?, ownerMobileDeviceID: UUID? = nil) -> NeoYOAuthHTTPResponse {
         lock.withLock {
             guard clientAllowedLocked(clientID) else{return oauthError(status:400,code:"invalid_grant",description:"registered node no longer trusted")}
-            return issueTokensLocked(clientID:clientID,audience:audience)
+            return issueTokensLocked(clientID:clientID,audience:audience,ownerMobileDeviceID:ownerMobileDeviceID)
         }
     }
 
-    private func issueTokensLocked(clientID: String, audience: String?, grantID:String?=nil) -> NeoYOAuthHTTPResponse {
+    private func issueTokensLocked(clientID: String, audience: String?, grantID:String?=nil, ownerMobileDeviceID: UUID? = nil) -> NeoYOAuthHTTPResponse {
         let family=grantID ?? UUID().uuidString
         let now = Date().timeIntervalSince1970
         let accessToken = Self.randomToken(bytes: 32)
@@ -929,8 +950,8 @@ final class NeoYOAuthService: @unchecked Sendable {
         let interactive = clients[clientID]?.clientName == "Z.ai interactive"
         let renewUntil = interactive ? now + interactiveSessionTTL : nil
         let accessRecord = StoredToken(digest: Self.sha256(accessToken), clientID: clientID,
-                                       audience: audience, expiresAt: now + accessTTL, renewUntil: renewUntil,grantID:family)
-        let refreshRecord = StoredToken(digest: Self.sha256(refreshToken), clientID: clientID, audience: audience, expiresAt: now + refreshTTL,grantID:family)
+                                       audience: audience, expiresAt: now + accessTTL, renewUntil: renewUntil,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID)
+        let refreshRecord = StoredToken(digest: Self.sha256(refreshToken), clientID: clientID, audience: audience, expiresAt: now + refreshTTL,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID)
         sweepLocked(now: now)
         access[accessRecord.digest] = accessRecord
         if !interactive { refresh[refreshRecord.digest] = refreshRecord }
