@@ -110,6 +110,9 @@ final class NeoPersonalBrowser: @unchecked Sendable {
     }
     private func write<T: Encodable>(_ value: T, _ url: URL) -> Bool {
         guard let bytes = try? JSONEncoder().encode(value) else { return false }
+        return writeBytes(bytes, url)
+    }
+    private func writeBytes(_ bytes: Data, _ url: URL) -> Bool {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".write-" + UUID().uuidString)
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return false }
@@ -198,6 +201,46 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         }
     }
     private struct Code: Codable { let id: String; let expiresAt: Int64; var failures: Int; let mac: String }
+    struct LocalCode {
+        let digits: String
+        let expiresAt: Date
+    }
+
+    /// Local UI only, after device-owner verification. Shares the Terminal
+    /// issuer's private ticket format and filesystem lock; never an HTTP/MCP route.
+    func mintLocalCode() -> LocalCode? {
+        lock.withLock {
+            guard policy() != nil, safe(otp, type: .typeDirectory, mode: 0o700) else { return nil }
+            let codeLock = otp.appendingPathComponent(".code-lock")
+            guard mkdir(codeLock.path, 0o700) == 0 else { return nil }
+            defer { _ = rmdir(codeLock.path) }
+            let pepper = otp.appendingPathComponent("dots-code-key")
+            var info = stat()
+            if lstat(pepper.path, &info) != 0 {
+                guard errno == ENOENT, let bytes = secret(), writeBytes(Data(Self.hex(bytes).utf8), pepper) else { return nil }
+            }
+            guard let key = codeKey() else { return nil }
+            let digits = String(format: "%06d", Int.random(in: 0..<1_000_000))
+            let expiry = Int64(now() * 1000) + 120_000
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let record = Code(id: id, expiresAt: expiry, failures: 0, mac: Self.codeMAC(id: id, digits: digits, key: key))
+            guard write(record, otp.appendingPathComponent("dots-once.json")) else { return nil }
+            return LocalCode(digits: digits, expiresAt: Date(timeIntervalSince1970: Double(expiry) / 1000))
+        }
+    }
+
+    private func codeKey() -> SymmetricKey? {
+        guard let pepper = read(otp.appendingPathComponent("dots-code-key"), max: 64),
+              let hex = String(data: pepper, encoding: .utf8), Self.hexToken(hex) else { return nil }
+        let chars = Array(hex)
+        let bytes = Data(stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(chars[$0...($0+1)]), radix: 16) })
+        return SymmetricKey(data: bytes)
+    }
+
+    private static func codeMAC(id: String, digits: String, key: SymmetricKey) -> String {
+        hex(HMAC<SHA256>.authenticationCode(for: Data((id + ":" + digits).utf8), using: key))
+    }
+
     func login(code: String) -> String? {
         lock.withLock {
             let t = now()
@@ -209,12 +252,8 @@ final class NeoPersonalBrowser: @unchecked Sendable {
             let file = otp.appendingPathComponent("dots-once.json")
             guard let bytes = read(file), var v = try? JSONDecoder().decode(Code.self, from: bytes),
                   (0..<5).contains(v.failures), v.expiresAt > Int64(t * 1000),
-                  v.expiresAt <= Int64(t * 1000 + 120_000),
-                  let pepper = read(otp.appendingPathComponent("dots-code-key")),
-                  let hex = String(data: pepper, encoding: .utf8), Self.hexToken(hex) else { return nil }
-            let chars = Array(hex)
-            let key = Data(stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(chars[$0...($0+1)]),radix:16) })
-            let mac = Self.hex(HMAC<SHA256>.authenticationCode(for: Data((v.id + ":" + code).utf8), using: SymmetricKey(data: key)))
+                  v.expiresAt <= Int64(t * 1000 + 120_000), let key = codeKey() else { return nil }
+            let mac = Self.codeMAC(id: v.id, digits: code, key: key)
             guard code.utf8.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }), Self.same(mac, v.mac) else {
                 v.failures += 1; _ = write(v, file); return nil
             }

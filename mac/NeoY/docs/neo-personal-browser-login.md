@@ -165,3 +165,9 @@ new native privilege, add a public route or MCP tool, persist UI state, or
 change login completion, session lifetime, cookie, or file authorization. The
 single first-party stylesheet is allowed by its exact content hash; the page
 has no scripts, external assets, or additional trust boundary.
+
+### Mac menu code
+
+On a configured Neo Master use **Get Personal Sign-In Code…** in the Neo.app menu and verify with macOS Touch ID or the Mac password. Enter the six-digit code at the existing Neo Personal sign-in. The menu uses the existing two-minute, one-use ticket format shared with the local Terminal fallback. A newly generated code replaces the previous code. The code is never sent to another process by a new API, printed, or added to a remote tool. An explicit clipboard copy is cleared at expiry if it is still the most recent clipboard write.
+
+The UI requires native menu ownership and the local macOS owner check; the existing gateway remains the only issuer/validator. The local action returns a code, not a completed browser sign-in. It adds no tool, HTTP route, new trust boundary, device permissions, deployment dependency, or browser session state. Neo Mobile, public files and machine authentication are unchanged.

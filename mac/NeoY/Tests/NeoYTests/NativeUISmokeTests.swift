@@ -8,7 +8,7 @@ final class NativeUISmokeTests: XCTestCase {
     func testMenuBarOffersOnlyShowSpriteAndGenericQuit() {
         let menu = NeoYAppDelegate().makeStatusMenu()
         let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-        XCTAssertEqual(titles, ["Setup…", "Connect Neo to…", "Show Sprite", "Quit"])
+        XCTAssertEqual(titles, ["Setup…", "Connect Neo to…", "Get Personal Sign-In Code…", "Show Sprite", "Quit"])
         let show = menu.items.first { $0.title == "Show Sprite" }
         XCTAssertEqual(show?.action.map(NSStringFromSelector), "showSpriteFromMenu")
         XCTAssertEqual(show?.state, .off, "Show is an action, not a hide toggle")

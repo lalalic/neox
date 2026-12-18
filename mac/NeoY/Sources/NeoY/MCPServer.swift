@@ -129,6 +129,11 @@ public final class MCPServer {
     /// Called after a tool handler has returned or failed.
     public nonisolated(unsafe) var onToolCallFinished: ((UUID) -> Void)?
 
+    func mintPersonalCodeFromLocalMenu() -> NeoPersonalBrowser.LocalCode? {
+        guard isRunning else { return nil }
+        return personalBrowser.mintLocalCode()
+    }
+
     public convenience init(name: String = "mcp-server", version: String = "1.0.0", port: UInt16 = 9223,
                             bonjourName: String? = nil, toolCallAudit: ToolCallAudit = ToolCallAudit()) {
         self.init(name: name, version: version, port: port, bonjourName: bonjourName, toolCallAudit: toolCallAudit,

@@ -25,6 +25,38 @@ final class NeoPersonalBrowserTests: XCTestCase {
                                    "mac":mac.map{String(format:"%02x",$0)}.joined()]
         try store(String(decoding:JSONSerialization.data(withJSONObject:record),as:UTF8.self),at:root.appendingPathComponent("dots-once.json"))
     }
+    func testNativeMenuIssuerSharesExistingCodeContract() throws {
+        let (root, otp) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let clock = Clock()
+        let auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
+        XCTAssertNil(auth.mintLocalCode())
+        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[]}"#, at: root.appendingPathComponent("policy.json"))
+        let path = otp.appendingPathComponent("dots-once.json")
+        let first = try XCTUnwrap(auth.mintLocalCode())
+        XCTAssertTrue(first.digits.count == 6 && first.digits.allSatisfy(\.isASCII))
+        XCTAssertEqual(first.expiresAt.timeIntervalSince1970, clock.t + 120, accuracy: 0.001)
+        let bytes = try Data(contentsOf: path)
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(Set(record.keys), ["id", "expiresAt", "failures", "mac"])
+        XCTAssertEqual((record["id"] as? String)?.count, 32)
+        XCTAssertEqual((record["mac"] as? String)?.count, 64)
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: path.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        XCTAssertTrue(auth.login(code: first.digits) != nil)
+        XCTAssertNil(auth.login(code: first.digits))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+
+        let expired = try XCTUnwrap(auth.mintLocalCode())
+        clock.t += 120
+        XCTAssertNil(auth.login(code: expired.digits))
+        let lock = otp.appendingPathComponent(".code-lock")
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        XCTAssertNil(auth.mintLocalCode())
+        try FileManager.default.removeItem(at: lock)
+        let key = otp.appendingPathComponent("dots-code-key")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: key.path)
+        XCTAssertNil(auth.mintLocalCode())
+    }
+
     func testOneCodeAcrossAppsRollingActivityAndRestartRevocation() throws {
         let (root, otp) = try fixture(); defer { try? FileManager.default.removeItem(at:root) }
         let clock=Clock(),auth=NeoPersonalBrowser(root:root,otp:otp,now:{clock.t})
