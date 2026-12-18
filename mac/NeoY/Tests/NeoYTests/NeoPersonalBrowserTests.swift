@@ -186,6 +186,11 @@ final class NeoPersonalBrowserTests: XCTestCase {
         let cap=try XCTUnwrap(auth.proof(cookie:cookie,refresh:false)?.capability)
         XCTAssertTrue(try request("/mcp",["Authorization: Bearer "+cap]).contains(" 401 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: https://my.neo.qili2.com","Cookie: "+cookie]).contains(" 403 "))
+        XCTAssertTrue(try request("/dots/api/delete-archive", ["Origin: https://my.neo.qili2.com", "Cookie: "+cookie],
+                                  body:"{}").contains(" 403 "))
+        XCTAssertTrue(try request("/dots/api/delete-archive", ["Origin: null", "Cookie: "+cookie],
+                                  body:"{}").contains(" 401 "))
+
         let csrf=try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie])
         XCTAssertTrue(csrf.contains(" 200 "))
         XCTAssertTrue(try request("/dots/api/logout",["Origin: null","Authorization: Seat "+cap],body:"{}").contains(" 200 "))
