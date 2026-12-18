@@ -82,7 +82,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 action: #selector(connectNeoViaWebsiteFromMenu(_:)),
                                 keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Get Personal Sign-In Code…",
+        menu.addItem(NSMenuItem(title: "Get A Sign-In Code",
                                 action: #selector(showPersonalCodeFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Show Sprite", action: #selector(showSpriteFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
