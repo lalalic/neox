@@ -496,6 +496,13 @@ public final class MCPServer {
                 let value=lengths.first?.split(separator:":",maxSplits:1).last?.trimmingCharacters(in:.whitespaces)
                 let expected=Int(value ?? "0") ?? -1
                 guard expected>=0 && expected<=48*1024*1024 else {connection.cancel();return}
+                if let target = headerLines.first?.split(separator: " ").dropFirst().first,
+                   target.split(separator: "?", maxSplits: 1).first == NeoSpriteStudioWeb.cutout[...],
+                   expected > NeoSpriteForeground.maxBytes {
+                    self.sendHTTP(connection: connection, status: 413, body: nil,
+                                  extraHeaders: ["Cache-Control": "no-store"])
+                    return
+                }
                 let bodyOffset=terminator.upperBound
                 if data.count-bodyOffset>=expected {
                     let raw=header+"\r\n\r\n"
@@ -666,6 +673,23 @@ public final class MCPServer {
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
         if personalHost && NeoSpriteStudioWeb.owns(path) {
+            if path == NeoSpriteStudioWeb.cutout {
+                if let failure = NeoSpriteStudioWeb.cutoutRejection(method: method, target: requestTarget,
+                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
+                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
+                    }) {
+                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
+                } else if let body {
+                    let task = Task.detached(priority: .userInitiated) {
+                        let result = NeoSpriteStudioWeb.removeBackground(body)
+                        self.sendHTTP(connection: connection, status: result.status, body: result.body,
+                                      contentType: result.contentType, extraHeaders: result.headers)
+                        UnifiedGatewayInFlight.shared.clear(for: connection)
+                    }
+                    UnifiedGatewayInFlight.shared.install(task, for: connection)
+                }
+                return
+            }
             let page = NeoSpriteStudioWeb.reply(method: method, path: path, headers: headers,
                                                 enabled: personalPolicy != nil) { refresh in
                 personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
@@ -1833,6 +1857,9 @@ public final class MCPServer {
         case 401: statusText = "Unauthorized"
         case 404: statusText = "Not Found"
         case 409: statusText = "Conflict"
+        case 413: statusText = "Content Too Large"
+        case 415: statusText = "Unsupported Media Type"
+        case 422: statusText = "Unprocessable Content"
         case 403: statusText = "Forbidden"
         case 405: statusText = "Method Not Allowed"
         case 500: statusText = "Internal Server Error"

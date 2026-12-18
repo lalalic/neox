@@ -29,7 +29,12 @@ try{
   const headers={...req.headers,host,'cf-ray':'fixture-sprite-camera-only'};
   if(headers.origin?.startsWith('https://'+host+':'))headers.origin='https://'+host;
   const upstream=http.request({host:'127.0.0.1',port:nativePort,path:req.url,method:req.method,headers},r=>{
-   seen.push([req.method,req.url,r.statusCode]);res.writeHead(r.statusCode,r.headers);r.pipe(res);
+   seen.push([req.method,req.url,r.statusCode]);
+   const headers={...r.headers};
+   if(headers['content-security-policy'])headers['content-security-policy']=headers['content-security-policy'].replace(
+    'connect-src https://'+host+'/sprite-studio/api/cutout',
+    'connect-src https://'+host+':'+proxy.address().port+'/sprite-studio/api/cutout');
+   res.writeHead(r.statusCode,headers);r.pipe(res);
   });
   upstream.on('error',()=>res.writeHead(502).end());req.pipe(upstream);
  });
@@ -78,8 +83,20 @@ try{
  await js("document.querySelector('input[value=soft]').click()");
  assert.notEqual(await js("document.querySelector('#result').toDataURL()"),beforeStyle,'style changes the processed pixels');
  for(const asset of ['style.css','studio.mjs','cartoon.mjs'])assert.ok(seen.some(([m,url,s])=>m==='GET'&&url==='/sprite-studio/'+asset&&s===200),asset);
- assert.equal(seen.filter(([m])=>m==='POST').length,1,'only fixture login may POST; no photo/media sent');
- console.log('PASS: Chromium signed in, refused mic, captured fake video frames, rendered Canvas and released the track, with no media POST.');
+ assert.equal(seen.filter(([m])=>m==='POST').length,1,'only fixture login may POST before opt-in; no photo/media sent');
+ await js("document.querySelector('#cutout-opt-in').click()");
+ await js("document.querySelector('#demo').click()");
+ try {
+  await until(()=>js("document.querySelector('#result').parentElement.classList.contains('has-transparency')"),'automatic synthetic cutout after opt-in');
+ } catch(err) {throw Error(JSON.stringify({error:err.message,seen,status:await js("document.querySelector('#status').textContent")}));}
+ const alpha=await js("(()=>{const x=document.querySelector('#result').getContext('2d').getImageData(0,0,480,480).data;let clear=0,solid=0;for(let i=3;i<x.length;i+=4){if(x[i]<16)clear++;else if(x[i]>239)solid++;}return {clear,solid};})()");
+ assert.ok(alpha.clear>10000&&alpha.solid>10000,'transparent background and opaque subject');
+ assert.deepEqual(seen.filter(([m,path])=>m==='POST'&&path!=='/personal/login'),[
+  ['POST','/sprite-studio/api/cutout',200]
+ ]);
+ await js("document.querySelector('#clear').click()");
+ assert.equal(await js("document.querySelector('#result').hidden"),true);
+ console.log('PASS: Chromium signed in, refused mic, captured fake video frames, rendered Canvas and released the track, then removed the synthetic background only after opt-in.');
 }finally{
  ws?.close();if(browser)try{process.kill(-browser.pid,'SIGTERM');}catch{}
  proxy?.closeAllConnections();proxy?.close();await delay(220);fs.rmSync(temp,{recursive:true,force:true});

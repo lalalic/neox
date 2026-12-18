@@ -16,14 +16,16 @@
 <ellipse class="shine" cx="49" cy="45" rx="4.1" ry="5.6"/><ellipse class="shine" cx="71" cy="45" rx="4.1" ry="5.6"/>
 <path class="mouth" d="M56 53q4 4 8 0"/>
 </g></defs></svg>
-<header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a><span class="privacy"><span aria-hidden="true">◉</span> 仅在本机处理</span></header>
+<header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a><span class="privacy"><span aria-hidden="true">◉</span> 默认在此浏览器处理</span></header>
 <main>
-<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个像你的<br><em>卡通头像。</em></h1><p>拍一张正脸，试试你在桌面小精灵里的样子。无需安装 Neo.app，也不会上传照片。</p></section>
+<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个像你的<br><em>卡通头像。</em></h1><p>拍一张正脸，试试你在桌面小精灵里的样子。无需安装 Neo.app；只在你选择自动去背景时，把这一帧发给你自己的 Neo Master。</p></section>
 <div class="studio">
 <section class="panel" aria-labelledby="capture-heading">
 <h2 id="capture-heading">拍摄或导入</h2>
 <div class="picture capture" id="capture"><video id="video" playsinline muted hidden aria-label="摄像头预览"></video><canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas><div class="guide" aria-hidden="true"></div><p id="capture-tip">脸对准轮廓，正视镜头</p></div>
 <div class="actions"><button class="primary" id="camera" type="button">打开摄像头</button><button class="primary" id="shoot" type="button" hidden>拍照</button><button id="stop" type="button" hidden>关闭摄像头</button><label class="button upload" for="upload">上传照片</label><input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></div>
+<div class="cutout-choice"><label><input id="cutout-opt-in" type="checkbox" autocomplete="off" aria-describedby="cutout-note"> 拍摄或选图后自动去背景</label>
+<p class="meta" id="cutout-note">勾选后，仅将选中的一帧发给你自己的 Neo Master，由 Apple Vision 在内存处理。不发给第三方，不录音，也不存原图。默认关闭。</p></div>
 <p class="meta">支持内置和系统识别的外接摄像头。<button id="demo" class="inline" type="button">试用示例</button></p>
 <p id="status" class="status" role="status" aria-live="polite"></p>
 </section>
@@ -42,6 +44,6 @@
 </section>
 </div>
 </main>
-<footer>NEO SPRITE STUDIO <span>不录音 · 不上传 · 关闭页面即清除</span></footer>
+<footer>NEO SPRITE STUDIO <span>不录音 · 不向第三方发送 · 关闭页面即清除</span></footer>
 <script type="module" src="./studio.mjs"></script>
 </body></html>

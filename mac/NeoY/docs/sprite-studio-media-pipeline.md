@@ -1,9 +1,10 @@
 # Sprite Studio: from capture to an animated personal Sprite
 
-This is a design, not a current 3D capability. The shipped page keeps photos in
-the browser and renders 2D effects. The illustrative style cards compare the
-same existing Neo silhouette at the same angle; they are not output examples of
-a personalized model.
+This is a design, not a current 3D capability. By default the page keeps
+photos in the browser and renders 2D effects. For explicitly enabled foreground
+removal it sends only the selected frame to Apple Vision on the owner's Neo
+Master. The illustrative style cards compare the same existing Neo silhouette;
+they are not examples of a personalized model.
 
 ## User flow
 
@@ -22,10 +23,11 @@ from ordinary camera permission.
 
 ## Responsibilities
 
-- A browser may provide local masking if a versioned local model or device
-  facility meets compatibility, quality and latency gates. Otherwise select a
-  specifically approved private provider. Foreground removal has its own alpha
-  check and editable/retake fallback.
+- The deterministic first mask uses Apple Vision on Neo Master (macOS 14+),
+  once the owner explicitly enables it. Keep the bounded image and alpha output
+  in memory and return to the initiating browser. The next design may compare
+  a fully browser-local mask if compatibility and quality are proven. Do not
+  send photos to a different provider without consent.
 - The existing `neo/dots` Responses model accepts only text and produces
   `output_text`, even for a signed-in Neo browser. Treat it as optional planning
   or review, not an image input, model renderer, artifact store or privileged

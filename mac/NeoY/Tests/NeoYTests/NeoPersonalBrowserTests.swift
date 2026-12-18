@@ -219,9 +219,19 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(studio.contains(" 200 "))
         XCTAssertTrue(studio.contains("Neo Sprite Studio"))
         XCTAssertTrue(studio.lowercased().contains("permissions-policy: camera=(self), microphone=()"))
-        XCTAssertTrue(studio.contains("connect-src 'none'"))
+        XCTAssertTrue(studio.contains("connect-src https://my.neo.qili2.com/sprite-studio/api/cutout"))
         XCTAssertTrue(try request("/sprite-studio", owner + nav).contains("Location: /sprite-studio/"))
         XCTAssertTrue(try request("/sprite-studio/", owner + nav, body:"image").contains(" 405 "))
+        let cutout = "/sprite-studio/api/cutout"
+        let cutoutHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
+                             "X-Neo-Sprite-Processing: cutout-v1", "Content-Type: image/png"]
+        XCTAssertTrue(try request(cutout, owner).contains(" 405 "))
+        XCTAssertTrue(try request(cutout, cutoutHeaders, body:"fake-png").contains(" 401 "))
+        XCTAssertTrue(try request(cutout, owner + cutoutHeaders.filter{ !$0.hasPrefix("X-Neo") }, body:"fake").contains(" 403 "))
+        XCTAssertTrue(try request(cutout, owner + cutoutHeaders + ["Origin: https://example.invalid"], body:"fake").contains(" 403 "))
+        XCTAssertTrue(try request(cutout, owner + cutoutHeaders + ["Content-Type: text/plain"], body:"fake").contains(" 415 "))
+        XCTAssertTrue(try request(cutout, owner + cutoutHeaders, body:"fake-png").contains(" 400 "))
+        XCTAssertTrue(try request(cutout+"?unexpected=1", owner+cutoutHeaders, body:"fake").contains(" 404 "))
         XCTAssertTrue(try request("/sprite-studio/style.css", owner + ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: style"]).contains(" 200 "))
         XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 200 "))
         XCTAssertTrue(try request("/sprite-studio/cartoon.mjs", owner + scriptHeaders).contains(" 200 "))

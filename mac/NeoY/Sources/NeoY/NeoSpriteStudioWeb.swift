@@ -1,10 +1,11 @@
 import Foundation
 
 /// Exact owner-browser assets for the Sprite Studio. The browser handles
-/// capture and rendering. No camera media, credentials or writes reach NeoY.
+/// capture and rendering. Only an opted-in still goes to the owner's memory-only cutout.
 enum NeoSpriteStudioWeb {
     static let entry = "/sprite-studio/"
     static let entryWithoutSlash = "/sprite-studio"
+    static let cutout = entry + "api/cutout"
     private struct Asset {
         let name: String
         let ext: String
@@ -19,7 +20,7 @@ enum NeoSpriteStudioWeb {
     ]
     private static let security: [String: String] = [
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
         "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
@@ -36,6 +37,35 @@ enum NeoSpriteStudioWeb {
 
     static func owns(_ path: String) -> Bool {
         path == entryWithoutSlash || path.hasPrefix(entry)
+    }
+
+    static func cutoutRejection(method: String, target: String, headers: [String: String],
+                                 body: Data?, enabled: Bool, authenticate: () -> Bool) -> Reply? {
+        guard enabled, target == cutout else { return Reply(status: 404) }
+        guard method == "POST" else {
+            return Reply(status: 405, headers: security.merging(["Allow": "POST"]) { _, new in new })
+        }
+        guard headers["origin"] == NeoPersonalBrowser.origin,
+              headers["sec-fetch-site"] == "same-origin",
+              headers["x-neo-sprite-processing"] == "cutout-v1",
+              headers["service-worker"] == nil else { return Reply(status: 403) }
+        guard authenticate() else { return Reply(status: 401) }
+        guard headers["content-type"]?.lowercased() == "image/png" else { return Reply(status: 415) }
+        guard let body, !body.isEmpty else { return Reply(status: 400) }
+        guard body.count <= NeoSpriteForeground.maxBytes else { return Reply(status: 413) }
+        return nil
+    }
+
+    static func removeBackground(_ data: Data) -> Reply {
+        do {
+            return Reply(status: 200, body: try NeoSpriteForeground.shared.png(data), contentType: "image/png")
+        } catch NeoSpriteForeground.Failure.invalid {
+            return Reply(status: 400)
+        } catch NeoSpriteForeground.Failure.noSubject {
+            return Reply(status: 422)
+        } catch {
+            return Reply(status: 503)
+        }
     }
 
     static func reply(method: String, path: String, headers: [String: String],

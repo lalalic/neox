@@ -1,9 +1,10 @@
 import {cartoonize} from './cartoon.mjs';
 const byId=id=>document.getElementById(id);
 const video=byId('video'), reference=byId('reference'),result=byId('result'),thumb=byId('thumb');
-const canvasCtx=reference.getContext('2d',{willReadFrequently:true});
+const canvasCtx=reference.getContext('2d',{willReadFrequently:true}),optIn=byId('cutout-opt-in');
+optIn.checked=false;
 const mime=/^image\/(jpeg|png|webp|avif|heic|heif)$/i;
-let stream=null, revision=0, cameraRevision=0, photo=null;
+let stream=null, revision=0, cameraRevision=0, photo=null, backgroundRequest=null, transparent=false;
 const status=(message)=>{byId('status').textContent=message;};
 const controls=()=>{
  const cameraOn=Boolean(stream),has=Boolean(photo);
@@ -25,16 +26,55 @@ function render(){
  const style=document.querySelector('input[name=style]:checked').value;
  const pixels=cartoonize(photo.data,480,480,style);
  result.getContext('2d').putImageData(new ImageData(pixels,480,480),0,0);
- thumb.getContext('2d').drawImage(result,0,0,72,72);
+ const thumbCtx=thumb.getContext('2d');thumbCtx.clearRect(0,0,72,72);thumbCtx.drawImage(result,0,0,72,72);
+ result.parentElement.classList.toggle('has-transparency',transparent);
+}
+function stopBackground(){
+ backgroundRequest?.abort();backgroundRequest=null;
 }
 function finish(message){
- photo=canvasCtx.getImageData(0,0,480,480);
+ stopBackground();
+ photo=canvasCtx.getImageData(0,0,480,480);transparent=false;
  stopCamera();render();status(message);
+ if(optIn.checked)void removeBackground(revision);
+}
+async function removeBackground(self){
+ const controller=new AbortController();backgroundRequest=controller;
+ status('正在通过你的 Neo Master 去背景…');
+ let url;
+ try{
+  const still=await new Promise(resolve=>reference.toBlob(resolve,'image/png'));
+  if(!still||self!==revision||controller.signal.aborted)return;
+  const response=await fetch('./api/cutout',{method:'POST',body:still,mode:'same-origin',credentials:'same-origin',
+   cache:'no-store',redirect:'error',headers:{'Content-Type':'image/png','X-Neo-Sprite-Processing':'cutout-v1'},signal:controller.signal});
+  if(self!==revision||controller.signal.aborted)return;
+  if(response.status===401||response.status===403){status('登录已失效，保留了本机预览。重新登录后可以再试。');return;}
+  if(response.status===422){status('没能识别出一个清楚的主体，保留了原图。可以换个背景再拍一次。');return;}
+  if(!response.ok||response.headers.get('content-type')!=='image/png')throw new Error('Cutout unavailable');
+  url=URL.createObjectURL(await response.blob());
+  const image=new Image();image.src=url;await image.decode();
+  if(self!==revision||controller.signal.aborted)return;
+  if(image.naturalWidth!==480||image.naturalHeight!==480)throw new Error('Unexpected size');
+  const output=document.createElement('canvas');output.width=480;output.height=480;
+  const ctx=output.getContext('2d');ctx.drawImage(image,0,0);
+  const next=ctx.getImageData(0,0,480,480);
+  let clear=false,solid=false;
+  for(let i=3;i<next.data.length&&!(clear&&solid);i+=4){clear ||= next.data[i]<16;solid ||= next.data[i]>239;}
+  if(!clear||!solid)throw new Error('No validated transparency');
+  photo=next;transparent=true;render();
+  status('背景已去除。可切换画风或下载透明 PNG。');
+ }catch{
+  if(self===revision&&!controller.signal.aborted)status('去背景暂时不可用，已保留本机预览。');
+ }finally{
+  if(url)URL.revokeObjectURL(url);
+  if(backgroundRequest===controller)backgroundRequest=null;
+ }
 }
 async function startCamera(){
  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
   status('这个浏览器环境无法打开摄像头。请用 HTTPS 打开页面，或上传照片。');return;
  }
+ stopBackground();
  const self=++cameraRevision;byId('camera').disabled=true;status('等待浏览器授权…');
  try{
   const camera=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'},width:{ideal:960},height:{ideal:960}},audio:false});
@@ -58,10 +98,10 @@ byId('upload').addEventListener('change',async(event)=>{
  const input=event.currentTarget,file=input.files?.[0];input.value='';
  if(!file)return;
  if(!mime.test(file.type)||file.size>20*1024*1024){status('请选择 20 MB 以内的 JPG、PNG、WebP、AVIF 或系统可解码的 HEIC 照片。');return;}
- const self=++revision;stopCamera();const url=URL.createObjectURL(file);
+ const self=++revision;stopBackground();stopCamera();const url=URL.createObjectURL(file);
  try{
   const source=new Image();source.src=url;await source.decode();
-  if(self!==revision)return;drawSquare(source,source.naturalWidth,source.naturalHeight);finish('照片已导入，只在本机处理。');
+  if(self!==revision)return;drawSquare(source,source.naturalWidth,source.naturalHeight);finish('照片已导入。');
  }catch{if(self===revision)status('浏览器无法打开这张照片。请转成 JPG 或 PNG 再试。');}
  finally{URL.revokeObjectURL(url);}
 });
@@ -89,11 +129,17 @@ byId('download').addEventListener('click',()=>{
  link.href=url;link.download='neo-sprite-cartoon.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  },'image/png');
 });
-byId('clear').addEventListener('click',()=>{
- revision++;photo=null;stopCamera();
+function clearPhoto(){
+ revision++;photo=null;transparent=false;stopBackground();stopCamera();
  for(const canvas of [reference,result,thumb])canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
- controls();status('已清除照片和预览。');
+ result.parentElement.classList.remove('has-transparency');
+ controls();
+}
+byId('clear').addEventListener('click',()=>{clearPhoto();status('已清除照片和预览。');});
+optIn.addEventListener('change',()=>{
+ if(optIn.checked)status('已启用。本页之后每次拍摄或选图时，只发送当次选中的一帧。');
+ else{stopBackground();status('之后的照片只在此浏览器处理。');}
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(stream||byId('camera').disabled)){stopCamera();status('页面不在前台，摄像头已关闭。');}});
-window.addEventListener('pagehide',stopCamera);
+window.addEventListener('pagehide',()=>{optIn.checked=false;clearPhoto();});
 controls();
