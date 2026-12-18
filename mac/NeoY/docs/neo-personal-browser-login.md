@@ -156,3 +156,12 @@ Chrome OTP, reload, graceful reopen and sign-out passed in the same suite.
 This evidence is from isolated synthetic fixtures, not the production edge.
 Check cached pre-cutover active content and service workers before enabling
 a central browser session on the real host.
+
+### Sign-in presentation
+
+The existing gateway owns the page because it already owns its authentication
+response and security headers. This presentation-only change does not require
+new native privilege, add a public route or MCP tool, persist UI state, or
+change login completion, session lifetime, cookie, or file authorization. The
+single first-party stylesheet is allowed by its exact content hash; the page
+has no scripts, external assets, or additional trust boundary.

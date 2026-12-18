@@ -668,7 +668,7 @@ public final class MCPServer {
             let noStore = ["Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                            "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin"]
             let loginSecurity = noStore.merging(["Referrer-Policy":"same-origin", "Content-Security-Policy":
-                 "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; worker-src 'none'"]) { _,replacement in replacement }
+                 "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; worker-src 'none'; style-src '\(NeoPersonalBrowser.loginStyleHash)'"]) { _,replacement in replacement }
             if path == "/personal/login" {
                 guard NeoPersonalBrowser.navigation(headers) else {
                     sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
@@ -696,15 +696,7 @@ public final class MCPServer {
                 }
                 guard method == "GET" else { sendHTTP(connection: connection, status: 405, body: nil); return }
                 let failed = query.contains { $0.name == "retry" && $0.value == "1" }
-                let html = """
-                <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-                <title>Sign in to Neo Personal</title><main><h1>Sign in to Neo Personal</h1>
-                <p>Enter the six-digit code generated on your Neo Master.</p>
-                \(failed ? "<p>That code is invalid or expired. Check the code or generate a fresh one.</p>" : "")
-                <form method="post" action="/personal/login"><input type="hidden" name="return" value="\(NeoPersonalBrowser.escapeHTML(intended))"><label>Sign-in code <input name="code" required
-                  inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
-                <button>Sign in</button></form></main></html>
-                """
+                let html = NeoPersonalBrowser.loginHTML(target: intended, failed: failed)
                 var h = loginSecurity
                 if personalBrowser.proof(cookie: headers["cookie"], refresh: false) == nil {
                     h["Set-Cookie"] = NeoPersonalBrowser.cookie("", clear: true)
