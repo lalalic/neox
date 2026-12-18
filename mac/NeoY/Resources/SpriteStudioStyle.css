@@ -26,3 +26,28 @@ fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:.55rem;margin:.85rem
 fieldset label{white-space:nowrap} input[type=radio]{accent-color:var(--accent)}
 footer{border-top:1px solid var(--stroke);color:var(--muted);font-size:.86rem}
 @media(max-width:700px){.studio{grid-template-columns:1fr}.picture{height:min(76vw,24rem)}footer{flex-wrap:wrap}.top{align-items:start}}
+
+/* Style references use one Neo silhouette and three intentionally different finishes. */
+.sprite-symbols{position:absolute;overflow:hidden}
+#presets{display:block;margin:.8rem 0}
+#style-note{margin:0 0 .65rem}
+.style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}
+.style-card{background:var(--swatch);border:1px solid var(--stroke);border-radius:.85rem;display:grid;grid-template-rows:auto auto;position:relative;min-width:0;overflow:hidden;cursor:pointer;white-space:normal}
+.style-card:hover{border-color:var(--accent)}
+.style-card:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.style-card:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.style-card input{position:absolute;top:.35rem;left:.35rem;margin:0;z-index:2}
+.style-card svg{width:100%;height:auto;max-height:5.7rem;display:block;margin-top:.1rem}
+.style-card span{min-height:3.75rem;background:#101d1dec;display:block;padding:.3rem .45rem .45rem;color:var(--ink)}
+.style-card strong,.style-card small{display:block;line-height:1.35}
+.style-card strong{font-size:.96rem}
+.style-card small{font-size:.81rem;color:var(--muted)}
+.style-card.neo{--swatch:#172f36;--rim:#7597ab;--shell:#ebf8fc;--body:#adc9d8;--visor:#14283e;--shine:#67f7e0;--light:#fff;--line:2.2}
+.style-card.clay{--swatch:#3a292a;--rim:#934b3f;--shell:#f9c690;--body:#dea079;--visor:#603b4b;--shine:#ffe3a4;--light:#fff1d0;--line:1.7}
+.style-card.comic{--swatch:#222851;--rim:#191433;--shell:#f7ee70;--body:#b8b0ff;--visor:#21193b;--shine:#fff;--light:#fff9a5;--line:4.2}
+.sprite-art .shadow{fill:#081515;opacity:.42}.sprite-art .shell{fill:var(--shell);stroke:var(--rim);stroke-width:var(--line)}
+.sprite-art .body{fill:var(--body);stroke:var(--rim);stroke-width:var(--line)}
+.sprite-art .visor{fill:var(--visor);stroke:var(--rim);stroke-width:var(--line)}
+.sprite-art .shine{fill:var(--shine)}.sprite-art .rod,.sprite-art .limb,.sprite-art .feet{fill:none;stroke:var(--body);stroke-width:6;stroke-linecap:round}
+.sprite-art .mouth{fill:none;stroke:var(--shine);stroke-width:2.4;stroke-linecap:round}.sprite-art .highlight{stroke:var(--light);stroke-width:2.7;stroke-linecap:round;fill:none}
+@media(max-width:365px){.style-card small{font-size:.77rem}.style-grid{gap:.35rem}}

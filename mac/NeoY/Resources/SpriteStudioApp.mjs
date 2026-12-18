@@ -10,7 +10,7 @@ const controls=()=>{
  byId('camera').hidden=cameraOn;byId('shoot').hidden=!cameraOn;byId('stop').hidden=!cameraOn;
  byId('capture').classList.toggle('has-photo',has&&!cameraOn);
  video.hidden=!cameraOn;reference.hidden=!has||cameraOn;result.hidden=!has;thumb.hidden=!has;byId('empty').hidden=has;
- ['clear','download','presets'].forEach(id=>{byId(id).disabled=!has;});
+ ['clear','download'].forEach(id=>{byId(id).disabled=!has;});
 };
 function stopCamera(){
  cameraRevision++;

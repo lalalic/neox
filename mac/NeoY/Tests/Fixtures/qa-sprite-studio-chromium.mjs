@@ -61,6 +61,11 @@ try{
  await until(()=>js("!!document.querySelector('#camera')&&window.isSecureContext"),'authenticated secure studio');
  const unsupported=await js("!navigator.mediaDevices?.getUserMedia");
  assert.equal(unsupported,false);
+ const samples=await js("Array.from(document.querySelectorAll('.style-card')).map(e=>({title:e.querySelector('strong').textContent.trim(),sprite:e.querySelector('use').getAttribute('href')}))");
+ assert.deepEqual(samples,['Neo 原版','黏土','漫画'].map(title=>({title,sprite:'#style-sprite-shape'})));
+ assert.equal(await js("document.querySelector('#result').hidden"),true);
+ await js("document.querySelector('input[value=ink]').click()");
+ assert.equal(await js("document.querySelector('input[value=ink]').checked"),true);
  assert.equal(await js("(async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());return 'opened';}catch(e){return e.name;}})()"),'NotAllowedError');
  await js("document.querySelector('#camera').click()");
  const evidence=await until(()=>js("(()=>{const video=document.querySelector('#video');return video.videoWidth?{w:video.videoWidth,h:video.videoHeight,tracks:video.srcObject.getTracks().map(t=>t.kind)}:null})()"),'actual fake-camera video frames');
@@ -69,6 +74,9 @@ try{
  await until(()=>js("!document.querySelector('#result').hidden"),'rendered Canvas');
  const capture=await js("(()=>{const v=document.querySelector('#video'),r=document.querySelector('#result'),pix=r.getContext('2d').getImageData(0,0,480,480).data;let varied=false;for(let i=4;i<pix.length;i+=4)if(pix[i]!==pix[0]||pix[i+1]!==pix[1]||pix[i+2]!==pix[2]){varied=true;break;}return {varied,released:v.srcObject===null&&window.fixtureTracks.every(t=>t.readyState==='ended')};})()");
  assert.deepEqual(capture,{varied:true,released:true});
+ const beforeStyle=await js("document.querySelector('#result').toDataURL()");
+ await js("document.querySelector('input[value=soft]').click()");
+ assert.notEqual(await js("document.querySelector('#result').toDataURL()"),beforeStyle,'style changes the processed pixels');
  for(const asset of ['style.css','studio.mjs','cartoon.mjs'])assert.ok(seen.some(([m,url,s])=>m==='GET'&&url==='/sprite-studio/'+asset&&s===200),asset);
  assert.equal(seen.filter(([m])=>m==='POST').length,1,'only fixture login may POST; no photo/media sent');
  console.log('PASS: Chromium signed in, refused mic, captured fake video frames, rendered Canvas and released the track, with no media POST.');

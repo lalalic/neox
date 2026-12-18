@@ -2,6 +2,20 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="用摄像头或照片，在浏览器里制作属于自己的 Neo 卡通头像。"><title>Neo Sprite Studio · 我的卡通头像</title><link rel="stylesheet" href="./style.css"></head>
 <body>
+<svg class="sprite-symbols" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+<defs><g id="style-sprite-shape" class="sprite-art">
+<ellipse class="shadow" cx="60" cy="100" rx="42" ry="5"/><path class="rod" d="M60 22V10"/><circle class="shine" cx="60" cy="9" r="4"/>
+<path class="limb" d="M38 75Q28 76 28 88M82 75Q92 76 92 88"/>
+<rect class="body" x="39" y="63" width="42" height="31" rx="14"/>
+<path class="feet" d="M46 91v5h12m16-5v5H62"/>
+<circle class="shine" cx="60" cy="79" r="4.8"/>
+<rect class="body" x="16" y="35" width="12" height="23" rx="6"/><rect class="body" x="92" y="35" width="12" height="23" rx="6"/>
+<rect class="shell" x="22" y="22" width="76" height="49" rx="23"/>
+<rect class="visor" x="31" y="32" width="58" height="29" rx="14"/>
+<path class="highlight" d="M30 36q5-9 16-9m36 38q7-4 10-10"/>
+<ellipse class="shine" cx="49" cy="45" rx="4.1" ry="5.6"/><ellipse class="shine" cx="71" cy="45" rx="4.1" ry="5.6"/>
+<path class="mouth" d="M56 53q4 4 8 0"/>
+</g></defs></svg>
 <header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a><span class="privacy"><span aria-hidden="true">◉</span> 仅在本机处理</span></header>
 <main>
 <section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个像你的<br><em>卡通头像。</em></h1><p>拍一张正脸，试试你在桌面小精灵里的样子。无需安装 Neo.app，也不会上传照片。</p></section>
@@ -16,7 +30,13 @@
 <section class="panel preview-panel" aria-labelledby="preview-heading">
 <h2 id="preview-heading">卡通预览</h2>
 <div class="picture result"><canvas id="result" width="480" height="480" hidden role="img" aria-label="卡通头像预览"></canvas><p id="empty">拍照或选一张照片后，预览会出现在这里。</p><canvas id="thumb" width="72" height="72" hidden role="img" aria-label="桌面小尺寸预览"></canvas></div>
-<fieldset id="presets" disabled><legend>画风</legend><label><input type="radio" name="style" value="soft" checked> 柔和卡通</label><label><input type="radio" name="style" value="ink"> 手绘线稿</label><label><input type="radio" name="style" value="pop"> 亮色漫画</label></fieldset>
+<fieldset id="presets" aria-describedby="style-note"><legend>先看示例，再选画风</legend>
+<p id="style-note" class="meta">同一个 Neo Sprite 的三种风格参考。选中后，照片会立即套用相应的 2D 预览，不是生成 3D 模型。</p>
+<div class="style-grid">
+<label class="style-card neo"><input type="radio" name="style" value="pop"><svg viewBox="0 0 120 108" aria-hidden="true"><use href="#style-sprite-shape"/></svg><span><strong>Neo 原版</strong><small>冷白外壳 · 青色发光</small></span></label>
+<label class="style-card clay"><input type="radio" name="style" value="soft" checked><svg viewBox="0 0 120 108" aria-hidden="true"><use href="#style-sprite-shape"/></svg><span><strong>黏土</strong><small>暖橙配色 · 圆润柔和</small></span></label>
+<label class="style-card comic"><input type="radio" name="style" value="ink"><svg viewBox="0 0 120 108" aria-hidden="true"><use href="#style-sprite-shape"/></svg><span><strong>漫画</strong><small>深色描边 · 高对比</small></span></label>
+</div></fieldset>
 <div class="actions"><button class="primary" id="download" type="button" disabled>下载 PNG</button><button id="clear" type="button" disabled>清除照片</button></div>
 <p class="meta">这是 2D 本机卡通效果。不会生成可动的 3D Sprite。</p>
 </section>
