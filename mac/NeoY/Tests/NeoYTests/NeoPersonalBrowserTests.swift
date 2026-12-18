@@ -235,6 +235,19 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(try request("/sprite-studio/style.css", owner + ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: style"]).contains(" 200 "))
         XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 200 "))
         XCTAssertTrue(try request("/sprite-studio/cartoon.mjs", owner + scriptHeaders).contains(" 200 "))
+        for path in ["/sprite-studio/chibi.mjs", "/sprite-studio/chibi-sample.mjs"] {
+            XCTAssertTrue(try request(path, scriptHeaders).contains(" 401 "))
+            XCTAssertTrue(try request(path, owner + scriptHeaders).contains(" 200 "))
+        }
+        let face = "/sprite-studio/api/face-fit"
+        let faceHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
+                           "X-Neo-Sprite-Processing: face-fit-v1", "Content-Type: image/png"]
+        XCTAssertTrue(studio.contains("https://my.neo.qili2.com/sprite-studio/api/face-fit"))
+        XCTAssertTrue(try request(face, owner).contains(" 405 "))
+        XCTAssertTrue(try request(face, faceHeaders, body:"fake-png").contains(" 401 "))
+        XCTAssertTrue(try request(face, owner + cutoutHeaders, body:"fake-png").contains(" 403 "))
+        XCTAssertTrue(try request(face, owner + faceHeaders, body:"fake-png").contains(" 400 "))
+        XCTAssertTrue(try request(face+"?unexpected=1", owner+faceHeaders, body:"fake").contains(" 404 "))
         XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders + ["Service-Worker: script"]).contains(" 403 "))
         XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Dest: script"]).contains(" 403 "))
         XCTAssertTrue(try request("/sprite-studio/%73tudio.mjs", owner + scriptHeaders).contains(" 404 "))
@@ -307,9 +320,9 @@ final class NeoPersonalBrowserTests: XCTestCase {
     @MainActor
     func testSpriteStudioWithAuthenticatedChrome() async throws {
         let env = ProcessInfo.processInfo.environment
-        guard let qa = env["NEO_SPRITE_STUDIO_QA"]
-                ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA"] else {
-            throw XCTSkip("Optional Chromium synthetic-camera fixture")
+        guard let qa = env["NEO_SPRITE_STUDIO_QA"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA"],
+              let camera = env["NEO_SPRITE_STUDIO_QA_CAMERA"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA_CAMERA"] else {
+            throw XCTSkip("Optional Chromium fixture with a synthetic Y4M face")
         }
         let (root, otp) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -324,16 +337,21 @@ final class NeoPersonalBrowserTests: XCTestCase {
         defer { server.stop() }
         for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(server.isRunning)
-        let runner = Process(), output = Pipe()
-        runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-        runner.arguments = [qa, String(port)]
-        runner.standardOutput = output
-        runner.standardError = output
-        try runner.run()
-        let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        runner.waitUntilExit()
-        XCTAssertEqual(runner.terminationStatus, 0, report)
-        XCTAssertTrue(report.contains("PASS: Chromium signed in, refused mic, captured fake video frames"), report)
+        // The fit step builds the typed scene on the main actor, so do not
+        // block that actor while waiting for the authenticated browser.
+        let (status, report) = try await Task.detached {
+            let runner = Process(), output = Pipe()
+            runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+            runner.arguments = [qa, String(port), camera]
+            runner.standardOutput = output
+            runner.standardError = output
+            try runner.run()
+            let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            runner.waitUntilExit()
+            return (runner.terminationStatus, report)
+        }.value
+        XCTAssertEqual(status, 0, report)
+        XCTAssertTrue(report.contains("PASS: authenticated Chromium, synthetic camera, native Vision, and rotating 3D"), report)
         print(report)
     }
 

@@ -11,7 +11,20 @@ enum ToolCallAudit { enum Status { case started, succeeded, warning, failed, den
 struct RenderSpriteChibi {
     @MainActor
     static func main() throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--fit-png" {
+            let input = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
+            let profile = try NeoSpriteFaceFitter.shared.fit(input)
+            let data = try NeoSpriteChibiWire.data(profile)
+            try FileHandle.standardOutput.write(contentsOf: data)
+            return
+        }
         guard CommandLine.arguments.count == 2 else { throw Failure.arguments }
+        if CommandLine.arguments[1] == "--sample-module" {
+            let json = try NeoSpriteChibiWire.data(.standard)
+            print("// Generated from the native chibi rig. Regenerate with --sample-module.")
+            print("export default " + String(decoding: json, as: UTF8.self) + ";")
+            return
+        }
         let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         _ = NSApplication.shared

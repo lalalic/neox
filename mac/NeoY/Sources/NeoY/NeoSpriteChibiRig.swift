@@ -32,7 +32,8 @@ struct NeoSpriteChibiRig {
         for eye in eyes { eye.scale.y = closed ? 0.08 : 1 }
     }
 
-    static func install(character: SCNNode, head: SCNNode, glow: SCNMaterial) -> Self {
+    static func install(character: SCNNode, head: SCNNode, glow: SCNMaterial,
+                        profile: NeoSpriteChibiProfile = .standard) -> Self {
         func color(_ hex: UInt32, roughness: CGFloat = 0.73) -> SCNMaterial {
             let material = SCNMaterial()
             material.lightingModel = .physicallyBased
@@ -88,6 +89,7 @@ struct NeoSpriteChibiRig {
         // Bring the head up into the Q-style silhouette. Negative Z is the back;
         // the hair and jacket fully wrap around to that side.
         head.position = SCNVector3(0, 0.43, 0)
+        head.scale.x = profile.headWidth
         character.addChildNode(head)
         piece("ChibiNeck", SCNVector3(0.15, 0.18, 0.14), SCNVector3(0, -0.21, -0.015), skin, in: character)
         piece("ChibiTorso", SCNVector3(0.34, 0.42, 0.245), SCNVector3(0, -0.43, -0.015), jacket, in: character)
@@ -121,7 +123,7 @@ struct NeoSpriteChibiRig {
         }
 
         piece("ChibiFace", SCNVector3(0.559, 0.510, 0.464), SCNVector3(0, -0.016, 0.007), skin, in: head)
-        piece("ChibiChin", SCNVector3(0.379, 0.282, 0.322), SCNVector3(0, -0.194, 0.100), skin, in: head)
+        piece("ChibiChin", SCNVector3(0.379 * profile.lowerFace, 0.282, 0.322), SCNVector3(0, -0.194, 0.100), skin, in: head)
         piece("ChibiHairCap", SCNVector3(0.566, 0.426, 0.454), SCNVector3(0, 0.109, -0.080), hair, in: head)
         piece("ChibiHairBack", SCNVector3(0.522, 0.353, 0.350), SCNVector3(0, -0.003, -0.186), hair, in: head)
 
@@ -146,11 +148,12 @@ struct NeoSpriteChibiRig {
             piece("ChibiSideHair" + suffix, SCNVector3(0.085, 0.145, 0.138),
                   SCNVector3(side * 0.502, 0.129, 0.042), hair, in: head)
             let brow = piece("ChibiBrow" + suffix, SCNVector3(0.102, 0.029, 0.029),
-                             SCNVector3(side * 0.207, 0.138, 0.404), hair, in: head)
+                             SCNVector3(side * 0.207 * profile.eyeSpacing, 0.138, 0.404), hair, in: head)
             brow.eulerAngles.z = side * -0.10
 
-            let eye = joint("ChibiEye" + suffix, at: SCNVector3(side * 0.203, 0.006, 0.416), in: head)
+            let eye = joint("ChibiEye" + suffix, at: SCNVector3(side * 0.203 * profile.eyeSpacing, 0.006, 0.416), in: head)
             eye.eulerAngles.y = side * 0.20
+            eye.scale.x = profile.eyeSize
             piece("ChibiEyeRim", SCNVector3(0.116, 0.104, 0.030), SCNVector3Zero, ink, in: eye)
             piece("ChibiEyeWhite", SCNVector3(0.104, 0.093, 0.030), SCNVector3(0, 0, 0.012), eyeWhite, in: eye)
             piece("ChibiIris", SCNVector3(0.061, 0.071, 0.021), SCNVector3(-side * 0.012, 0.001, 0.041), iris, in: eye)
@@ -160,13 +163,13 @@ struct NeoSpriteChibiRig {
                   SCNVector3(side * 0.304, -0.118, 0.374), blush, in: head).eulerAngles.y = side * 0.53
             eyes.append(eye)
         }
-        piece("ChibiNose", SCNVector3(0.068, 0.056, 0.097),
+        piece("ChibiNose", SCNVector3(0.068 * profile.noseWidth, 0.056, 0.097),
               SCNVector3(0, -0.093, 0.459), skin, in: head)
 
         let mouth = joint("ChibiMouth", at: SCNVector3(0, -0.229, 0.411), in: head)
-        piece("ChibiLips", SCNVector3(0.123, 0.080, 0.027), SCNVector3Zero, lip, in: mouth)
-        piece("ChibiMouthCavity", SCNVector3(0.102, 0.065, 0.020), SCNVector3(0, 0, 0.016), mouthColor, in: mouth)
-        piece("ChibiTongue", SCNVector3(0.052, 0.022, 0.015), SCNVector3(0, -0.027, 0.032), tongue, in: mouth)
+        piece("ChibiLips", SCNVector3(0.123 * profile.mouthWidth, 0.080, 0.027), SCNVector3Zero, lip, in: mouth)
+        piece("ChibiMouthCavity", SCNVector3(0.102 * profile.mouthWidth, 0.065, 0.020), SCNVector3(0, 0, 0.016), mouthColor, in: mouth)
+        piece("ChibiTongue", SCNVector3(0.052 * profile.mouthWidth, 0.022, 0.015), SCNVector3(0, -0.027, 0.032), tongue, in: mouth)
         let rig = Self(arms: arms, legs: legs, eyes: eyes, mouth: mouth)
         rig.setMouthShape(.rest)
         return rig

@@ -497,8 +497,9 @@ public final class MCPServer {
                 let expected=Int(value ?? "0") ?? -1
                 guard expected>=0 && expected<=48*1024*1024 else {connection.cancel();return}
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
-                   target.split(separator: "?", maxSplits: 1).first == NeoSpriteStudioWeb.cutout[...],
-                   expected > NeoSpriteForeground.maxBytes {
+                   let path = target.split(separator: "?", maxSplits: 1).first,
+                   NeoSpriteStudioWeb.processesStill(String(path)),
+                   expected > NeoSpriteStill.maxBytes {
                     self.sendHTTP(connection: connection, status: 413, body: nil,
                                   extraHeaders: ["Cache-Control": "no-store"])
                     return
@@ -673,15 +674,17 @@ public final class MCPServer {
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
         if personalHost && NeoSpriteStudioWeb.owns(path) {
-            if path == NeoSpriteStudioWeb.cutout {
-                if let failure = NeoSpriteStudioWeb.cutoutRejection(method: method, target: requestTarget,
+            if NeoSpriteStudioWeb.processesStill(path) {
+                if let failure = NeoSpriteStudioWeb.stillRejection(method: method, target: requestTarget,
                     headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
                         personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
                     }) {
                     sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
                 } else if let body {
                     let task = Task.detached(priority: .userInitiated) {
-                        let result = NeoSpriteStudioWeb.removeBackground(body)
+                        let result = path == NeoSpriteStudioWeb.faceFit
+                            ? await NeoSpriteStudioWeb.fitFace(body)
+                            : NeoSpriteStudioWeb.removeBackground(body)
                         self.sendHTTP(connection: connection, status: result.status, body: result.body,
                                       contentType: result.contentType, extraHeaders: result.headers)
                         UnifiedGatewayInFlight.shared.clear(for: connection)
