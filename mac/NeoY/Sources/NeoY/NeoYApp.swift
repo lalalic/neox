@@ -401,6 +401,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if prompt.externalClient {
             alert.messageText = "External MCP client requests access"
             alert.informativeText = "Client: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare the code in your AI chat. Allow only a trusted, private client. This authorizes enabled remote MCP tools and a renewable credential (30 days of inactivity). Deny unexpected requests."
+        } else if prompt.id.hasPrefix("personal-code-") {
+            alert.messageText = "Allow Neo Mobile to get browser sign-in codes?"
+            alert.informativeText = "Verification code: \(prompt.verificationCode)\nAllow only if it matches the confirmation number shown on your iPhone. This adds sign-in code access to the existing connection without pairing again."
         } else {
             alert.messageText = "Neo Mobile wants to pair"
             alert.informativeText = "Device: \(prompt.deviceID)\nVerification code: \(prompt.verificationCode)\nCompare this code with the one shown on your iPhone before allowing."

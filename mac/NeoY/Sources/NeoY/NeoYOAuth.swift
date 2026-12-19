@@ -67,6 +67,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         var renewUntil: TimeInterval? = nil
         var grantID: String? = nil
         var ownerMobileDeviceID: UUID? = nil
+        var personalCodeDeviceID: UUID? = nil
     }
 
     private struct RegisteredClient: Codable {
@@ -113,6 +114,14 @@ final class NeoYOAuthService: @unchecked Sendable {
     private var setupAuthorizations: [String: SetupAuthorization] = [:]
     private var codes: [String: PendingCode] = [:]
     private var mobilePairings: [String: MobilePairing] = [:]
+    private struct CodeApproval {
+        let id: String, family: String, client: String, code: String
+        let device: UUID
+        let audience: String?
+        let expiresAt: TimeInterval
+        var denied = false
+    }
+    private var codeApproval: CodeApproval?
     private var mobilePairingThrottle: [String: Date] = [:]
     private var access: [String: StoredToken] = [:]
     private var refresh: [String: StoredToken] = [:]
@@ -279,17 +288,99 @@ final class NeoYOAuthService: @unchecked Sendable {
 
     // Unlike ordinary Mobile reads, issuing a Personal browser code requires
     // provenance from the Mac-approved pairing voucher, not a claimed client name.
-    func permitsPersonalCode(_ bearer: String?, deviceID: UUID) -> Bool {
+    func permitsPersonalCode(_ bearer: String?, deviceID: UUID, signInOnly: Bool = false) -> Bool {
         guard let bearer, !bearer.isEmpty else { return false }
         let now = Date().timeIntervalSince1970
         return lock.withLock {
             sweepLocked(now: now)
             guard let current = access[Self.sha256(bearer)], current.expiresAt > now,
-                  current.ownerMobileDeviceID == deviceID, clientAllowedLocked(current.clientID),
+                  (current.ownerMobileDeviceID == deviceID || (signInOnly && current.personalCodeDeviceID == deviceID)),
+                  clientAllowedLocked(current.clientID),
                   let family = current.grantID else { return false }
             return refresh.values.contains {
                 $0.clientID == current.clientID && $0.grantID == family &&
-                $0.audience == current.audience && $0.ownerMobileDeviceID == deviceID && $0.expiresAt > now
+                $0.audience == current.audience && ($0.ownerMobileDeviceID == deviceID ||
+                    (signInOnly && $0.personalCodeDeviceID == deviceID)) && $0.expiresAt > now
+            }
+        }
+    }
+
+    // Reuse the native approval window, without minting or exchanging a
+    // pairing voucher. Explicit consent applies only to this exact live family.
+    func requestPersonalCodeApproval(_ bearer: String?, deviceID: UUID) -> NeoYOAuthHTTPResponse {
+        let headers = ["Cache-Control": "no-store"]
+        guard let bearer, !bearer.isEmpty, let approval = mobilePairingApproval else {
+            return json(status: 403, ["error":"approval_unavailable"], headers: headers)
+        }
+        let now = Date().timeIntervalSince1970
+        let result: (CodeApproval, Bool)? = lock.withLock {
+            sweepLocked(now: now)
+            guard let token = access[Self.sha256(bearer)], token.expiresAt > now,
+                  let family = token.grantID, clientAllowedLocked(token.clientID),
+                  let client = clients[token.clientID], client.clientName.hasPrefix(mobileClientPrefix),
+                  UUID(uuidString: String(client.clientName.dropFirst(mobileClientPrefix.count))) == deviceID,
+                  client.redirectUris == [mobileCallback],
+                  refresh.values.contains(where: { $0.clientID == token.clientID && $0.grantID == family &&
+                    $0.audience == token.audience && $0.expiresAt > now }) else { return nil }
+            if let active = codeApproval, active.expiresAt > now {
+                guard active.family == family, active.client == token.clientID,
+                      active.device == deviceID, active.audience == token.audience else { return nil }
+                return (active, false)
+            }
+            let challenge = CodeApproval(id: "personal-code-" + UUID().uuidString, family: family,
+                client: token.clientID, code: String(format: "%06d", Int.random(in: 0...999999)),
+                device: deviceID, audience: token.audience, expiresAt: now + 90)
+            codeApproval = challenge
+            return (challenge, true)
+        }
+        guard let (challenge, created) = result else {
+            return json(status: 403, ["error":"approval_unavailable"], headers: headers)
+        }
+        if challenge.denied {
+            return json(status: 200, ["status":"denied"], headers: headers)
+        }
+        if created {
+            Task { @MainActor in
+                approval(challenge.id, challenge.device.uuidString, challenge.code) { [weak self] allowed in
+                    self?.finishPersonalCodeApproval(id: challenge.id, allowed: allowed)
+                }
+            }
+        }
+        return json(status: 202, ["status":"approval_required","verificationCode":challenge.code], headers: headers)
+    }
+
+    private func finishPersonalCodeApproval(id: String, allowed: Bool) {
+        lock.withLock {
+            let now = Date().timeIntervalSince1970
+            guard var approval = codeApproval, approval.id == id, !approval.denied,
+                  approval.expiresAt > now else { return }
+            func matches(_ item: StoredToken) -> Bool {
+                item.clientID == approval.client && item.grantID == approval.family &&
+                    item.audience == approval.audience && item.expiresAt > now
+            }
+            guard allowed, clientAllowedLocked(approval.client), refresh.values.contains(where: matches) else {
+                approval.denied = true
+                codeApproval = approval
+                return
+            }
+            let oldAccess = access, oldRefresh = refresh
+            access = access.mapValues { item in
+                var token = item
+                if matches(token) { token.personalCodeDeviceID = approval.device }
+                return token
+            }
+            refresh = refresh.mapValues { item in
+                var token = item
+                if matches(token) { token.personalCodeDeviceID = approval.device }
+                return token
+            }
+            if saveStoreLocked() {
+                codeApproval = nil
+            } else {
+                access = oldAccess
+                refresh = oldRefresh
+                approval.denied = true
+                codeApproval = approval
             }
         }
     }
@@ -758,7 +849,7 @@ final class NeoYOAuthService: @unchecked Sendable {
                     return oauthError(status:400,code:"invalid_grant",description:"unknown or expired refresh token")
                 }
                 refresh.removeValue(forKey:digest)
-                return issueTokensLocked(clientID:record.clientID,audience:record.audience,grantID:record.grantID,ownerMobileDeviceID:record.ownerMobileDeviceID)
+                return issueTokensLocked(clientID:record.clientID,audience:record.audience,grantID:record.grantID,ownerMobileDeviceID:record.ownerMobileDeviceID, personalCodeDeviceID:record.personalCodeDeviceID)
             }
 
         default:
@@ -942,7 +1033,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
     }
 
-    private func issueTokensLocked(clientID: String, audience: String?, grantID:String?=nil, ownerMobileDeviceID: UUID? = nil) -> NeoYOAuthHTTPResponse {
+    private func issueTokensLocked(clientID: String, audience: String?, grantID:String?=nil, ownerMobileDeviceID: UUID? = nil, personalCodeDeviceID: UUID? = nil) -> NeoYOAuthHTTPResponse {
         let family=grantID ?? UUID().uuidString
         let now = Date().timeIntervalSince1970
         let accessToken = Self.randomToken(bytes: 32)
@@ -950,8 +1041,8 @@ final class NeoYOAuthService: @unchecked Sendable {
         let interactive = clients[clientID]?.clientName == "Z.ai interactive"
         let renewUntil = interactive ? now + interactiveSessionTTL : nil
         let accessRecord = StoredToken(digest: Self.sha256(accessToken), clientID: clientID,
-                                       audience: audience, expiresAt: now + accessTTL, renewUntil: renewUntil,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID)
-        let refreshRecord = StoredToken(digest: Self.sha256(refreshToken), clientID: clientID, audience: audience, expiresAt: now + refreshTTL,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID)
+                                       audience: audience, expiresAt: now + accessTTL, renewUntil: renewUntil,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID, personalCodeDeviceID:personalCodeDeviceID)
+        let refreshRecord = StoredToken(digest: Self.sha256(refreshToken), clientID: clientID, audience: audience, expiresAt: now + refreshTTL,grantID:family,ownerMobileDeviceID:ownerMobileDeviceID, personalCodeDeviceID:personalCodeDeviceID)
         sweepLocked(now: now)
         access[accessRecord.digest] = accessRecord
         if !interactive { refresh[refreshRecord.digest] = refreshRecord }
@@ -1035,15 +1126,17 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
     }
 
-    private func saveStoreLocked() {
+    @discardableResult
+    private func saveStoreLocked() -> Bool {
         let file = StoreFile(clientID: clientID, tokenEpoch: tokenEpoch, access: Array(access.values),
                              refresh: Array(refresh.values), migratedGatewayEpoch: migratedGatewayEpoch,
                              clients: Array(clients.values), gatewayMigrationVersion: gatewayMigrationVersion)
-        guard let data = try? JSONEncoder().encode(file) else { return }
+        guard let data = try? JSONEncoder().encode(file) else { return false }
         let dir = stateURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? data.write(to: stateURL, options: .atomic)
+        do { try data.write(to: stateURL, options: .atomic) } catch { return false }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+        return true
     }
 
     private func importGatewayStoreIfNeeded(from url: URL) {

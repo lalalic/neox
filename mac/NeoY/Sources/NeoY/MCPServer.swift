@@ -1255,11 +1255,20 @@ public final class MCPServer {
                   let body, body.count <= 256,
                   let object = try? JSONSerialization.jsonObject(with: body) as? [String: String],
                   let rawID = path == "/mobile/actions/get-code"
-                    ? (object.isEmpty ? headers["x-neo-mobile-device"] : nil)
+                    ? (object.isEmpty || object == ["bindExisting":"true"] ? headers["x-neo-mobile-device"] : nil)
                     : (object.count == 1 ? object["deviceId"] : nil),
-                  let deviceID = UUID(uuidString: rawID),
-                  _snapshotOAuthService?.permitsPersonalCode(bearerToken, deviceID: deviceID) == true else {
+                  let deviceID = UUID(uuidString: rawID), let oauth = _snapshotOAuthService else {
                 sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                return
+            }
+            if !oauth.permitsPersonalCode(bearerToken, deviceID: deviceID, signInOnly: true) {
+                guard path == "/mobile/actions/get-code", object == ["bindExisting":"true"] else {
+                    sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
+                    return
+                }
+                let result = oauth.requestPersonalCodeApproval(bearerToken, deviceID: deviceID)
+                sendHTTP(connection: connection, status: result.status, body: result.body,
+                         contentType: result.contentType, extraHeaders: noStore)
                 return
             }
             guard let ticket = personalBrowser.mintLocalCode(mobile: true) else {

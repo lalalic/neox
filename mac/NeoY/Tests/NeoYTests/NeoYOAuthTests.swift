@@ -307,6 +307,27 @@ final class NeoYOAuthTests: XCTestCase {
         let legacyTokens = try exchange(legacyApproval, client: clientID)
         XCTAssertFalse(service.permitsPersonalCode(legacyTokens["access_token"] as? String, deviceID: device),
                        "A client name and ordinary operator OAuth grant do not prove device pairing.")
+        let legacyAccess = try XCTUnwrap(legacyTokens["access_token"] as? String)
+        let legacyRefresh = try XCTUnwrap(legacyTokens["refresh_token"] as? String)
+        XCTAssertEqual(service.requestPersonalCodeApproval(secret, deviceID: device).status, 403)
+        XCTAssertEqual(service.requestPersonalCodeApproval(legacyAccess, deviceID: UUID()).status, 403)
+        let upgrade = service.requestPersonalCodeApproval(legacyAccess, deviceID: device)
+        XCTAssertEqual(upgrade.status, 202)
+        XCTAssertFalse(service.permitsPersonalCode(legacyAccess, deviceID: device, signInOnly: true),
+                       "The requested upgrade is not authorization before Mac consent")
+        let upgradeBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(upgrade.body)) as? [String:String])
+        XCTAssertEqual(upgradeBody["verificationCode"]?.count, 6)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(service.permitsPersonalCode(legacyAccess, deviceID: device, signInOnly: true))
+        XCTAssertFalse(service.permitsPersonalCode(legacyAccess, deviceID: device),
+                       "Code-only approval must not grant native Dots gateway access")
+        let legacyRotation = try XCTUnwrap(service.handle(method:"POST", path:"/token", requestTarget:"/token",
+            headers:headers, body:Data("grant_type=refresh_token&client_id=\(clientID)&refresh_token=\(legacyRefresh)".utf8)))
+        let legacyRotated = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(legacyRotation.body)) as? [String:Any])
+        let legacyUpdated = try XCTUnwrap(legacyRotated["access_token"] as? String)
+        XCTAssertTrue(service.permitsPersonalCode(legacyUpdated, deviceID: device, signInOnly: true))
+        XCTAssertFalse(service.permitsPersonalCode(legacyUpdated, deviceID: UUID(), signInOnly: true))
+
 
         let replay = service.handle(method: "POST", path: "/authorize", requestTarget: "/authorize",
             headers: headers, body: Data("rid=\(rid)&token=\(voucher)".utf8))

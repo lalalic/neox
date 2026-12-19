@@ -297,6 +297,12 @@ final class NeoPersonalBrowserTests: XCTestCase {
             .contains("retry=1"))
         let actionHeaders = pairedHeaders + ["X-Neo-Mobile-Device: "+deviceID]
         XCTAssertTrue(try request("/mobile/actions/get-code", phoneHeaders,body:"{}").contains(" 403 "))
+        let optIn = #"{"bindExisting":"true"}"#
+        XCTAssertTrue(try request("/mobile/actions/get-code",
+            phoneHeaders + ["X-Neo-Mobile-Device: "+deviceID], body:optIn).contains(" 403 "))
+        XCTAssertTrue(try request("/mobile/actions/get-code",
+            actionHeaders + ["Origin: https://my.neo.qili2.com"], body:optIn).contains(" 403 "))
+
         XCTAssertTrue(try request("/mobile/actions/dots-agents", phoneHeaders).contains(" 403 "))
         XCTAssertTrue(try request("/mobile/actions/dots-thread", phoneHeaders,body:"{}").contains(" 403 "))
         clock.t += 4

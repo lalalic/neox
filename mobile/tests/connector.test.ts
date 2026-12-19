@@ -144,3 +144,12 @@ test('personal sign-in is available only with a ready native connector', () => {
   assert.match(readFileSync('src/connector/actions.ts', 'utf8'), /title:'Get A Sign-In Code'/);
   assert.match(screen, /connectorPersonalSignInCodeValue/);
 });
+
+test('sign-in permission uses the existing connection and shows a comparison number, never a pairing credential',()=>{
+  const hook=readFileSync('src/connector/usePersonalCode.ts','utf8');
+  assert.match(hook,/bindExisting:'true'/);
+  assert.match(hook,/approval_required/);
+  assert.match(hook,/Confirm on Mac: /);
+  assert.match(hook,/Confirmation expired/);
+  assert.doesNotMatch(hook,/Pair again|reauthorizePersonalCode|refreshToken|accessToken/);
+});
