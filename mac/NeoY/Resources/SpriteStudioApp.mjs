@@ -3,7 +3,7 @@ const video=id('video'),reference=id('reference'),ctx=reference.getContext('2d')
 const mime=/^image\/(jpeg|png|webp|avif|heic|heif)$/i;
 const responsePattern=/^resp_dots_[0-9a-f]{48}$/, artifactPattern=/^spv_[0-9a-f]{48}$/, digestPattern=/^[0-9a-f]{64}$/;
 const maxPNGBase64=6990508,deadlineMs=10*60*1000+12000;
-let stream=null,photo=false,revision=0,cameraRevision=0,job=null,result=null,previewURL=null,approved=false,approving=false;
+let stream=null,photo=false,revision=0,cameraRevision=0,job=null,result=null,previewURL=null,approved=false,approving=false,retryKey=null;
 const status=message=>{id('status').textContent=message;};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function controls(){
@@ -30,14 +30,15 @@ function clearResult(){
  previewURL=null;result=null;approved=false;concept.removeAttribute('src');concept.hidden=true;
  id('preview-empty').hidden=false;id('preview-kind').textContent='2D 设定图';
 }
-function args(action,data,signal,keepalive=false){
+function args(action,data,signal,keepalive=false,requestKey=null){
  return {method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',keepalive,signal,
   body:action==='generate'?data:JSON.stringify(data),
-  headers:{'Content-Type':action==='generate'?'image/png':'application/json','X-Neo-Sprite-Processing':'openai-concept-'+action+'-v1'}};
+  headers:{'Content-Type':action==='generate'?'image/png':'application/json','X-Neo-Sprite-Processing':'openai-concept-'+action+'-v1',
+   ...(requestKey?{'X-Neo-Studio-Request':requestKey}:{})}};
 }
 const apiPath=action=>'./api/concepts'+(action==='generate'?'':'/'+action);
-async function call(action,data,signal){
- const r=await fetch(apiPath(action),args(action,data,signal));
+async function call(action,data,signal,requestKey=null){
+ const r=await fetch(apiPath(action),args(action,data,signal,false,requestKey));
  if(!r.ok)throw Object.assign(Error('Studio request failed'),{status:r.status});
  return r.json();
 }
@@ -48,10 +49,10 @@ function cancelJob(leave=false){
   void fetch(apiPath('cancel'),args('cancel',{responseId:prior.id},undefined,leave)).catch(()=>{});
 }
 function clearPhoto(leave=false){
- revision++;photo=false;cancelJob(leave);stopCamera();ctx.clearRect(0,0,480,480);clearResult();controls();
+ revision++;photo=false;retryKey=null;cancelJob(leave);stopCamera();ctx.clearRect(0,0,480,480);clearResult();controls();
 }
 function finish(message){
- photo=true;cancelJob();stopCamera();clearResult();controls();status(message);
+ photo=true;retryKey=null;cancelJob();stopCamera();clearResult();controls();status(message);
 }
 async function startCamera(){
  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){status('这里无法打开摄像头，请选择一张照片。');return;}
@@ -99,12 +100,13 @@ function problem(e){
 async function generate(){
  if(!photo||stream||job||approving)return;
  approved=false;clearResult();
- const state={ctrl:new AbortController(),revision,id:null};job=state;controls();
+ const state={ctrl:new AbortController(),revision,id:null,key:retryKey??crypto.randomUUID()};
+ retryKey=state.key;job=state;controls();
  status('正在提交照片…');
  try{
   const still=await new Promise(resolve=>reference.toBlob(resolve,'image/png'));
   if(!still||job!==state)return;
-  const receipt=await call('generate',still,state.ctrl.signal);
+  const receipt=await call('generate',still,state.ctrl.signal,state.key);
   if(!responsePattern.test(receipt.id))throw Error('Invalid response receipt');
   // If the user cleared during submission, use the receipt only to cancel.
   if(job!==state){void fetch(apiPath('cancel'),args('cancel',{responseId:receipt.id})).catch(()=>{});return;}
@@ -113,13 +115,13 @@ async function generate(){
    await pause(1500);if(job!==state)return;
    const data=await call('status',{responseId:state.id},state.ctrl.signal);
    if(job!==state)return;
-   if(data.status==='completed'){await render(data,state);return;}
-   if(['failed','cancelled','requires_action'].includes(data.status)){
-    status('这次没能完成出图。照片还在这里，可以重试。');return;
+   if(data.status==='completed'){await render(data,state);if(job===state)retryKey=null;return;}
+   if(['failed','cancelled','requires_action','incomplete'].includes(data.status)){
+    retryKey=null;status('这次没能完成出图。照片还在这里，可以重试。');return;
    }
    if(data.status==='in_progress')status('neo/dots 正在处理 Q 版任务…');
   }
-  if(job===state){cancelJob();status('出图超时。照片还在这里，可以重试。');}
+  if(job===state){retryKey=null;cancelJob();status('出图超时。照片还在这里，可以重试。');}
  }catch(e){if(job===state&&!state.ctrl.signal.aborted)status(problem(e));}
  finally{if(job===state){job=null;controls();}else if(!job)controls();}
 }

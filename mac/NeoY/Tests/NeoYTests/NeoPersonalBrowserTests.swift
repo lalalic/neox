@@ -357,11 +357,13 @@ final class NeoPersonalBrowserTests: XCTestCase {
         func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }
         guard let qa = fixtureSetting("NEO_SPRITE_STUDIO_QA"),
               let camera = fixtureSetting("NEO_SPRITE_STUDIO_QA_CAMERA"),
-              let dots = fixtureSetting("NEO_SPRITE_STUDIO_QA_DOTS"),
+              let dots = fixtureSetting("NEO_DOTS_RUST_NATIVE"),
+              let importer = fixtureSetting("NEO_DOTS_RUST_STORE"),
               let hosted = fixtureSetting("NEO_SPRITE_STUDIO_QA_OPENAI_PNG") else {
-            throw XCTSkip("Optional authenticated Chromium, Dots, and synthetic concept fixture")
+            throw XCTSkip("Optional authenticated Chromium, native Dots, and synthetic concept fixture")
         }
-        let handoff = fixtureSetting("NEO_SPRITE_STUDIO_QA_HANDOFF")
+        let handoff = fixtureSetting("NEO_SPRITE_STUDIO_QA_HANDOFF") ?? ""
+        let upload = fixtureSetting("NEO_SPRITE_STUDIO_QA_UPLOAD") ?? ""
         let (root, otp) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
@@ -382,8 +384,10 @@ final class NeoPersonalBrowserTests: XCTestCase {
         let (status, report) = try await Task.detached {
             let runner = Process(), output = Pipe()
             runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-            runner.arguments = [qa, String(port), camera, String(port + 1), dots, bridgeFile.path, hosted] +
-                (handoff.map { [$0] } ?? [])
+            runner.arguments = [qa, String(port), camera, String(port + 1), dots, bridgeFile.path, hosted, handoff, upload]
+            var runnerEnvironment = env
+            runnerEnvironment["NEO_DOTS_RUST_STORE"] = importer
+            runner.environment = runnerEnvironment
             runner.standardOutput = output
             runner.standardError = output
             try runner.run()

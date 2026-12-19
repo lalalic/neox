@@ -20,11 +20,11 @@ Studio still uses its original concept integration.
 Studio's signed-in backend receives only the selected photo after Generate,
 normalizes it, and creates a private workspace on Neo Master. It assigns
 the source and output paths; the browser never needs a filesystem path.
-The backend is the client of the existing **machine-authenticated**
-`POST /neo-model/v1/responses`. Do not give its Master bearer to the browser;
-the browser's owner cookie cannot authorize the machine endpoint. Use an
-existing supported native/server caller and verify it before release. This is
-not permission to create or extract a credential.
+The native backend invokes the existing standard `POST /neo-model/v1/responses`
+handler through the same exact-path Responses dispatcher and the authenticated
+private loopback bridge. It does not replay the browser cookie or fetch a
+Master bearer. Direct HTTP callers still pass the existing machine-auth gate;
+the signed-in Studio page never receives those credentials or a machine route.
 
 Send the usual `Idempotency-Key` header for this Generate action. The body has
 no tools, upload fields, Studio job type, or custom model alias:

@@ -9,14 +9,16 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import {createHash,createPublicKey} from 'node:crypto';
+import {createHash,createPublicKey,randomBytes} from 'node:crypto';
 
 const nativePort=Number(process.argv[2]), camera=process.argv[3], adapterPort=Number(process.argv[4]);
 const dots=process.argv[5], centralKeyFile=process.argv[6], syntheticConcept=process.argv[7],host='my.neo.qili2.com';
-const handoff=process.argv[8]??null;
+const handoff=process.argv[8]||null, fixtureUpload=process.argv[9]||null;
+const importer=process.env.NEO_DOTS_RUST_STORE;
 assert.ok(nativePort>0 && nativePort<65536 && adapterPort>0 && adapterPort<65536);
 assert.ok(camera?.endsWith('.y4m')&&fs.statSync(camera).isFile(),'synthetic Y4M input required');
-assert.ok(path.isAbsolute(dots)&&fs.statSync(path.join(dots,'server.mjs')).isFile(),'isolated Neos source required');
+assert.ok(path.isAbsolute(dots)&&fs.statSync(dots).isFile(),'isolated Neos service required');
+assert.ok(path.isAbsolute(importer??'')&&fs.statSync(importer).isFile(),'isolated Neos importer required');
 assert.ok(path.isAbsolute(centralKeyFile)&&fs.statSync(centralKeyFile).isFile(),'isolated gateway key required');
 assert.ok(path.isAbsolute(syntheticConcept)&&fs.statSync(syntheticConcept).isFile(),'fictional hosted PNG required');
 if(handoff){
@@ -40,17 +42,24 @@ async function freePort(){
  const probe=net.createServer().listen(0,'127.0.0.1');await once(probe,'listening');
  const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));return port;
 }
-function startNode(args){
- const proc=spawn(process.execPath,args,{detached:true,stdio:'ignore'});
- childProcesses.push(proc);return proc;
-}
 async function prepareDots(){
- const state=path.join(temp,'neos-state'),priv=path.join(temp,'neos-private');
- fs.mkdirSync(priv,{mode:0o700});
+ const state=path.join(temp,'neos-state');
+ fs.mkdirSync(state,{mode:0o700});
+ fs.mkdirSync(path.join(state,'uploads'),{mode:0o700});
+ const ledger=path.join(state,'fictional-ledger.json'), db=path.join(state,'neos.db');
+ fs.writeFileSync(ledger,JSON.stringify({version:2,seats:[]}),{mode:0o600});
+ const bridge=randomBytes(24).toString('hex');
+ fs.writeFileSync(path.join(state,'bridge.key'),bridge,{mode:0o600});
+ fs.writeFileSync(path.join(state,'owner.key'),randomBytes(24).toString('hex'),{mode:0o600});
+ execFileSync(importer,['import',ledger,db],{stdio:'ignore'});
  const backend=await freePort(),origin='http://127.0.0.1:'+backend;
- startNode([path.join(dots,'server.mjs'),state,String(backend)]);
+ const native=spawn(dots,[state,String(backend),String(adapterPort),centralKeyFile],{
+  detached:true,stdio:['ignore','ignore','pipe'],env:{...process.env,NEOS_ENABLE_LOCAL_STUDIO:'1'}
+ });
+ let nativeErrors='';
+ native.stderr.on('data',chunk=>{nativeErrors=(nativeErrors+chunk).slice(-1500)});
+ childProcesses.push(native);
  await until(async()=> (await fetch(origin+'/health')).ok,'Neos fixture server');
- const bridge=fs.readFileSync(path.join(state,'bridge.key'),'utf8');
  const privateCall=(route,body)=>fetch(origin+'/private/'+route,{method:'POST',
   headers:{Authorization:'Dot '+bridge,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const seeded=await privateCall('register',{requestId:'sprite-seed',workers:Array.from({length:5},(_,i)=>
@@ -70,10 +79,10 @@ async function prepareDots(){
   seatId:worker.seatId,runId:worker.runId,requestId:'studio-worker-'+(++sequence),...args}});
  const idle=await call('dot.ask-questions',{action:'api-poll'});
  assert.equal((await idle.json()).status,'api-idle');
- startNode([path.join(dots,'path-server.mjs'),priv,state,String(adapterPort),String(backend),centralKeyFile]);
+
  const route='http://127.0.0.1:'+adapterPort+'/dots/_machine/sprite-concepts';
  await until(async()=> (await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status===401,'private Studio bridge auth');
- return {call,state,owner};
+ return {call,state,owner,nativeErrors:()=>nativeErrors};
 }
 try{
  const fixture=await prepareDots();
@@ -133,28 +142,44 @@ try{
  assert.deepEqual(capture,{varied:true,released:true});
  const photoPosts=()=>seen.filter(([m,url])=>m==='POST'&&url==='/sprite-studio/api/concepts');
  assert.deepEqual(photoPosts(),[],'capture alone must not send media');
+ if(fixtureUpload){
+  const {root}=await cdp('DOM.getDocument',{depth:0});
+  const {nodeId}=await cdp('DOM.querySelector',{nodeId:root.nodeId,selector:'#upload'});
+  assert.ok(nodeId);
+  await cdp('DOM.setFileInputFiles',{nodeId,files:[fixtureUpload]});
+  await until(()=>js("document.querySelector('#status').textContent.includes('已选图')"),'browser file selection');
+  assert.deepEqual(photoPosts(),[],'file selection alone must not send media');
+ }
  // Capture the actual authenticated JSON before the page transforms it into
  // a blob URL. Fetching that blob later is deliberately disallowed by CSP.
  await js("window.fixtureConcept=null; const nativeFetch=window.fetch.bind(window); window.fetch=async (...args)=>{const res=await nativeFetch(...args); if(String(args[0]).endsWith('/concepts/status')&&res.ok){const data=await res.clone().json();if(data.status==='completed')window.fixtureConcept=data;}return res;}; true");
  await js("document.querySelector('#generate').click()");
- const queued=await until(()=>photoPosts().find(([,p,n])=>n===202),'owner-only concept receipt');
+ let queued;
+ try{queued=await until(()=>photoPosts().find(([,p,n])=>n===202),'owner-only concept receipt')}
+ catch(e){throw Error(e.message+' '+JSON.stringify({photo:photoPosts(),native:fixture.nativeErrors(),
+  browser:await js("document.querySelector('#status').textContent")}));}
  assert.deepEqual(queued,['POST','/sprite-studio/api/concepts',202]);
  assert.equal(await js("document.querySelector('#approve').disabled"),true,'receipt is not a concept');
  const {job}=await (await fixture.call('dot.ask-questions',{action:'api-poll'})).json();
  assert.match(job.responseId,/^resp_dots_[0-9a-f]{48}$/);
- const state=fs.realpathSync(fixture.state), source=job.photo.localPath, output=job.concept.outputLocalPath;
+ assert.ok(!Object.hasOwn(job,'photo')&&!Object.hasOwn(job,'concept'),'standard job, not legacy Studio envelope');
+ const state=fs.realpathSync(fixture.state), scope=job.referenceAuthorization;
+ const source=scope.sourcePath, output=scope.outputPath;
+ assert.equal(scope.responseId,job.responseId);
+ assert.equal(scope.action,'openai-concept-generate-v1');
+ assert.equal(scope.provider,'openai-imagegen');
  assert.equal(path.dirname(source),path.join(state,'sprite-photo-jobs'));
  assert.equal(path.dirname(output),path.join(state,'sprite-concept-work'));
  assert.equal(fs.statSync(source).mode&0o777,0o600);
- assert.equal(createHash('sha256').update(fs.readFileSync(source)).digest('hex'),job.photo.sha256);
- assert.equal(JSON.stringify(job.input).includes(source),false);
+ assert.equal(createHash('sha256').update(fs.readFileSync(source)).digest('hex'),scope.sha256);
+ assert.ok(job.input.includes(source)&&job.input.includes(output),'one ordinary absolute-path prompt');
  // This is the previously observed real hosted output, injected here in place
  // of a live native worker/image-tool call. No actual account seat is used.
  if(handoff){
   // Test-only handoff from this disposable Dots lease to a native Dot with an
   // actual OpenAI image tool. Never enabled in a production service.
   fs.writeFileSync(path.join(handoff,'fixture-request.json'),
-   JSON.stringify({source,output,sourceSHA256:job.photo.sha256,responseId:job.responseId}),{flag:'wx',mode:0o600});
+   JSON.stringify({source,output,sourceSHA256:scope.sha256,responseId:job.responseId}),{flag:'wx',mode:0o600});
   await until(()=>fs.existsSync(path.join(handoff,'fixture-ready')), 'native Dot hosted synthetic output',3600);
   expectedConcept=fs.readFileSync(output);
   expectedDigest=createHash('sha256').update(expectedConcept).digest('hex');
@@ -163,10 +188,12 @@ try{
   fs.chmodSync(output,0o600);
  }
  const finish=await fixture.call('dot.report',{api:{responseId:job.responseId,leaseId:job.leaseId,
-  kind:'completed',text:job.concept.completeText}});
- assert.equal(finish.status,200,await finish.text().catch(()=>''));assert.equal(fs.existsSync(source),false);
- assert.equal(fs.existsSync(output),false);
+  kind:'completed',text:JSON.stringify({output_path:output,mime_type:'image/png',
+   width:expectedConcept.readUInt32BE(16),height:expectedConcept.readUInt32BE(20),sha256:expectedDigest})}});
+ assert.equal(finish.status,200,await finish.text().catch(()=>''));
  await until(()=>js("!document.querySelector('#approve').disabled && !document.querySelector('#concept').hidden"),'approved-source candidate display');
+ assert.equal(fs.existsSync(source),false);
+ assert.equal(fs.existsSync(output),false);
  assert.equal(await js("document.querySelector('#concept').naturalWidth"),expectedConcept.readUInt32BE(16));
  assert.equal(await js("document.querySelector('#concept').naturalHeight"),expectedConcept.readUInt32BE(20));
  const got=await js("(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(window.fixtureConcept.previewPNG),c=>c.charCodeAt(0)))),b=>b.toString(16).padStart(2,'0')).join(''))()");
@@ -178,8 +205,7 @@ try{
  assert.equal(photoPosts().length,1);
  assert.equal(seen.some(([m,p])=>m==='POST'&&p==='/sprite-studio/api/face-fit'),false);
  const fixtureHistory=(await (await fixture.owner('state')).json()).seats[0].apiHistory??[];
- assert.equal(JSON.stringify(fixtureHistory).includes(source),false);
- assert.equal(JSON.stringify(fixtureHistory).includes(output),false);
+ assert.ok(fixtureHistory.some(row=>JSON.stringify(row).includes(source)),'owner-only API history records the ordinary prompt');
  await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:800,deviceScaleFactor:1,mobile:true});
  assert.equal(await js("document.documentElement.scrollWidth<=innerWidth"),true);
  await js("document.querySelector('#clear').click()");

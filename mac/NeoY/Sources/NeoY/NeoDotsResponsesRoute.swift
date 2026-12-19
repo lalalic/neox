@@ -20,4 +20,36 @@ enum NeoDotsResponsesRoute {
               body?.isEmpty != false else { return nil }
         return try? JSONSerialization.data(withJSONObject: ["action": method == "GET" ? "get" : "cancel", "id": String(id)])
     }
+
+    struct GatewayReply: Sendable {
+        let status: Int
+        let body: Data
+    }
+
+    // Shared standard Responses transport. External callers first pass the
+    // usual machine route gate. The native Studio caller constructs only its
+    // own signed-in selection's request, never arbitrary browser input.
+    static func proxy(_ command: Data, bridge: String, port: UInt16) async throws -> GatewayReply {
+        let url = URL(string: "http://127.0.0.1:\(port)/dots/_machine/responses")!
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        request.httpMethod = "POST"
+        request.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+        request.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = command
+        let (body, raw) = try await NeoPersonalUpstream.session.data(for: request)
+        guard let reply = raw as? HTTPURLResponse, body.count <= 65536,
+              reply.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
+        else { throw URLError(.badServerResponse) }
+        return GatewayReply(status: reply.statusCode, body: body)
+    }
+
+    static func request(
+        _ method: String, path: String, body: Data?, idempotencyKey: String? = nil,
+        bridge: String, port: UInt16
+    ) async throws -> GatewayReply {
+        guard let command = command(method: method, path: path, body: body, idempotencyKey: idempotencyKey)
+        else { throw URLError(.badURL) }
+        return try await proxy(command, bridge: bridge, port: port)
+    }
 }

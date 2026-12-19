@@ -3,7 +3,7 @@
 This candidate uses the existing owner-signed-in Sprite Studio for an actual
 2D concept first. It does not replace the desktop Sprite or start 3D generation.
 
-The proposed migration to one standard model prompt is described in
+The standard one-prompt integration is described in
 [Sprite Studio through the standard Neo/Dots Responses API](sprite-studio-responses-design.md).
 
 ## Studio workflow
@@ -13,9 +13,11 @@ The proposed migration to one standard model prompt is described in
 2. **生成 Q 版** explicitly sends that one 480×480 PNG to the approved OpenAI
    image generation workflow. Neo.app verifies the existing owner session,
    same-origin request, exact operation and size bound. It forwards only
-   that operation over the existing private Neos loopback adapter. The image is
-   staged on the host; the designated `neo/dots` worker receives only the
-   exact lease's scoped reference and private output path.
+   that operation over the existing private Neos loopback adapter. The selected
+   file is prepared before an ordinary `neo/dots` model request with one absolute-path
+   prompt is submitted through the shared Responses handler. The server attaches
+   a scoped owner-approved reference to the exact worker job, not to its prompt.
+   Retrying the same browser action reuses the standard response ID.
 3. The page polls the real request. The trusted response is a private
    2D concept, not an arbitrary file link or a model text promise. The browser
    checks the actual PNG against its SHA-256 before showing it.
@@ -31,9 +33,9 @@ left compatible, but neither is used for this 2D flow.
 
 ## Validation boundary
 
-The Studio integration test uses a real HTTPS NeoY and isolated Node Neos
-processes, fake-camera input and a known synthetic picture, with an actual
-OpenAI result generated independently and staged by a fixture worker.
+The Studio integration test uses a real HTTPS NeoY and isolated Rust Neos,
+a fake camera and optional synthetic file selection, with the real synthetic
+OpenAI result staged by an isolated fixture worker's ordinary completion.
 A live API worker's native hosted-tool access is a separate pre-release check;
 tests must not steer an existing seat unasked. No real portrait is needed for
 these checks. Use the exact companion Neo source (section

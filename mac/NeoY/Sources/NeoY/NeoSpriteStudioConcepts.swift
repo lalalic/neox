@@ -40,10 +40,15 @@ enum NeoSpriteStudioConcepts {
         return nil
     }
 
-    static func command(_ action: Action, body: Data) throws -> Data {
-        var fields: [String: String] = ["action": action.rawValue]
+    static func command(_ action: Action, body: Data, requestKey: String? = nil) throws -> Data {
+        var fields: [String: String] = ["action": action == .generate ? "prepare" : action.rawValue]
         if action == .generate {
             fields["pngBase64"] = body.base64EncodedString()
+            if let requestKey {
+                guard let id = UUID(uuidString: requestKey), id.uuidString.lowercased() == requestKey
+                else { throw Failure.malformed }
+                fields["requestKey"] = requestKey
+            }
         } else {
             guard let incoming = try JSONSerialization.jsonObject(with: body) as? [String: String]
             else { throw Failure.malformed }
@@ -52,5 +57,83 @@ enum NeoSpriteStudioConcepts {
             for (key, value) in incoming { fields[key] = value }
         }
         return try JSONSerialization.data(withJSONObject: fields)
+    }
+
+    /// Owner authentication and exact button intent have already been
+    /// checked by the caller. No machine credential is exposed to Studio.
+    static func request(
+        _ action: Action, command: Data, bridge: String, port: UInt16
+    ) async throws -> NeoDotsResponsesRoute.GatewayReply {
+        let media = try await privateFiles(command, bridge: bridge, port: port)
+        switch action {
+        case .generate:
+            guard media.status == 200 else {
+                // A legacy server must not silently submit a different kind
+                // of job when the selected-file-only adapter is unavailable.
+                if media.status == 202 { throw URLError(.badServerResponse) }
+                return media
+            }
+            guard let prepared = try JSONSerialization.jsonObject(with: media.body) as? [String: String],
+                  Set(prepared.keys) == ["key", "input"],
+                  let key = prepared["key"], key.hasPrefix("studio_"), key.count == 55,
+                  key.dropFirst(7).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  let input = prepared["input"], !input.isEmpty, input.utf8.count <= 16_000
+            else { throw URLError(.badServerResponse) }
+            let body = try JSONSerialization.data(withJSONObject: [
+                "model": "neo/dots", "input": input, "stream": false
+            ])
+            return try await NeoDotsResponsesRoute.request(
+                "POST", path: NeoDotsResponsesRoute.base, body: body,
+                idempotencyKey: key, bridge: bridge, port: port
+            )
+        case .status:
+            // The media service scopes the ID and produces a preview only
+            // for a verified file. Confirm the matching standard response
+            // before returning it to the signed-in owner.
+            guard media.status == 200,
+                  let status = try JSONSerialization.jsonObject(with: media.body) as? [String: Any],
+                  let id = status["id"] as? String,
+                  let phase = status["status"] as? String,
+                  let caller = try JSONSerialization.jsonObject(with: command) as? [String: String],
+                  caller["responseId"] == id
+            else { return media }
+            let response = try await NeoDotsResponsesRoute.request(
+                "GET", path: NeoDotsResponsesRoute.base + "/" + id, body: nil,
+                bridge: bridge, port: port
+            )
+            guard response.status == 200 else { return response }
+            let result = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+            let expected = phase == "queued" ? "in_progress" : phase == "requires_action" ? "incomplete" : phase
+            guard result?["id"] as? String == id,
+                  result?["status"] as? String == expected
+            else {
+                // The worker may have advanced between the two reads.
+                // Let the browser poll again without exposing an unverified
+                // or unrelated preview.
+                return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
+                    "id": id, "status": "in_progress"
+                ]))
+            }
+            return media
+        case .approve, .cancel:
+            return media
+        }
+    }
+
+    private static func privateFiles(
+        _ command: Data, bridge: String, port: UInt16
+    ) async throws -> NeoDotsResponsesRoute.GatewayReply {
+        let url = URL(string: "http://127.0.0.1:\(port)/dots/_machine/sprite-concepts")!
+        var request = URLRequest(url: url, timeoutInterval: 9)
+        request.httpMethod = "POST"
+        request.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
+        request.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = command
+        let (body, raw) = try await NeoPersonalUpstream.session.data(for: request)
+        guard let response = raw as? HTTPURLResponse, body.count <= 7_100_000,
+              response.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
+        else { throw URLError(.badServerResponse) }
+        return .init(status: response.statusCode, body: body)
     }
 }

@@ -696,7 +696,9 @@ public final class MCPServer {
                     return
                 }
                 let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
-                guard let body, let command = try? NeoSpriteStudioConcepts.command(operation, body: body) else {
+                guard let body, let command = try? NeoSpriteStudioConcepts.command(
+                    operation, body: body, requestKey: headers["x-neo-studio-request"]
+                ) else {
                     sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
                     return
                 }
@@ -707,18 +709,10 @@ public final class MCPServer {
                 let task = Task.detached(priority: .userInitiated) {
                     defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
                     do {
-                        let url = URL(string: "http://127.0.0.1:\(self.personalAdapterPort)/dots/_machine/sprite-concepts")!
-                        var upstream = URLRequest(url: url, timeoutInterval: 9)
-                        upstream.httpMethod = "POST"
-                        upstream.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
-                        upstream.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
-                        upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                        upstream.httpBody = command
-                        let (bytes, raw) = try await NeoPersonalUpstream.session.data(for: upstream)
-                        guard let response = raw as? HTTPURLResponse, bytes.count <= 7_100_000,
-                              response.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
-                        else { throw URLError(.badServerResponse) }
-                        self.sendHTTP(connection: connection, status: response.statusCode, body: bytes,
+                        let response = try await NeoSpriteStudioConcepts.request(
+                            operation, command: command, bridge: bridge, port: self.personalAdapterPort
+                        )
+                        self.sendHTTP(connection: connection, status: response.status, body: response.body,
                                       contentType: "application/json; charset=utf-8", extraHeaders: secure)
                     } catch {
                         self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
@@ -1039,18 +1033,10 @@ public final class MCPServer {
             let task = Task.detached(priority: .userInitiated) {
                 defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
                 do {
-                    let url = URL(string: "http://127.0.0.1:\(self.personalAdapterPort)/dots/_machine/responses")!
-                    var upstream = URLRequest(url: url, timeoutInterval: 6)
-                    upstream.httpMethod = "POST"
-                    upstream.setValue(NeoPersonalBrowser.host, forHTTPHeaderField: "Host")
-                    upstream.setValue(bridge, forHTTPHeaderField: "X-Neo-Personal-Gateway")
-                    upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    upstream.httpBody = command
-                    let (bytes, raw) = try await NeoPersonalUpstream.session.data(for: upstream)
-                    guard let reply = raw as? HTTPURLResponse, bytes.count <= 65536,
-                          reply.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/json") == true
-                    else { throw URLError(.badServerResponse) }
-                    self.sendHTTP(connection: connection, status: reply.statusCode, body: bytes,
+                    let reply = try await NeoDotsResponsesRoute.proxy(
+                        command, bridge: bridge, port: self.personalAdapterPort
+                    )
+                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
                                   contentType: "application/json", extraHeaders: noStore)
                 } catch {
                     self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: noStore)
