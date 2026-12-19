@@ -168,6 +168,7 @@
             "image/gif",
             "image/webp",
             "audio/wav",
+            "audio/mpeg",
             "text/plain"
           ],
           "description": "The intended type; the file data must match."

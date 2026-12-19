@@ -260,6 +260,32 @@ fn content_returns_typed_mcp_blocks_without_a_text_or_structured_wrapper() {
         ])
     );
     assert!(audio["result"].get("structuredContent").is_none());
+    let mp3 = temp.join("sample.mp3");
+    let mut frame = vec![0u8; 417];
+    frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    for (id, bytes) in [
+        (30, frame.clone()),
+        (
+            31,
+            [b"ID3\x04\x00\x00\x00\x00\x00\x00".as_slice(), &frame].concat(),
+        ),
+    ] {
+        std::fs::write(&mp3, bytes).unwrap();
+        let result = server.call(id, "content", json!({"path":mp3,"mimeType":"audio/mpeg"}));
+        assert_eq!(result["result"]["isError"], false);
+        assert_eq!(result["result"]["content"][0]["type"], "audio");
+        assert_eq!(result["result"]["content"][0]["mimeType"], "audio/mpeg");
+        assert!(result["result"]["content"][0]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with(if id == 30 { "//uQ" } else { "SUQz" }));
+    }
+    std::fs::write(&mp3, b"ID3\x04\x00\x00\x00\x00\x00\x00").unwrap();
+    assert_eq!(
+        server.call(32, "content", json!({"path":mp3,"mimeType":"audio/mpeg"}))["result"]
+            ["isError"],
+        true
+    );
     let text = server.call(4, "content", json!({"path":plain,"mimeType":"text/plain"}));
     assert_eq!(
         text["result"]["content"],

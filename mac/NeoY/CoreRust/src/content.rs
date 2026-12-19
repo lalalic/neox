@@ -26,7 +26,7 @@ pub fn read(handlers: &Handlers, arguments: &Value) -> ToolResult {
         .ok_or_else(|| ToolError::new("mimeType is required"))?;
     let kind = match mime {
         "image/png" | "image/jpeg" | "image/gif" | "image/webp" => "image",
-        "audio/wav" => "audio",
+        "audio/wav" | "audio/mpeg" => "audio",
         "text/plain" => "text",
         _ => return Err(ToolError::new("Unsupported content MIME type")),
     };
@@ -86,6 +86,7 @@ fn has_signature(mime: &str, bytes: &[u8]) -> bool {
         "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "image/webp" => riff(bytes, b"WEBP"),
         "audio/wav" => riff(bytes, b"WAVE"),
+        "audio/mpeg" => mp3(bytes),
         _ => false,
     }
 }
@@ -98,4 +99,64 @@ fn riff(bytes: &[u8], variant: &[u8; 4]) -> bool {
     bytes.starts_with(b"RIFF")
         && bytes.get(8..12) == Some(variant)
         && declared.checked_add(8) == Some(bytes.len())
+}
+
+fn mp3(bytes: &[u8]) -> bool {
+    // Skip an optional ID3v2 tag, then require a plausible Layer III frame.
+    let offset = if bytes.starts_with(b"ID3") {
+        let Some(header) = bytes.get(..10) else {
+            return false;
+        };
+        if !(2..=4).contains(&header[3])
+            || header[4] == 255
+            || header[6..10].iter().any(|b| b & 128 != 0)
+        {
+            return false;
+        }
+        let size = header[6..10]
+            .iter()
+            .fold(0usize, |n, b| (n << 7) | *b as usize);
+        10 + size
+            + if header[3] == 4 && header[5] & 16 != 0 {
+                10
+            } else {
+                0
+            }
+    } else {
+        0
+    };
+    let Some(h) = bytes.get(offset..offset + 4) else {
+        return false;
+    };
+    let version = (h[1] >> 3) & 3;
+    let bitrate = (h[2] >> 4) as usize;
+    let sample = ((h[2] >> 2) & 3) as usize;
+    if h[0] != 255
+        || h[1] & 224 != 224
+        || version == 1
+        || h[1] & 6 != 2
+        || bitrate == 0
+        || bitrate == 15
+        || sample == 3
+    {
+        return false;
+    }
+    let rates = if version == 3 {
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ]
+    } else {
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    };
+    let hz = [44100, 48000, 32000][sample]
+        / if version == 3 {
+            1
+        } else if version == 2 {
+            2
+        } else {
+            4
+        };
+    let frame = (if version == 3 { 144000 } else { 72000 }) * rates[bitrate] / hz
+        + ((h[2] >> 1) & 1) as usize;
+    bytes.len() >= offset + frame
 }

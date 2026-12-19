@@ -11,7 +11,7 @@ Architecture lens: [NeoY design principles](design-principles.md).
 
 Use `content` with `{"path":"~/path/to/reference.png","mimeType":"image/png"}`.
 For images such as PNG, JPEG, GIF and WebP, the reply is an MCP image block.
-RIFF/WAVE is an MCP audio block; UTF-8 plain text is an MCP text block. Media
+RIFF/WAVE and MP3 (audio/mpeg) are MCP audio blocks; UTF-8 plain text is an MCP text block. Media
 bytes are encoded only as an MCP protocol field, never inserted in prompt
 text. Choose the MIME type explicitly; the tool checks file data/signature,
 not the filename, and rejects directories, special files, unsupported types,
