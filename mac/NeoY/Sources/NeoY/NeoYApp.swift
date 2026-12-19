@@ -35,7 +35,6 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var legacyStatusItem: NSStatusItem?
-    private let personalCodePanel = NeoPersonalCodePanel()
     private lazy var spriteController = NeoSpriteController(voice: voiceController,
         onOpenSetup: { [weak self] in self?.showSetupWindow() },
         onListen: { [weak self] in self?.startSpriteListening() })
@@ -83,7 +82,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Get A Sign-In Code",
-                                action: #selector(showPersonalCodeFromMenu), keyEquivalent: ""))
+                                action: #selector(copyPersonalCodeFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Show Sprite", action: #selector(showSpriteFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitFromMenu), keyEquivalent: ""))
@@ -91,8 +90,10 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return menu
     }
 
-    @objc private func showPersonalCodeFromMenu() {
-        personalCodePanel.request { [weak self] in self?.server?.mintPersonalCodeFromLocalMenu() }
+    @objc private func copyPersonalCodeFromMenu() {
+        if !NeoPersonalCodeClipboard.copy(mint: { server?.mintPersonalCodeFromLocalMenu() }) {
+            NSSound.beep()
+        }
     }
 
     @objc private func showSetupFromMenu() { showSetupWindow() }

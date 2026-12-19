@@ -135,26 +135,60 @@ final class NativeUISmokeTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
     @MainActor
-    func testPersonalCodeMenuIssuesImmediatelyWithoutModalSession() throws {
-        let ui = NeoPersonalCodePanel()
+    func testPersonalCodeMenuCopiesFreshCodesWithoutOpeningAWindow() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let now = Date()
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         var issued = 0
+        var cleanups: [@MainActor @Sendable () -> Void] = []
         func mint() -> NeoPersonalBrowser.LocalCode? {
             issued += 1
-            return .init(digits: "012345", expiresAt: Date().addingTimeInterval(120))
+            return .init(digits: issued == 1 ? "012345" : "023456", expiresAt: now.addingTimeInterval(120))
         }
-        ui.request(mint: mint)
-        XCTAssertEqual(issued, 1)
-        ui.request(mint: mint)
-        XCTAssertEqual(issued, 1, "Reopening the visible window must not replace its code")
-        let panel = try XCTUnwrap(NSApp.windows.first { $0.title == "Neo Personal sign-in" } as? NSPanel)
-        defer { panel.close() }
-        XCTAssertTrue(panel.styleMask.contains(.closable))
-        XCTAssertEqual(panel.level, .floating)
-        XCTAssertFalse(panel.hidesOnDeactivate)
+        for digits in ["012345","023456"] {
+            XCTAssertTrue(NeoPersonalCodeClipboard.copy(mint: mint, to: board, now: { now }) { delay, clear in
+                XCTAssertEqual(delay, 120)
+                cleanups.append(clear)
+            })
+            XCTAssertEqual(board.string(forType: .string), digits)
+        }
+        XCTAssertEqual(issued, 2)
+        XCTAssertTrue(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+        XCTAssertTrue(board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
+        cleanups[0]()
+        XCTAssertEqual(board.string(forType: .string), "023456")
+        cleanups[1]()
+        XCTAssertNil(board.string(forType: .string))
+        XCTAssertEqual(Set(NSApp.windows.map(ObjectIdentifier.init)), before)
         XCTAssertNil(NSApp.modalWindow)
-        let menu = NeoYAppDelegate().makeStatusMenu()
-        menu.update()
-        XCTAssertTrue(menu.items.contains { $0.title == "Get A Sign-In Code" && $0.isEnabled })
+        let delegate = NeoYAppDelegate()
+        let menu = delegate.makeStatusMenu()
+        let item = try XCTUnwrap(menu.items.first { $0.title == "Get A Sign-In Code" })
+        XCTAssertEqual(item.action.map(NSStringFromSelector), "copyPersonalCodeFromMenu")
+        XCTAssertTrue(item.target === delegate)
+    }
+
+    @MainActor
+    func testPersonalCodeCopyLeavesClipboardAloneOnFailureOrLaterUserCopy() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let now = Date()
+        board.setString("existing clipboard", forType: .string)
+        XCTAssertFalse(NeoPersonalCodeClipboard.copy(mint: { nil }, to: board))
+        XCTAssertFalse(NeoPersonalCodeClipboard.copy(mint: {
+            .init(digits: "012345", expiresAt: now)
+        }, to: board, now: { now }))
+        XCTAssertEqual(board.string(forType: .string), "existing clipboard")
+
+        var clear: (@MainActor @Sendable () -> Void)?
+        XCTAssertTrue(NeoPersonalCodeClipboard.copy(mint: {
+            .init(digits: "012345", expiresAt: now.addingTimeInterval(120))
+        }, to: board, now: { now }) { _, action in clear = action })
+        board.clearContents()
+        board.setString("later user copy", forType: .string)
+        clear?()
+        XCTAssertEqual(board.string(forType: .string), "later user copy")
     }
 
 }
