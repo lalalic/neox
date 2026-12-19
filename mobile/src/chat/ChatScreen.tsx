@@ -368,7 +368,7 @@ function renderInline(text: string) {
 
 const styles = StyleSheet.create({
   destinationOverlay: {position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center',justifyContent:'center'},
-  destination: {maxWidth:'42%',minHeight:30,paddingHorizontal:10,justifyContent:'center',borderRadius:16,backgroundColor:PlatformColor('tertiarySystemFill')},
+  destination: {maxWidth:'42%',minHeight:30,paddingHorizontal:10,justifyContent:'center'},
   destinationText: {color:PlatformColor('systemBlue'),fontSize:14,fontWeight:'500',textAlign:'center'},
   routeStatus: {fontSize:12, color:PlatformColor('secondaryLabel'), paddingHorizontal:12, paddingVertical:2},
   screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },

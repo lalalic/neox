@@ -21,6 +21,9 @@ test('Chat destination is an interactive selector at the bottom center of both c
   assert.match(source,/pointerEvents="box-none" style=\{styles.destinationOverlay\}/);
   assert.match(source,/destinationOverlay: \{position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center'/);
   assert.match(source,/testID="neoChatDestination" onPress=\{destination.choose\}/);
+  const destStyle=source.match(/destination: \{([^}]+)\}/)?.[1]??'';
+  assert.ok(destStyle.includes('minHeight:30'));
+  assert.doesNotMatch(destStyle,/border|backgroundColor|shadow|elevation/);
   assert.match(source,/\{destination \? <View pointerEvents="box-none"/);
   assert.match(source,/testID="neoChatSend"/);
   assert.match(source,/!textOnly \? <>/);
