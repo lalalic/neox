@@ -200,8 +200,9 @@ function ActionRow({title, symbol, disabled = false, onPress, testID, accessibil
   return <Pressable accessibilityRole="button" accessibilityLabel={trailing ? `${accessibilityLabel}, ${trailing}` : accessibilityLabel} accessibilityState={{disabled, busy}}
     disabled={disabled} testID={testID} onPress={onPress} style={({pressed}) => [styles.row, disabled && styles.disabled, pressed && !disabled && styles.pressed]}>
     <Icon name={symbol} tint={disabled ? color.gray : color.blue}/><Text style={[styles.actionText, styles.flex, disabled && styles.disabledText]}>{title}</Text>
-    {busy ? <ActivityIndicator size="small"/> : trailing ?
-      <Text testID="connectorPersonalSignInCodeValue" style={styles.actionValue}>{trailing}</Text> : null}
+    {trailing ?
+      <Text testID="connectorPersonalSignInCodeValue" style={styles.actionValue}>{trailing}</Text> :
+      busy ? <ActivityIndicator size="small"/> : null}
   </Pressable>;
 }
 

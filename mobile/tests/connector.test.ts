@@ -153,3 +153,10 @@ test('sign-in permission uses the existing connection and shows a comparison num
   assert.match(hook,/Confirmation expired/);
   assert.doesNotMatch(hook,/Pair again|reauthorizePersonalCode|refreshToken|accessToken/);
 });
+
+test('confirmation number takes precedence over a spinner while the Mac decision is pending',()=>{
+  const screen=readFileSync('src/connector/ConnectorScreen.tsx','utf8');
+  const row=screen.split('function ActionRow(')[1]?.split('function SmallAction(')[0]??'';
+  assert.match(row,/\{trailing \?\s*<Text testID="connectorPersonalSignInCodeValue"[^>]*>\{trailing\}<\/Text>\s*:\s*busy \? <ActivityIndicator/);
+  assert.match(row,/accessibilityState=\{\{disabled, busy\}\}/);
+});
