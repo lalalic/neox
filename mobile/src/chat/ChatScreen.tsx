@@ -141,10 +141,6 @@ export function ChatScreen({
 
       <View style={styles.composerOuter}>
         <View style={styles.composer}>
-          {destination ? <Pressable accessibilityRole="button" accessibilityLabel={`Chat destination, ${destination.label}`}
-            testID="neoChatDestination" onPress={destination.choose} style={styles.destination}>
-            <Text numberOfLines={1} style={styles.choiceText}>{destination.label} ▾</Text>
-          </Pressable> : null}
           {composerStatus ? <Text style={styles.routeStatus} accessibilityLiveRegion="polite">{composerStatus}</Text> : null}
 
           <TextInput
@@ -185,32 +181,35 @@ export function ChatScreen({
 
           <View style={styles.actions}>
             {!textOnly ? <>
-            <ActionButton
-              testID="neoChatAdd"
-              label={attachments.length >= CHAT_MAX_ATTACHMENTS ? 'Attachment limit reached' : 'Add photo or file'}
-              symbol="plus"
-              disabled={attachments.length >= CHAT_MAX_ATTACHMENTS}
-              onPress={() => setAddVisible(true)}
-            />
-            <ActionButton testID="neoChatClearHistory" label="Clear chat history" symbol="trash" onPress={() => onAction(action.clearHistory)} subdued />
-            <View style={styles.spacer} />
-            <ActionButton
-              testID="neoChatVoiceConversation"
-              label={voiceBusy ? 'Stop voice conversation' : 'Voice conversation'}
-              value={voiceState.phase}
-              symbol={voiceState.phase === 'listening' ? 'waveform.circle.fill' : voiceState.phase === 'thinking' ? 'ellipsis.circle.fill' : voiceState.phase === 'speaking' ? 'speaker.wave.2.fill' : 'waveform.circle'}
-              color={voiceState.phase === 'listening' ? '#FF3B30' : voiceState.phase === 'thinking' || voiceState.phase === 'starting' ? '#FF9500' : voiceState.phase === 'speaking' ? '#007AFF' : undefined}
-              onPress={() => onAction(action.toggleVoice)}
-            />
-            <ActionButton
-              testID="neoChatMicrophone"
-              label={dictationBusy ? 'Stop dictation' : 'Dictate'}
-              value={dictationState.error || dictationState.phase}
-              symbol={dictationState.phase === 'recording' ? 'stop.fill' : 'mic'}
-              color={dictationState.phase === 'recording' ? '#FF3B30' : undefined}
-              onPress={() => onAction(action.toggleDictation)}
-            />
-            </> : <View style={styles.spacer}/>}
+              <ActionButton
+                testID="neoChatAdd"
+                label={attachments.length >= CHAT_MAX_ATTACHMENTS ? 'Attachment limit reached' : 'Add photo or file'}
+                symbol="plus"
+                disabled={attachments.length >= CHAT_MAX_ATTACHMENTS}
+                onPress={() => setAddVisible(true)}
+              />
+              <ActionButton testID="neoChatClearHistory" label="Clear chat history" symbol="trash"
+                onPress={() => onAction(action.clearHistory)} subdued />
+            </> : null}
+            <View style={styles.spacer}/>
+            {!textOnly ? <>
+              <ActionButton
+                testID="neoChatVoiceConversation"
+                label={voiceBusy ? 'Stop voice conversation' : 'Voice conversation'}
+                value={voiceState.phase}
+                symbol={voiceState.phase === 'listening' ? 'waveform.circle.fill' : voiceState.phase === 'thinking' ? 'ellipsis.circle.fill' : voiceState.phase === 'speaking' ? 'speaker.wave.2.fill' : 'waveform.circle'}
+                color={voiceState.phase === 'listening' ? '#FF3B30' : voiceState.phase === 'thinking' || voiceState.phase === 'starting' ? '#FF9500' : voiceState.phase === 'speaking' ? '#007AFF' : undefined}
+                onPress={() => onAction(action.toggleVoice)}
+              />
+              <ActionButton
+                testID="neoChatMicrophone"
+                label={dictationBusy ? 'Stop dictation' : 'Dictate'}
+                value={dictationState.error || dictationState.phase}
+                symbol={dictationState.phase === 'recording' ? 'stop.fill' : 'mic'}
+                color={dictationState.phase === 'recording' ? '#FF3B30' : undefined}
+                onPress={() => onAction(action.toggleDictation)}
+              />
+            </> : null}
             <ActionButton
               testID="neoChatSend"
               label="Send"
@@ -219,6 +218,12 @@ export function ChatScreen({
               disabled={!canSend}
               send
             />
+            {destination ? <View pointerEvents="box-none" style={styles.destinationOverlay}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Chat destination, ${destination.label}`}
+                testID="neoChatDestination" onPress={destination.choose} style={styles.destination}>
+                <Text numberOfLines={1} style={styles.destinationText}>{destination.label} ▾</Text>
+              </Pressable>
+            </View> : null}
           </View>
         </View>
       </View>
@@ -362,7 +367,9 @@ function renderInline(text: string) {
 }
 
 const styles = StyleSheet.create({
-  destination: {alignSelf:'flex-start', maxWidth:'100%', paddingHorizontal:12, paddingVertical:5},
+  destinationOverlay: {position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center',justifyContent:'center'},
+  destination: {maxWidth:'42%',minHeight:30,paddingHorizontal:10,justifyContent:'center',borderRadius:16,backgroundColor:PlatformColor('tertiarySystemFill')},
+  destinationText: {color:PlatformColor('systemBlue'),fontSize:14,fontWeight:'500',textAlign:'center'},
   routeStatus: {fontSize:12, color:PlatformColor('secondaryLabel'), paddingHorizontal:12, paddingVertical:2},
   screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },
   transcript: { flex: 1 },
@@ -414,7 +421,7 @@ const styles = StyleSheet.create({
   attachmentIcon: { color: PlatformColor('label') },
   attachmentName: { flexShrink: 1, color: PlatformColor('label'), fontSize: 12 },
   remove: { color: PlatformColor('secondaryLabel'), fontSize: 18, lineHeight: 19 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  actions: { flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: 8 },
   spacer: { flex: 1 },
   iconButton: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.35 },

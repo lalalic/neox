@@ -658,12 +658,10 @@ struct RelayJobsView: View {
     @ObservedObject var master: RemoteMCPClient
     private let isActive: Bool
     @StateObject private var store = RelayJobsStore()
-    #if NEO_RN_PILOT
     @ObservedObject private var reactRuntime = NeoReactRuntime.shared
     @State private var reactSession = UUID().uuidString
     @State private var reactSelectedJob: RelayJob?
-    @State private var reactUsingFallback = false
-    #endif
+    @State private var reactUnsupported = false
     @State private var confirmationJob: RelayJob?
     @State private var failureMessage: String?
     @State private var failureTitle = "Job not cancelled"
@@ -700,17 +698,14 @@ struct RelayJobsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                #if NEO_RN_PILOT
-                if reactRuntime.ready && !reactUsingFallback {
-                    NeoReactHost(screen: .jobs, props: reactProps, onUnsupported: { reactUsingFallback = true })
+                if reactRuntime.ready && !reactUnsupported {
+                    NeoReactHost(screen: .jobs, props: reactProps, onUnsupported: { reactUnsupported = true })
+                } else if reactRuntime.failed || reactUnsupported {
+                    NeoReactUnavailableView()
                 } else {
-                    nativeJobsList
+                    ProgressView("Starting Jobs…")
                 }
-                #else
-                nativeJobsList
-                #endif
             }
-            #if NEO_RN_PILOT
             .onReceive(NotificationCenter.default.publisher(for: .init("NeoReactJobsAction"))) { event in
                 handleReactAction(event)
             }
@@ -731,11 +726,6 @@ struct RelayJobsView: View {
             }
             .task(id: isActive) {
                 if isActive { reactRuntime.start() }
-            }
-            #endif
-            .navigationDestination(for: RelayJob.self) { job in
-                RelayJobDetailView(job: job, store: store, master: master)
-                    .id("\(job.repository)#\(job.id)")
             }
             .sheet(item: $jelJob) { job in
                 RelayJELSheet(master: master, job: job)
@@ -777,10 +767,8 @@ struct RelayJobsView: View {
             }
         }
         .task(id: master.endpoint) {
-            #if NEO_RN_PILOT
             reactSelectedJob = nil
             reactSession = UUID().uuidString
-            #endif
             // The user may pair/select Neo Master after Jobs was initially
             // created by TabView. Always refresh on a selected Master change.
             #if DEBUG
@@ -820,96 +808,6 @@ struct RelayJobsView: View {
             if isConnected { Task { await store.refresh(from: master) } }
         }
     }
-    private var nativeJobsList: some View {
-        List {
-                ForEach(store.ordered) { job in
-                    NavigationLink(value: job) {
-                        RelayJobRow(job: job, reduceMotion: reduceMotion)
-                    }
-                    .accessibilityIdentifier("neoRelayJobRow-\(job.id)")
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if job.canOpenJEL {
-                            Button { jelJob = job } label: {
-                                Label("JEL", systemImage: "point.3.connected.trianglepath.dotted")
-                            }
-                            .tint(.blue)
-                            .accessibilityIdentifier("neoRelayJobJEL-\(job.id)")
-                        }
-                        if store.canCancel(job) {
-                            Button(role: .destructive) { confirmationJob = job } label: {
-                                Label("Cancel", systemImage: "xmark.circle")
-                            }
-                            .disabled(store.isCancelling(job))
-                        }
-                        ForEach(RelayJobPauseAction.allCases, id: \.self) { action in
-                            if store.canPerform(action, on: job) {
-                                Button {
-                                    Task {
-                                        do { try await store.perform(action, on: job) }
-                                        catch {
-                                            failureTitle = "Job action failed"
-                                            failureMessage = "The Master could not confirm \(action.title.lowercased()). Refresh and try again."
-                                        }
-                                        await store.refresh(from: master)
-                                    }
-                                } label: {
-                                    Label(action.title, systemImage: action == .pause ? "pause.circle" : "play.circle")
-                                }
-                                .tint(action == .pause ? .orange : .green)
-                                .disabled(store.isCancelling(job))
-                            }
-                        }
-                    }
-                }
-                if store.hasMore || store.isLoadingMore {
-                    HStack {
-                        Spacer()
-                        if store.isLoadingMore {
-                            ProgressView("Loading 20 more Jobs")
-                        } else {
-                            Text("\(store.jobs.count) / \(store.total) · Swipe up for 20 more")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .accessibilityIdentifier("neoRelayJobsLoadMore")
-                    .onAppear {
-                        Task { await store.loadMore(from: master) }
-                    }
-                }
-            }
-            .overlay {
-                if store.jobs.isEmpty && store.isLoading {
-                    ProgressView("Loading Jobs")
-                } else if store.jobs.isEmpty, let error = store.loadError {
-                    VStack(spacing: 12) {
-                        Label("Jobs unavailable", systemImage: "wifi.exclamationmark")
-                            .font(.headline)
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button("Retry Jobs") {
-                            Task { await store.refresh(from: master) }
-                        }
-                        .accessibilityIdentifier("neoRelayJobsRetry")
-                    }
-                    .padding()
-                } else if store.jobs.isEmpty {
-                    ContentUnavailableView("No recent Jobs", systemImage: "tray",
-                                           description: Text("Jobs from your selected Master will appear here."))
-                }
-            }
-            // Do not put an identifier on the whole List: on iOS 26 it
-            // overrides individual row and Retry button accessibility IDs.
-            .refreshable { await store.refresh(from: master) }
-            .listStyle(.plain)
-
-    }
-
-    #if NEO_RN_PILOT
     private var reactProps: [AnyHashable: Any] {
         [
             "session": reactSession,
@@ -958,7 +856,7 @@ struct RelayJobsView: View {
     }
 
     private func handleReactAction(_ event: Notification) {
-        guard isActive, !reactUsingFallback,
+        guard isActive, !reactUnsupported,
               let payload = event.userInfo,
               payload["session"] as? String == reactSession,
               let action = payload["action"] as? String else { return }
@@ -1003,178 +901,5 @@ struct RelayJobsView: View {
         default: break
         }
     }
-    #endif
 
-}
-
-private struct RelayJobRow: View {
-    let job: RelayJob
-    let reduceMotion: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: job.lifecycle.symbol)
-                .symbolEffect(.rotate.clockwise.wholeSymbol, options: .repeating,
-                              isActive: job.lifecycle.isRunning && !reduceMotion)
-                .foregroundStyle(job.lifecycle.tint)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(job.displayTitle)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                HStack(spacing: 8) {
-                    Text(job.displayIdentity)
-                        .truncationMode(.middle)
-                    Text(job.statusName)
-                        .layoutPriority(1)
-                    Text(RelayTimestamp.creationDisplay(job.createdAt) ?? "Date unavailable")
-                        .layoutPriority(1)
-                }
-                .lineLimit(1)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(job.displayTitle), \(job.statusName)")
-        .accessibilityValue("\(job.displayIdentity), \(RelayTimestamp.creationDisplay(job.createdAt) ?? "Date unavailable")")
-    }
-}
-
-private struct RelayJobDetailView: View {
-    let job: RelayJob
-    @ObservedObject var store: RelayJobsStore
-    @ObservedObject var master: RemoteMCPClient
-    @State private var metadataExpanded = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        // NavigationLink captures a snapshot; @ObservedObject ensures the latest
-        // authoritative status is reflected when the Job list refreshes.
-        let current = store.currentJob(matching: job)
-        return List {
-            Section {
-                Button {
-                    metadataExpanded.toggle()
-                } label: {
-                    Label(metadataExpanded ? "Hide job details" : "Show job details",
-                          systemImage: metadataExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows or hides the job, repository, and timestamps")
-                .accessibilityIdentifier("neoRelayJobMetadataToggle")
-                if metadataExpanded {
-                    LabeledContent("Job", value: "#\(current.id)")
-                    if !current.repository.isEmpty { LabeledContent("Repository", value: current.repository) }
-                    LabeledContent("Created", value: RelayTimestamp.creationDetail(current.createdAt) ?? "Date unavailable")
-                    if let date = RelayTimestamp.parse(current.updatedAt) {
-                        LabeledContent("Last updated", value: date.formatted(date: .abbreviated, time: .shortened))
-                    }
-                }
-            }
-            Section {
-                if store.activity(for: job) != nil, let error = store.activityError(for: job) {
-                    Label(error, systemImage: "wifi.exclamationmark")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("Retry Activity") {
-                        Task { await store.refreshActivity(for: job, from: master) }
-                    }
-                    .accessibilityIdentifier("neoRelayActivityRetry")
-                }
-                if let activity = store.activity(for: job) {
-                    if activity.isEmpty {
-                        ContentUnavailableView("No activity yet", systemImage: "clock.arrow.circlepath")
-                            .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(activity) { event in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: event.symbol)
-                                    .font(.callout)
-                                    .foregroundStyle(store.activityIconTint(for: event, job: job))
-                                    .frame(width: 18)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(store.activityDescription(for: event, job: job))
-                                        .lineLimit(4)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    HStack(spacing: 6) {
-                                        if let caption = store.activityTaskCaption(for: event, job: job) {
-                                            Text(caption).lineLimit(1)
-                                        }
-                                        Spacer(minLength: 8)
-                                        Text(RelayTimestamp.activityDisplay(event.date))
-                                            .lineLimit(1)
-                                    }
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        }
-                    }
-                } else if !store.isActivityLoading(job), let error = store.activityError(for: job) {
-                    VStack(spacing: 12) {
-                        ContentUnavailableView(
-                            "Activity unavailable",
-                            systemImage: "wifi.exclamationmark",
-                            description: Text(error)
-                        )
-                        Button("Retry Activity") {
-                            Task { await store.refreshActivity(for: job, from: master) }
-                        }
-                        .accessibilityIdentifier("neoRelayActivityRetry")
-                    }
-                    .listRowBackground(Color.clear)
-                }
-            }
-        }
-        .listStyle(.plain)
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationBarBackButtonHidden(true)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Button { dismiss() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                        .background(.quaternary, in: Circle())
-                        .frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                    Text(current.displayTitle)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(current.displayTitle)
-            .accessibilityHint("Back to Jobs")
-            .accessibilityIdentifier("neoRelayJobBack")
-            .background(Color(uiColor: .systemBackground))
-            .overlay(alignment: .bottom) { Divider() }
-        }
-        .refreshable {
-            await store.refresh(from: master)
-            await store.refreshActivity(for: job, from: master)
-        }
-        .task(id: "\(job.repository)/\(job.id)") {
-            await store.refreshActivity(for: job, from: master)
-        }
-        .onChange(of: store.liveRevision) { _, _ in
-            let current = store.currentJob(matching: job)
-            Task { await store.refreshActivity(for: current, from: master) }
-        }
-    }
 }

@@ -1,4 +1,3 @@
-#if NEO_RN_PILOT
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -23,7 +22,7 @@ struct ReactChatTab: View {
     @State private var showClearHistoryConfirmation = false
     @State private var selectedMarkcut: ChatMarkcutReference?
     @State private var dictationPrefix = ""
-    @State private var useSwiftFallback = false
+    @State private var reactUnsupported = false
 
     init(master: RemoteMCPClient, isActive: Bool, store: ChatGatewayStore) {
         self.master = master
@@ -33,10 +32,10 @@ struct ReactChatTab: View {
 
     var body: some View {
         Group {
-            if runtime.failed || useSwiftFallback {
-                ChatGatewayView(master: master, isActive: isActive, store: store)
+            if runtime.failed || reactUnsupported {
+                NeoReactUnavailableView()
             } else if runtime.ready {
-                NeoReactHost(screen: .chat, props: props, onUnsupported: { useSwiftFallback = true })
+                NeoReactHost(screen: .chat, props: props, onUnsupported: { reactUnsupported = true })
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -68,7 +67,7 @@ struct ReactChatTab: View {
                 stopAudio()
             }
         }
-        .onChange(of: useSwiftFallback) { _, fallback in
+        .onChange(of: reactUnsupported) { _, fallback in
             if fallback { stopAudio() }
         }
         .onChange(of: voice.transcript) { _, text in
@@ -197,7 +196,7 @@ struct ReactChatTab: View {
     }
 
     private var ownsReactSession: Bool {
-        isActive && runtime.ready && !runtime.failed && !useSwiftFallback
+        isActive && runtime.ready && !runtime.failed && !reactUnsupported
     }
 
     private func handleAction(_ notification: Notification) {
@@ -286,4 +285,3 @@ struct ReactChatTab: View {
 private extension Notification.Name {
     static let neoMobileReactAction = Notification.Name("NeoMobileReactAction")
 }
-#endif

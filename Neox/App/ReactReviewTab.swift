@@ -1,4 +1,3 @@
-#if NEO_RN_PILOT
 import CryptoKit
 import SwiftUI
 
@@ -14,7 +13,7 @@ public struct ReactReviewTab: View {
     @ObservedObject private var inbox = MarkcutReviewInboxStore.shared
     @ObservedObject private var reviewPush = ReviewPushCoordinator.shared
     @State private var session = UUID().uuidString
-    @State private var usingFallback = false
+    @State private var reactUnsupported = false
     @State private var nativeRequest: NativeReviewRequest?
     @State private var syncing = false
     #if DEBUG
@@ -88,15 +87,17 @@ public struct ReactReviewTab: View {
 
     public var body: some View {
         Group {
-            if requestedPreviewID != nil || usingFallback || runtime.failed {
+            if requestedPreviewID != nil {
                 MarkcutReviewInboxView(
                     requestedPreviewID: requestedPreviewID,
                     asTab: asTab,
                     isPilotActive: isPilotActive
                 )
                 .environmentObject(remote)
+            } else if reactUnsupported || runtime.failed {
+                NeoReactUnavailableView()
             } else if runtime.ready {
-                NeoReactHost(screen: .review, props: props, onUnsupported: { usingFallback = true })
+                NeoReactHost(screen: .review, props: props, onUnsupported: { reactUnsupported = true })
             } else {
                 ProgressView("Loading Review…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -106,7 +107,7 @@ public struct ReactReviewTab: View {
             handleAction(event)
         }
         .task(id: isPilotActive) {
-            guard isPilotActive, requestedPreviewID == nil, !usingFallback, !runtime.failed else { return }
+            guard isPilotActive, requestedPreviewID == nil, !reactUnsupported, !runtime.failed else { return }
             runtime.start()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-markcut-review-ui-fixture") {
@@ -211,4 +212,3 @@ public struct ReactReviewTab: View {
         let id: String
     }
 }
-#endif

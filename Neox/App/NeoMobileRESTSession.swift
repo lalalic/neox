@@ -22,7 +22,6 @@ struct NeoMobileRESTRequest {
     var gatewayPath: String { Self.prefix + route.dropFirst() }
 }
 
-#if NEO_RN_PILOT
 /// Binding exists only while the selected Connector tab is eligible to act.
 @MainActor
 @objc(NeoMobileRESTSession)
@@ -71,4 +70,3 @@ final class NeoMobileRESTSession: NSObject {
         }
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if NEO_RN_PILOT
 import SwiftUI
 
 @preconcurrency internal import Expo
@@ -54,6 +53,20 @@ private final class NeoReactFactoryDelegate: ExpoReactNativeFactoryDelegate {
     }
 }
 
+/// React startup failures must never bring back a stale Swift-only UI.
+struct NeoReactUnavailableView: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle").font(.title2)
+            Text("Neo Mobile UI could not start.").font(.headline)
+            Text("Close and reopen Neo Mobile.").font(.footnote)
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("neoReactUnavailable")
+    }
+}
+
 struct NeoReactHost: UIViewControllerRepresentable {
     let screen: NeoReactScreen
     let props: [AnyHashable: Any]
@@ -86,4 +99,3 @@ struct NeoReactHost: UIViewControllerRepresentable {
         context.coordinator.lastProps = incoming
     }
 }
-#endif

@@ -146,7 +146,7 @@ export function ReactConnectorRoot(props:NativeProps) {
     if(intent)dispatch(props.session,'connector',intent.action,intent.payload);
   };
   const codeDisplay=transport&&restState ? {...local.view,available:canRunREST} : personalSignInCode;
-  return <ConnectorScreen transaction={transaction} preferredMaster={preferred}
+  return <ConnectorScreen appVersion={str(props.appVersion)} appBuild={str(props.appBuild)} transaction={transaction} preferredMaster={preferred}
     nearbyBridges={nearby} credentialState={{
       hasCredential:state.hasCredential===true,
       checked:state.checked===true,
