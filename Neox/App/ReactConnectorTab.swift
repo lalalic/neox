@@ -1,4 +1,3 @@
-#if NEO_RN_PILOT
 import SwiftUI
 
 /// React Native presentation for Connector; native services remain authoritative.
@@ -12,7 +11,7 @@ struct ReactConnectorTab: View {
     @StateObject private var tours = CaptureTourStore.shared
     @State private var session = UUID().uuidString
     @State private var restRevision = UUID().uuidString
-    @State private var usingNativeFallback = false
+    @State private var reactUnsupported = false
     @State private var showingRemote = false
     @State private var showingMasterPairing = false
     @State private var pendingMaster: StagedMasterDestination?
@@ -23,18 +22,18 @@ struct ReactConnectorTab: View {
     @State private var remoteChecked = false
 
     private var canBindREST: Bool {
-        isActive && runtime.ready && !runtime.failed && !usingNativeFallback && scenePhase == .active
+        isActive && runtime.ready && !runtime.failed && !reactUnsupported && scenePhase == .active
             && !showingRemote && !showingMasterPairing && pendingMaster == nil
             && !showingVlogSubmission && !showingTourRunner
     }
 
     var body: some View {
         Group {
-            if runtime.ready && !runtime.failed && !usingNativeFallback {
+            if runtime.ready && !runtime.failed && !reactUnsupported {
                 NeoReactHost(screen: .connector, props: reactProps,
-                             onUnsupported: { usingNativeFallback = true })
-            } else if runtime.failed || usingNativeFallback {
-                StatusView()
+                             onUnsupported: { reactUnsupported = true })
+            } else if runtime.failed || reactUnsupported {
+                NeoReactUnavailableView()
             } else {
                 ProgressView("Starting Connector…")
             }
@@ -76,17 +75,17 @@ struct ReactConnectorTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .init("NeoMobileReactAction"))) { event in
             handleReactAction(event)
         }
-        .task(id: "\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
+        .task(id: "\(runtime.ready)|\(runtime.failed)|\(reactUnsupported)") {
             runtime.start()
-            guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
+            guard runtime.ready && !runtime.failed && !reactUnsupported else { return }
             while !Task.isCancelled {
                 if !clearingTemp { hasTemp = bridge.hasTemporaryFiles }
                 do { try await Task.sleep(for: .seconds(2)) }
                 catch { return }
             }
         }
-        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(showingMasterPairing)|\(pendingMaster != nil)|\(runtime.ready)|\(runtime.failed)|\(usingNativeFallback)") {
-            guard runtime.ready && !runtime.failed && !usingNativeFallback else { return }
+        .task(id: "\(bridge.preferredBridge ?? "")|\(showingRemote)|\(showingMasterPairing)|\(pendingMaster != nil)|\(runtime.ready)|\(runtime.failed)|\(reactUnsupported)") {
+            guard runtime.ready && !runtime.failed && !reactUnsupported else { return }
             guard !showingRemote && !showingMasterPairing && pendingMaster == nil else { return }
             while !Task.isCancelled {
                 await checkSavedMaster()
@@ -114,6 +113,8 @@ struct ReactConnectorTab: View {
         let toolNames = bridge.registeredTools.filter(Self.isSafeToolName)
         return [
             "session": session,
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unavailable",
+            "appBuild": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "Unavailable",
             "preferredBridge": preferred.map { $0 as Any } ?? NSNull(),
             "preferredMaster": preferred.map { ["name": $0] } as Any? ?? NSNull(),
             "discoveredNearby": nearby,
@@ -129,7 +130,7 @@ struct ReactConnectorTab: View {
             "connected": savedMaster.connected,
             "remoteChecked": remoteChecked,
             "hasCredential": savedMaster.hasCredential,
-            "remoteStatus": StatusView.masterStatus(
+            "remoteStatus": MasterConnectionStatus.value(
                 nearby: bridge.discoveredBridges.contains { $0.name == bridge.preferredBridge },
                 authenticated: savedMaster.connected,
                 checked: remoteChecked,
@@ -251,7 +252,7 @@ struct ReactConnectorTab: View {
     }
 
     private func handleReactAction(_ event: Notification) {
-        guard runtime.ready, !runtime.failed, !usingNativeFallback,
+        guard runtime.ready, !runtime.failed, !reactUnsupported,
               let info = event.userInfo,
               info["session"] as? String == session,
               info["area"] as? String == "connector",
@@ -288,6 +289,13 @@ struct ReactConnectorTab: View {
             }
         case "showRemote" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingRemote = true
+        case "reauthorizePersonalCode" where !showingRemote && !showingMasterPairing &&
+            pendingMaster == nil && !showingVlogSubmission && !showingTourRunner:
+            // A previously enrolled OAuth grant may lack explicit Mac-approved
+            // device provenance. The repair requires a fresh Mac consent prompt.
+            guard payload.isEmpty, savedMaster.endpoint == RemoteMCPClient.canonicalNeoEndpoint,
+                  savedMaster.selectedMasterName == bridge.preferredBridge else { return }
+            showingMasterPairing = true
         case "getPersonalSignInCode" where !showingRemote && !showingMasterPairing &&
             pendingMaster == nil && !showingVlogSubmission && !showingTourRunner:
             guard payload.isEmpty else { return }
@@ -359,4 +367,3 @@ struct ReactConnectorTab: View {
         ["intent": "Analyze Media", "phrase": "index my photos with Neox"]
     ]
 }
-#endif

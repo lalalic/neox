@@ -44,7 +44,7 @@ export function useDotsChat(transport:RESTTransport|undefined, session:string, e
  },[selected,canUse,scope,session]);
  const openPicker=async()=>{
   if(!api.current||!canUse||sendingRef.current)return;
-  setPicker(true);setLoading(true);setError('');
+  setPicker(true);setAgents([]);setLoading(true);setError('');
   const current=ep.current;
   try{
    const data=await pairedREST(api.current,session,{method:'GET',route:'/dots-agents'});

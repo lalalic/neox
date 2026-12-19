@@ -82,13 +82,11 @@ test('transaction banner follows the native active and release lifetimes', () =>
 
 test('Connector shows 获取 only inside the pairing popup, never next to Master rows', () => {
   const screen = readFileSync('src/connector/ConnectorScreen.tsx', 'utf8');
-  const nativeFallback = readFileSync('../Neox/App/StatusScreen.swift', 'utf8');
   const pairing = readFileSync('../Neox/App/NeoxApp.swift', 'utf8');
   const reactBridge = readFileSync('../Neox/App/ReactConnectorTab.swift', 'utf8');
   const staged = readFileSync('../Neox/App/StagedMasterPresentation.swift', 'utf8');
   const remotePopup = readFileSync('../Neox/App/RemoteControlView.swift', 'utf8');
   assert.doesNotMatch(screen, /connectorPairPreferredMaster|connectorPairMaster-/);
-  assert.doesNotMatch(nativeFallback, /Button\("获取"\)|connectorGetAccessCode/);
   assert.match(screen, /onPress=\{\(\) => dispatch\('openRemoteSetup'/);
   assert.match(screen, /onPress=\{\(\) => openMaster\(bridge\.name\)/);
   assert.match(pairing, /Label\(isPairing \? "等待 Mac 批准…" : "获取"/);
@@ -102,6 +100,17 @@ test('Connector shows 获取 only inside the pairing popup, never next to Master
   assert.match(obtainCallback, /dismiss\(\)/);
   assert.doesNotMatch(obtainCallback, /await prepareConnection\(/,
     'successful 获取 must close the existing popup instead of entering Desktop setup');
+});
+
+test('sign-in code 403 offers explicit Mac-approved re-pairing rather than bypassing authorization',()=>{
+  const eligible={...props,personalSignInCode:{available:true,busy:false,trailing:'Pair again'}};
+  assert.equal(isConnectorActionAllowed('reauthorizePersonalCode',eligible),true);
+  assert.equal(isConnectorActionAllowed('reauthorizePersonalCode',props),false);
+  const screen=readFileSync('src/connector/ConnectorScreen.tsx','utf8');
+  assert.match(screen,/feedback\?\.trailing==='Pair again' \? 'reauthorizePersonalCode'/);
+  const bridge=readFileSync('../Neox/App/ReactConnectorTab.swift','utf8');
+  assert.match(bridge,/case "reauthorizePersonalCode"/);
+  assert.match(bridge,/showingMasterPairing = true/);
 });
 
 test('active Master tap preserves the native pairing guard and exact current name',()=>{

@@ -20,7 +20,23 @@ def main():
         raise SystemExit('Shared apple-delivery Skill is not installed: '+str(exc))
     if not engine.is_file():
         raise SystemExit('Shared apple-delivery engine unavailable: '+str(engine))
-    os.execv(sys.executable,[sys.executable,str(engine),'--project',str(project)]+sys.argv[1:])
+    args = sys.argv[1:]
+    # The shared installer regenerates Xcode projects, which would discard
+    # CocoaPods integration. Build the single RN project and re-integrate Pods
+    # *after* XcodeGen, then let the installer use the workspace unchanged.
+    if 'install' in args and '--app' not in args and '--dry-run' not in args:
+        commands = [
+            ['node', 'write-expo-plist.cjs'],
+            ['xcodegen', 'generate', '--spec', 'project.yml'],
+            ['pod', 'install'],
+        ]
+        for command in commands:
+            subprocess.run(command, cwd=(project / 'mobile' if command[0] == 'node' else project), check=True)
+        if '--generator' not in args:
+            args += ['--generator', 'none']
+        if '--workspace' not in args and '--xcode-project' not in args:
+            args += ['--workspace', 'Neox.xcworkspace']
+    os.execv(sys.executable,[sys.executable,str(engine),'--project',str(project)]+args)
 
 
 if __name__=='__main__':

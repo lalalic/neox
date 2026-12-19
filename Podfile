@@ -1,4 +1,4 @@
-# Used only by the experimental Expo-enabled build, never by the Swift-only path.
+# CocoaPods dependencies are mandatory for the default React Native app build.
 project_root = File.join(__dir__, 'mobile')
 ENV['PROJECT_ROOT'] = project_root
 ENV['EX_UPDATES_CUSTOM_INIT'] = '1'

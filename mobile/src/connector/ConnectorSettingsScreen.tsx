@@ -53,11 +53,13 @@ function Action({label,icon,id,onPress,disabled}: {
   </Pressable>;
 }
 
-function UpdatePage() {
+function UpdatePage({currentVersion}: {currentVersion:string}) {
   const update=useSignedUpdate();
   const version=runningVersion(Updates);
   return <>
     <Section title="Current Version">
+      <Detail label="App version" value={currentVersion} id="connectorAppVersion"/>
+      <View style={styles.divider}/>
       <Detail label="Native runtime" value={version.native} id="connectorNativeVersion"/>
       <View style={styles.divider}/>
       <Detail label="UI version" value={version.ui} id="connectorUIVersion"/>
@@ -142,8 +144,9 @@ function AboutPage() {
   </Section>;
 }
 
-export function ConnectorSettingsScreen({page,onBack,master,authenticated,hasTemporaryFiles,onClearTemp}: {
+export function ConnectorSettingsScreen({page,onBack,master,authenticated,hasTemporaryFiles,onClearTemp,currentVersion}: {
   page:ConnectorSettingsPage;
+  currentVersion:string;
   onBack:()=>void;
   master:string;
   authenticated:boolean;
@@ -159,7 +162,7 @@ export function ConnectorSettingsScreen({page,onBack,master,authenticated,hasTem
       <Text style={styles.action}>Connector</Text>
     </Pressable>
     <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-    {page==='updates'?<UpdatePage/>:null}
+    {page==='updates'?<UpdatePage currentVersion={currentVersion}/>:null}
     {page==='privacy'?<PrivacyPage master={master} authenticated={authenticated}/>:null}
     {page==='storage'?<StoragePage hasTemporaryFiles={hasTemporaryFiles} onClearTemp={onClearTemp}/>:null}
     {page==='about'?<AboutPage/>:null}

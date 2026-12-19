@@ -48,7 +48,8 @@ export function connectorIntent(
       const selected=masterCommand(action,payload,preferred,nearby);
       return selected?command(selected.action,selected.payload):null;
     }
-    case 'getPersonalSignInCode':return Object.keys(payload).length===0?command(action):null;
+    case 'getPersonalSignInCode':case 'reauthorizePersonalCode':
+      return preferred&&Object.keys(payload).length===0?command(action):null;
     case 'createVlog':case 'clearTemp':case 'captureTourStart':case 'captureTourResume':case 'captureTourCancel':
       return command(action);
     default:return null;

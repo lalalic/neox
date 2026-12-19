@@ -30,6 +30,7 @@ export type ConnectorAction =
   | 'openRemoteSetup'
   | 'createVlog'
   | 'getPersonalSignInCode'
+  | 'reauthorizePersonalCode'
   | 'clearTemp'
   | 'captureTourStart'
   | 'captureTourResume'
@@ -37,6 +38,8 @@ export type ConnectorAction =
 export type ConnectorActionPayload = Record<string, unknown>;
 
 export type ConnectorScreenProps = {
+  appVersion?: string;
+  appBuild?: string;
   transaction: ServerTransactionSnapshot | null;
   preferredMaster: PreferredMaster;
   nearbyBridges: NearbyBridge[];
@@ -79,6 +82,8 @@ export function isConnectorActionAllowed(
       return true;
     case 'getPersonalSignInCode':
       return props.personalSignInCode?.available === true && !props.personalSignInCode.busy;
+    case 'reauthorizePersonalCode':
+      return props.personalSignInCode?.trailing === 'Pair again' && !!props.preferredMaster?.name;
     case 'clearTemp':
       return props.hasTemporaryFiles;
     case 'captureTourStart':

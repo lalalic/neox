@@ -15,7 +15,13 @@ export const dotTuple=(a:DotAgent)=>({seatId:a.id,slot:a.slot,generation:a.gener
 export const sameDot=(a:DotAgent,b:DotAgent)=>a.id===b.id&&a.slot===b.slot&&a.generation===b.generation;
 
 export function dotAgents(value:Record<string,unknown>):DotAgent[]{
-  return Array.isArray(value.agents)?value.agents.slice(0,5).map(routing).filter((a):a is DotAgent=>a!==null):[];
+  if(!Array.isArray(value.agents))return [];
+  const unique=new Map<number,DotAgent>();
+  for(const row of value.agents){
+    const agent=routing(row);
+    if(agent&&!unique.has(agent.slot))unique.set(agent.slot,agent);
+  }
+  return [...unique.values()].sort((a,b)=>a.slot-b.slot).slice(0,5);
 }
 
 export function dotThread(value:Record<string,unknown>,requested:DotAgent):DotThread|null{

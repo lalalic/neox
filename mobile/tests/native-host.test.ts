@@ -19,9 +19,22 @@ test('the shared Swift host keeps module names used by signed JavaScript bundles
   assert.deepEqual(registered.sort(), modules.slice(1).map(([, name]) => name).sort());
 });
 
-test('Jobs has no manual QA fallback action but still uses native recovery', () => {
+test('Jobs never switches back to native UI when RN is unavailable', () => {
   const jobs = source('../../Neox/App/RelayJobsView.swift');
   assert.doesNotMatch(jobs, /-neo-rn-qa|"qa":|case "fallback":/);
-  assert.match(jobs, /NeoReactHost\(screen: \.jobs, props: reactProps, onUnsupported: \{ reactUsingFallback = true \}\)/);
-  assert.match(jobs, /else \{\s*nativeJobsList/);
+  assert.match(jobs, /NeoReactHost\(screen: \.jobs, props: reactProps, onUnsupported: \{ reactUnsupported = true \}\)/);
+  assert.match(jobs, /NeoReactUnavailableView\(\)/);
+  assert.doesNotMatch(jobs, /nativeJobsList|RelayJobDetailView|NEO_RN_PILOT/);
+});
+
+test('default XcodeGen project has one RN build and no Swift-only alternate', () => {
+  const project = source('../../project.yml');
+  const app = source('../../Neox/App/NeoxApp.swift');
+  assert.match(project, /path: mobile\/native/);
+  assert.match(project, /Bundle Neo React Native/);
+  assert.match(project, /NeoMobileReactUITests:/);
+  assert.doesNotMatch(project + app, /NEO_RN_PILOT|#else\s+ChatGatewayView|#else\s+StatusView/);
+  assert.match(app, /ReactConnectorTab\(/);
+  assert.match(app, /ReactChatTab\(/);
+  assert.match(app, /ReactReviewTab\(/);
 });

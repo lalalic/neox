@@ -1,4 +1,6 @@
 import React, {useEffect, useState} from 'react';
+import * as Updates from 'expo-updates';
+import {runningVersion} from './updateModel';
 import {connectorActions} from './actions';
 import {ConnectorSettingsScreen,connectorSettingsPages,type ConnectorSettingsPage} from './ConnectorSettingsScreen';
 import {SymbolView, type SymbolViewProps} from 'expo-symbols';
@@ -73,7 +75,10 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
     else dispatch('selectMaster', {masterName: name});
   }
 
+  const running=runningVersion(Updates);
+  const currentVersion=props.appVersion ? `${props.appVersion}${props.appBuild ? ` (${props.appBuild})` : ''}` : running.native;
   if (settingsPage) return <ConnectorSettingsScreen page={settingsPage}
+    currentVersion={currentVersion}
     onBack={()=>setSettingsPage(null)}
     master={preferredMaster?.name??''}
     authenticated={credentialState.authenticated}
@@ -115,7 +120,8 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
         if(item.kind==='rest'&&!feedback)return null;
         return <React.Fragment key={item.id}>
           {index>0?<View style={styles.separator}/>:null}
-          <ActionRow title={item.title} symbol={item.symbol} onPress={()=>dispatch(item.id)}
+          <ActionRow title={item.title} symbol={item.symbol}
+            onPress={()=>dispatch(feedback?.trailing==='Pair again' ? 'reauthorizePersonalCode' : item.id)}
             disabled={feedback?(!feedback.available||feedback.busy):false} trailing={feedback?.trailing} busy={feedback?.busy}
             testID={item.testID} accessibilityLabel={item.kind==='native'?item.accessibilityLabel:item.title}/>
         </React.Fragment>;
@@ -151,7 +157,7 @@ export function ConnectorScreen(props: ConnectorScreenProps) {
           <Icon name={item.icon} tint={color.blue}/>
           <View style={styles.flex}>
             <Text style={styles.rowTitle}>{item.title}</Text>
-            <Text style={styles.muted}>{item.hint}</Text>
+            <Text style={styles.muted}>{item.key==='updates'?`Current: ${currentVersion}`:item.hint}</Text>
           </View>
           <Icon name="chevron.right" size={14}/>
         </Pressable>

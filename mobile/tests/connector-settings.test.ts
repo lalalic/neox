@@ -40,6 +40,9 @@ test('Connector settings, privacy, storage and OTA update controls live in RN',(
   assert.match(settings,/connectorNeoWebsite/);
   assert.match(settings,/Restart to Apply/);
   assert.match(settings,/runningVersion\(Updates\)/);
+  assert.match(settings,/connectorAppVersion/);
+  assert.match(connector,/Current: \$\{currentVersion\}/);
+  assert.doesNotMatch(settings,/title: 'Version'/);
   for(const id of ['connectorNativeVersion','connectorUIVersion','connectorReleaseID']) assert.match(settings,new RegExp(id));
   assert.doesNotMatch(settings,/connectorActiveUpdateID|Updates\.(?:updateId|runtimeVersion|channel)|probeUpdateService|neoPersonalURLs|Personal API|Current JS|JavaScript UI|Signing Certificate/i);
   assert.doesNotMatch(settings+hook+model,/setUpdateURLAndRequestHeadersOverride|disableAntiBrickingMeasures/);

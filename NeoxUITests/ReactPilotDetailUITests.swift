@@ -1,6 +1,6 @@
 import XCTest
 
-/// Explicitly targets the opt-in NEO_RN_PILOT build. This suite verifies real
+/// Targets the RN-only build. This suite verifies real
 /// native bridges using deterministic local presentation fixtures, not live
 /// owner data and not a physically connected iPhone.
 final class ReactPilotDetailUITests: XCTestCase {
@@ -13,7 +13,13 @@ final class ReactPilotDetailUITests: XCTestCase {
         let destination = app.buttons["neoChatDestination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 20))
         XCTAssertTrue(destination.label.contains("Neo Chat"))
+        // The destination selector belongs at the bottom center of the composer,
+        // rather than occupying a line above the message editor.
+        XCTAssertGreaterThan(destination.frame.midY, composer.frame.midY)
+        XCTAssertLessThan(abs(destination.frame.midX - composer.frame.midX), 24)
         destination.tap()
+        XCTAssertTrue(app.buttons["neoChatChooseDefault"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["neoChatChooseDot-1"].waitForExistence(timeout: 10))
         let agent = app.buttons["neoChatChooseDot-2"]
         XCTAssertTrue(agent.waitForExistence(timeout: 10))
         agent.tap()
