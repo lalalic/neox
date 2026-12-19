@@ -63,8 +63,6 @@ function UpdatePage({currentVersion}: {currentVersion:string}) {
       <Detail label="Native runtime" value={version.native} id="connectorNativeVersion"/>
       <View style={styles.divider}/>
       <Detail label="UI version" value={version.ui} id="connectorUIVersion"/>
-      {version.release?<><View style={styles.divider}/>
-        <Detail label="Release ID" value={version.release} id="connectorReleaseID"/></>:null}
     </Section>
     <Section title="Software Update">
       <Action id="connectorCheckUpdates" icon="arrow.down.circle"

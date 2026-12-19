@@ -43,7 +43,8 @@ test('Connector settings, privacy, storage and OTA update controls live in RN',(
   assert.match(settings,/connectorAppVersion/);
   assert.match(connector,/Current: \$\{currentVersion\}/);
   assert.doesNotMatch(settings,/title: 'Version'/);
-  for(const id of ['connectorNativeVersion','connectorUIVersion','connectorReleaseID']) assert.match(settings,new RegExp(id));
+  for(const id of ['connectorNativeVersion','connectorUIVersion']) assert.match(settings,new RegExp(id));
+  assert.doesNotMatch(settings,/Release ID|connectorReleaseID/);
   assert.doesNotMatch(settings,/connectorActiveUpdateID|Updates\.(?:updateId|runtimeVersion|channel)|probeUpdateService|neoPersonalURLs|Personal API|Current JS|JavaScript UI|Signing Certificate/i);
   assert.doesNotMatch(settings+hook+model,/setUpdateURLAndRequestHeadersOverride|disableAntiBrickingMeasures/);
   assert.match(settings,/Linking\.openSettings\(\)/);

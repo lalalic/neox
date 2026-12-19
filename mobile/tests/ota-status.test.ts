@@ -114,11 +114,21 @@ test('OTA-owned public service registry carries no secret or native override',()
   for(const key of Object.keys(neoPublicServices)) assert.match(neoPublicServices[key as keyof typeof neoPublicServices],/^https:\/\//);
 });
 
-test('version shows the running native runtime and signed UI release, not a pending update',()=>{
-  const info={runtimeVersion:'neo-mobile-native-7',updateId:'e1c4e239-86ec-45b6-aeed-688df289d0a9',
-    createdAt:new Date('2026-12-14T22:43:00Z'),isEmbeddedLaunch:false,isEnabled:true};
-  assert.deepEqual(runningVersion(info),{native:'neo-mobile-native-7',ui:'2026-12-14 22:43:00 UTC',release:info.updateId});
-  assert.equal(runningVersion({...info,isEmbeddedLaunch:true}).ui,'Built-in');
-  assert.deepEqual(runningVersion({runtimeVersion:null,updateId:null,createdAt:null,isEmbeddedLaunch:false,isEnabled:false}),
-    {native:'Unavailable',ui:'Unavailable',release:null});
+test('version shows the running UI in local time, never a release ID or pending update',()=>{
+  const original=process.env.TZ;
+  try {
+    process.env.TZ='America/Toronto';
+    const info={runtimeVersion:'neo-mobile-native-7',updateId:'e1c4e239-86ec-45b6-aeed-688df289d0a9',
+      createdAt:new Date('2026-12-14T02:03:04Z'),isEmbeddedLaunch:false,isEnabled:true};
+    assert.deepEqual(runningVersion(info),{native:'neo-mobile-native-7',ui:'2026-12-13 21:03:04'});
+    assert.equal(runningVersion({...info,createdAt:new Date('2026-07-14T02:03:04Z')}).ui,'2026-07-13 22:03:04');
+    assert.equal(runningVersion({...info,isEmbeddedLaunch:true}).ui,'Built-in');
+    assert.equal(runningVersion({...info,createdAt:null}).ui,'Unavailable');
+    assert.equal(runningVersion({...info,createdAt:new Date('invalid')}).ui,'Unavailable');
+    assert.deepEqual(runningVersion({runtimeVersion:null,createdAt:null,isEmbeddedLaunch:false,isEnabled:false}),
+      {native:'Unavailable',ui:'Unavailable'});
+  } finally {
+    if(original===undefined) delete process.env.TZ;
+    else process.env.TZ=original;
+  }
 });
