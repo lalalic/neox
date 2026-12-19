@@ -150,7 +150,7 @@
   {
     "name": "content",
     "title": "Read typed content",
-    "description": "Read an authorized local file and return one typed MCP image, audio or text block. Uses Core filesystem path and access rules. Requires explicit MIME type; rejects URLs, mismatched file signatures and files over 2 MiB.",
+    "description": "Read an authorized local file and return one typed MCP image, audio or text block. Uses Core filesystem path and access rules. Requires explicit MIME type; rejects URLs, mismatched file signatures and files over 5 MiB.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -265,10 +265,27 @@ fn content_returns_typed_mcp_blocks_without_a_text_or_structured_wrapper() {
         text["result"]["content"],
         json!([{"type":"text","text":"Neo typed content\n你好"}])
     );
+    // The complete 5 MiB payload must survive a typed MCP response; the next byte is rejected.
+    let at_limit = temp.join("at-content-ceiling.txt");
+    std::fs::write(&at_limit, vec![b'x'; 5 * 1024 * 1024]).unwrap();
+    let accepted = server.call(
+        22,
+        "content",
+        json!({"path":at_limit,"mimeType":"text/plain"}),
+    );
+    assert_eq!(accepted["result"]["isError"], false);
+    assert_eq!(accepted["result"]["content"][0]["type"], "text");
+    assert_eq!(
+        accepted["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .len(),
+        5 * 1024 * 1024
+    );
     let oversized = temp.join("over-ceiling");
     std::fs::File::create(&oversized)
         .unwrap()
-        .set_len(2 * 1024 * 1024 + 1)
+        .set_len(5 * 1024 * 1024 + 1)
         .unwrap();
     let fifo = temp.join("named-pipe");
     use std::os::unix::ffi::OsStrExt;

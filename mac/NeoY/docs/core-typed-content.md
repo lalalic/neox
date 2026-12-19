@@ -15,5 +15,5 @@ RIFF/WAVE is an MCP audio block; UTF-8 plain text is an MCP text block. Media
 bytes are encoded only as an MCP protocol field, never inserted in prompt
 text. Choose the MIME type explicitly; the tool checks file data/signature,
 not the filename, and rejects directories, special files, unsupported types,
-mismatches and files greater than its 2 MiB ceiling. The deployment may set a
+mismatches and files greater than its 5 MiB ceiling. The deployment may set a
 smaller existing Core output bound. Bytes are not transcoded or persisted.

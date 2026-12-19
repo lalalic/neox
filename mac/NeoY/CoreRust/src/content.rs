@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
-const MAX_CONTENT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONTENT_BYTES: usize = 5 * 1024 * 1024;
 
 pub fn read(handlers: &Handlers, arguments: &Value) -> ToolResult {
     handlers.require_unlocked()?;
