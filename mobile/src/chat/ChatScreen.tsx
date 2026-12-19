@@ -33,6 +33,8 @@ export type ChatScreenProps = {
   onAction: (action: string, payload?: Record<string, unknown>) => void;
   destination?: {label:string;choose:()=>void};
   textOnly?: boolean;
+  compactAgent?: boolean;
+  attachmentLimit?: number;
   blocked?: boolean;
   composerError?: string;
   placeholder?: string;
@@ -56,7 +58,7 @@ export function ChatScreen({
   draft,
   voiceState,
   dictationState,
-  onAction, destination, textOnly=false, blocked=false, composerError, placeholder,
+  onAction, destination, textOnly=false, compactAgent=false, attachmentLimit=CHAT_MAX_ATTACHMENTS, blocked=false, composerError, placeholder,
 }: ChatScreenProps) {
   const [localDraft, setLocalDraft] = useState(draft);
   const [addVisible, setAddVisible] = useState(false);
@@ -144,14 +146,14 @@ export function ChatScreen({
           <TextInput
             testID="neoChatComposer"
             accessibilityLabel="Message"
-            accessibilityHint={textOnly ? placeholder : undefined}
+            accessibilityHint={compactAgent ? placeholder : undefined}
             value={localDraft}
             onChangeText={updateDraft}
             placeholder={placeholder??(voiceBusy ? voiceState.phase === 'thinking' ? 'Waiting for reply…' : 'Listening…' : 'Message')}
             placeholderTextColor={PlatformColor('placeholderText')}
             multiline
             textAlignVertical="top"
-            style={[styles.input,textOnly&&styles.dotInput]}
+            style={[styles.input,compactAgent&&styles.dotInput]}
           />
 
           {composerError && localDraft.trim() ?
@@ -185,9 +187,9 @@ export function ChatScreen({
             {!textOnly ? <>
               <ActionButton
                 testID="neoChatAdd"
-                label={attachments.length >= CHAT_MAX_ATTACHMENTS ? 'Attachment limit reached' : 'Add photo or file'}
+                label={attachments.length >= attachmentLimit ? 'Attachment limit reached' : 'Add photo or file'}
                 symbol="plus"
-                disabled={attachments.length >= CHAT_MAX_ATTACHMENTS}
+                disabled={attachments.length >= attachmentLimit}
                 onPress={() => setAddVisible(true)}
               />
               <ActionButton testID="neoChatClearHistory" label="Clear chat history" symbol="trash"
@@ -220,9 +222,9 @@ export function ChatScreen({
               disabled={!canSend}
               send
             />
-            {destination ? <View pointerEvents="box-none" style={styles.destinationOverlay}>
+            {destination ? <View pointerEvents="box-none" style={[styles.destinationOverlay, compactAgent && styles.agentDestinationOverlay]}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Chat destination, ${destination.label}`}
-                testID="neoChatDestination" onPress={destination.choose} style={styles.destination}>
+                testID="neoChatDestination" onPress={destination.choose} style={[styles.destination, !compactAgent && styles.mainDestination]}>
                 <Text numberOfLines={1} style={styles.destinationText}>{destination.label} ▾</Text>
               </Pressable>
             </View> : null}
@@ -234,7 +236,7 @@ export function ChatScreen({
         onDismiss={()=>{
           const source=nextPicker.current;
           nextPicker.current=null;
-          if (source && attachments.length<CHAT_MAX_ATTACHMENTS) onAction(action.addAttachment,{source});
+          if (source && attachments.length<attachmentLimit) onAction(action.addAttachment,{source});
         }}>
         <View style={styles.scrim}>
           <View style={styles.dialog} accessibilityRole="menu">
@@ -370,7 +372,9 @@ function renderInline(text: string) {
 
 const styles = StyleSheet.create({
   destinationOverlay: {position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center',justifyContent:'center'},
-  destination: {maxWidth:'42%',minHeight:30,paddingHorizontal:10,justifyContent:'center'},
+  agentDestinationOverlay: {left:76,right:114},
+  mainDestination: {maxWidth:'42%'},
+  destination: {maxWidth:'100%',minHeight:30,paddingHorizontal:10,justifyContent:'center'},
   destinationText: {color:PlatformColor('systemBlue'),fontSize:14,fontWeight:'500',textAlign:'center'},
   screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },
   transcript: { flex: 1 },

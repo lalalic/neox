@@ -50,3 +50,14 @@ export function dotComposerPlaceholder(thread:DotThread|null, sending:boolean, e
   if (thread.questionId) return 'Answer neo';
   return thread.canSteer ? 'Working, steer neo' : 'Neo unavailable';
 }
+
+export function firstSpokenReply(items:ChatItem[], baseline:Set<string>, sent:string):string|null {
+  const newlyVisible=items.filter(item=>!baseline.has(item.id));
+  const own=newlyVisible.filter(item=>item.kind==='owner'&&item.text.trim()===sent.trim());
+  if(own.length!==1)return null;
+  for(const item of newlyVisible.slice(newlyVisible.indexOf(own[0])+1)) {
+    if(item.kind==='owner')return null;
+    if(item.kind==='report'&&item.text.trim())return item.text;
+  }
+  return null;
+}

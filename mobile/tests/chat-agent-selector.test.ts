@@ -18,7 +18,7 @@ test('Chat destination is an interactive selector at the bottom center of both c
   const editor=source.indexOf('testID="neoChatComposer"');
   const selector=source.indexOf('testID="neoChatDestination"');
   assert.ok(editor>=0&&actions>editor&&selector>actions);
-  assert.match(source,/pointerEvents="box-none" style=\{styles.destinationOverlay\}/);
+  assert.match(source,/pointerEvents="box-none" style=\{\[styles.destinationOverlay, compactAgent && styles.agentDestinationOverlay\]\}/);
   assert.match(source,/destinationOverlay: \{position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center'/);
   assert.match(source,/testID="neoChatDestination" onPress=\{destination.choose\}/);
   const destStyle=source.match(/destination: \{([^}]+)\}/)?.[1]??'';
@@ -26,6 +26,7 @@ test('Chat destination is an interactive selector at the bottom center of both c
   assert.doesNotMatch(destStyle,/border|backgroundColor|shadow|elevation/);
   assert.match(source,/\{destination \? <View pointerEvents="box-none"/);
   assert.match(source,/testID="neoChatSend"/);
+  assert.match(source,/agentDestinationOverlay: \{left:76,right:114\}/);
   assert.match(source,/!textOnly \? <>/);
 });
 

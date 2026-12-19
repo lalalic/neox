@@ -166,5 +166,19 @@ the active **Dots** seats for an explicitly paired phone. A selected
 seat has its own transcript and draft. A waiting question receives an
 answer; otherwise the message becomes a direction for that exact seat
 and generation. A changed seat is never silently substituted. The
-mobile Dots composer is text-only; it does not clear, replace, or delete
-agents or archives. The recent transcript is bounded for mobile.
+Older native builds use a text-only Dots composer. The recent transcript is
+bounded for mobile. Mobile never permanently deletes archives.
+
+
+### Neos agent chat controls
+
+The agent composer uses the same photo/file picker, microphone and voice
+controls as main Chat but keeps a separate draft and temporary files for
+each selected seat/generation. Attachments use the existing authenticated
+Neos path (three files, 5 MiB per file, 10 MiB combined); no file bytes or
+credentials pass through JavaScript. Clear is the same confirmed action as on
+Neos web: it archives the chat and releases the worker’s seat through the
+existing Close handshake.
+Voice reads new replies only after the spoken turn appears in that selected
+transcript, and it stops on a destination switch. This requires the signed
+native-11 app; older runtimes keep their functional text composer.

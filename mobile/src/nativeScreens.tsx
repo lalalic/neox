@@ -1,9 +1,9 @@
 import React from 'react';
-import {NativeModules} from 'react-native';
+import {Alert, NativeModules} from 'react-native';
 import {ChatScreen} from './chat/ChatScreen';
 import {DotsDestinationPicker} from './chat/DotsDestinationPicker';
 import {useDotsChat} from './chat/useDotsChat';
-import {dotComposerPlaceholder} from './chat/dots';
+import {dotComposerPlaceholder,dotTuple} from './chat/dots';
 import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
 import {type ReviewGroup} from './review/model';
@@ -58,19 +58,61 @@ export function ReactChatRoot(props:NativeProps) {
   const bridge=NativeModules.NeoMobileBridge;
   const rest:RESTTransport|undefined=typeof bridge?.rest==='function'
     ? (session,method,route,body)=>bridge.rest(session,method,route,body) : undefined;
-  const dots=useDotsChat(rest,str(props.session),paired?.enabled===true,str(paired?.revision));
+  const sendNative=(action:string,payload:NativePayload={})=>dispatch(props.session,'chat',action,payload);
+  const nativeControls=props.dotsComposerEnabled===true;
+  const dots=useDotsChat(rest,str(props.session),paired?.enabled===true,str(paired?.revision),{
+    voice:(id,text)=>sendNative(text?'dotsVoiceReply':'dotsVoiceFailure',text?{id,text}:{id}),
+    sentFiles:ids=>{if(dots.selected)sendNative('discardDotsFiles',{...dotTuple(dots.selected),ids:JSON.stringify(ids)});},
+  });
   const selected=dots.selected;
+  const nativeSelected=!!selected&&(!nativeControls||props.dotsSelection===`${selected.id}:${selected.generation}`);
+  const voiceEvent=props.dotsVoiceTurn as {id?:unknown;text?:unknown}|undefined;
+  const seenVoice=React.useRef('');
+  const dictationPrefix=React.useRef('');
+  React.useEffect(()=>{
+    if(!nativeControls)return;
+    sendNative('selectDots',selected?dotTuple(selected):{});
+    return ()=>{sendNative('selectDots');};
+  },[selected?.id,selected?.generation,props.session,paired?.revision,nativeControls]);
+  React.useEffect(()=>{
+    if(!nativeSelected||!voiceEvent||typeof voiceEvent.id!=='string'||typeof voiceEvent.text!=='string'||
+      voiceEvent.id===seenVoice.current)return;
+    seenVoice.current=voiceEvent.id;
+    void dots.send([],{id:voiceEvent.id,text:voiceEvent.text});
+  },[nativeSelected,voiceEvent?.id]);
+  React.useEffect(()=>{
+    const value=str(props.dotsDictationText);
+    if(!nativeSelected||!value)return;
+    const seed=dictationPrefix.current;
+    dots.updateDraft(Array.from(seed+(seed&&!/\s$/.test(seed)?' ':'')+value).slice(0,2000).join(''));
+  },[nativeSelected,props.dotsDictationText]);
+  const dotFiles=nativeSelected?rows(props.dotsAttachments).map(item=>({id:str(item.id),name:str(item.name)})):[];
+  const dotItems=dots.thread?.items??[];
   const destination=dots.canUse?{label:selected?.title??'Neo Chat',choose:()=>void dots.openPicker()}:undefined;
   return <>
-    {selected ? <ChatScreen key={selected.id} items={dots.thread?.items??[]} attachments={[]} draft={dots.draft}
-      voiceState={{phase:'idle'}} dictationState={{phase:'idle'}} textOnly destination={destination}
-      blocked={dots.sending||!(dots.thread?.canSteer||dots.thread?.questionId)}
-      composerError={dots.error}
-      placeholder={dotComposerPlaceholder(dots.thread,dots.sending,dots.error)}
+    {selected ? <ChatScreen key={selected.id+':'+selected.generation} items={dotItems} attachments={dotFiles} draft={dots.draft}
+      voiceState={nativeSelected?voiceState:{phase:'idle'}} dictationState={nativeSelected?dictationState:{phase:'idle'}}
+      destination={destination} compactAgent textOnly={!nativeControls} attachmentLimit={3}
+      blocked={!nativeSelected||dots.sending||!(dots.thread?.canSteer||dots.thread?.questionId)}
+      composerError={dots.error||str(props.dotsAttachmentError)}
+      placeholder={dotComposerPlaceholder(dots.thread,dots.sending,dots.error||str(props.dotsAttachmentError))}
       onAction={(action,payload)=>{
         if(action==='draft.change'&&typeof payload?.draft==='string')dots.updateDraft(payload.draft);
-        else if(action==='send')void dots.send();
         else if(action==='preview.markcut')onAction(action,payload);
+        else if(!nativeSelected)return;
+        else if(action==='send'){
+          if(nativeControls)sendNative('stopChatAudio');
+          void dots.send(dotFiles.map(f=>f.id));
+        }
+        else if(action==='history.clear'){
+          Alert.alert('Clear this agent?', 'This archives the chat and stops this worker. A replacement will take its seat.',[
+            {text:'Cancel',style:'cancel'},
+            {text:'Clear',style:'destructive',onPress:()=>{sendNative('stopChatAudio');void dots.clear(selected);}}
+          ]);
+        } else {
+          if(action==='dictation.toggle'&&!props.dictationRecording&&!props.dictationStarting)dictationPrefix.current=dots.draft;
+          onAction(action,payload);
+        }
       }}/> : <ChatScreen key="neo-chat" items={items} attachments={attachments} draft={str(props.draft)}
       voiceState={voiceState} dictationState={dictationState} onAction={onAction} destination={destination}/>}
     <DotsDestinationPicker visible={dots.picker} agents={dots.agents} error={dots.error} loading={dots.loading}

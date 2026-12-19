@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pairedREST,PairedRESTError,type RESTTransport} from '../src/services/pairedREST.ts';
-import {dotAgents,dotThread,dotTuple,dotComposerPlaceholder} from '../src/chat/dots.ts';
+import {dotAgents,dotThread,dotTuple,dotComposerPlaceholder,firstSpokenReply} from '../src/chat/dots.ts';
 const session='01234567-1234-1234-1234-012345678901';
 
 test('REST carries typed server actions only; URLs, queries and nested paths never reach Swift',async()=>{
@@ -45,4 +45,16 @@ test('Neos shows web-compatible state in the input placeholder',()=>{
  assert.equal(dotComposerPlaceholder(base,false,''),'Neo unavailable');
  assert.equal(dotComposerPlaceholder(base,true,''),'Sending…');
  assert.equal(dotComposerPlaceholder(base,false,'Try again.'),'Try again.');
+});
+
+test('spoken reply waits for this sent message in the selected transcript',()=>{
+ const row=(id:string,kind:'owner'|'report',text:string)=>({id,kind,text,at:'',dateLabel:'',source:null});
+ const original=row('original','report','Old report');
+ const ours=row('ours','owner','Spoken text');
+ const next=row('next','report','Reply');
+ const seen=new Set(['original']);
+ assert.equal(firstSpokenReply([original,next],seen,'Spoken text'),null);
+ assert.equal(firstSpokenReply([original,next,ours],seen,'Spoken text'),null);
+ assert.equal(firstSpokenReply([original,ours,next],seen,'Spoken text'),'Reply');
+ assert.equal(firstSpokenReply([original,ours,{...ours,id:'duplicate'},next],seen,'Spoken text'),null);
 });

@@ -42,9 +42,28 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertEqual(mapped["questionId"] as? String,q)
         answer["questionId"] = NSNull()
         XCTAssertEqual(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer))?.route,"steer")
+        answer["attachments"] = [["name":"synthetic.txt","data":"SGVsbG8="]]
+        answer["text"] = ""
+        let upload = try XCTUnwrap(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
+        let forwarded = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(upload.body)) as? [String:Any])
+        XCTAssertEqual(forwarded["attachments"] as? [[String:String]], [["name":"synthetic.txt","data":"SGVsbG8="]])
+        answer["attachments"] = [["name":"synthetic.txt","path":"/tmp/unsafe"]]
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
+        answer["attachments"] = [[String:String]]()
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
         answer["operation"]="delete-archive"
         XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
         XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/close",body:try data(select)))
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-clear",body:try data(select)))
+        var clear=select;clear["confirmed"]=false
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-clear",body:try data(clear)))
+        clear["confirmed"]=1
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-clear",body:try data(clear)))
+        clear["confirmed"]=true
+        XCTAssertEqual(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-clear",body:try data(clear))?.route,"close")
+        clear["generation"]=0
+        XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-clear",body:try data(clear)))
+
     }
 
     func testNativeMenuIssuerSharesExistingCodeContract() throws {

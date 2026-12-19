@@ -1127,7 +1127,7 @@ final class RemoteMCPClient: ObservableObject {
         guard endpoint == selected, credentialGeneration == generation, oauthGrant?.origin == grant.origin else {
             throw RemoteError.missingCredential
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: action.route == "/dots-send" ? 60 : 15)
         request.httpMethod = action.method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(Self.persistentDeviceID(), forHTTPHeaderField: "X-Neo-Mobile-Device")
