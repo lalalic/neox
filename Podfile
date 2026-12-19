@@ -5,6 +5,18 @@ ENV['EX_UPDATES_CUSTOM_INIT'] = '1'
 ENV['EX_UPDATES_NATIVE_DEBUG'] = '1'
 require File.join(project_root, 'node_modules/expo/scripts/autolinking')
 require File.join(project_root, 'node_modules/react-native/scripts/react_native_pods')
+# React Native's upstream post-install helper scans every Info.plist under
+# the Xcode project root, including NeoY's unrelated macOS app. The iOS
+# app already declares this setting in its tracked plist; verify only it.
+module NeoxNewArchitecturePlist
+  def set_RCTNewArchEnabled_in_info_plist(_installer, enabled)
+    info = Xcodeproj::Plist.read_from_path(File.join(__dir__, 'Neox/Info.plist'))
+    unless info['RCTNewArchEnabled'] == enabled
+      raise "Neox/Info.plist must match React Native's New Architecture requirement"
+    end
+  end
+end
+NewArchitectureHelper.singleton_class.prepend(NeoxNewArchitecturePlist)
 platform :ios, '18.0'
 project 'Neox.xcodeproj'
 install! 'cocoapods', :deterministic_uuids => false
