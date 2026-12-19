@@ -113,9 +113,9 @@ enum NeoSpriteStudioWeb {
         if alias {
             return Reply(status: 302, headers: security.merging(["Location": entry]) { _, new in new })
         }
-        guard let url = Bundle.main.url(forResource: asset.name, withExtension: asset.ext),
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 400_000
-        else { return Reply(status: 503) }
+        guard let data = try? NeoSpriteStudioRelease.asset(asset.name, asset.ext, limit: 400_000, bundled: {
+            Bundle.main.url(forResource: asset.name, withExtension: asset.ext)
+        }) else { return Reply(status: 503) }
         var responseHeaders = security
         if document { responseHeaders["Set-Cookie"] = proof.cookie }
         if method == "HEAD" {

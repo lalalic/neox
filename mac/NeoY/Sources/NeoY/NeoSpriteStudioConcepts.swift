@@ -50,14 +50,14 @@ enum NeoSpriteStudioConcepts {
                 guard let selected = try JSONSerialization.jsonObject(with: body) as? [String: String],
                       Set(selected.keys) == ["pngBase64", "style", "customStyle"],
                       let png = selected["pngBase64"], !png.isEmpty, png.utf8.count <= 1_398_104,
-                      let style = selected["style"], ["comic", "storybook", "pixel", "custom"].contains(style),
+                      let style = selected["style"], !style.isEmpty, style.utf8.count <= 64,
                       let custom = selected["customStyle"], custom.utf8.count <= 1_600
                 else { throw Failure.malformed }
                 fields["pngBase64"] = png
-                fields["visualStyle"] = style
-                fields["customStyle"] = custom
+                fields["instructions"] = try NeoSpriteStudioRelease.instructions(style: style, custom: custom)
             } else {
                 fields["pngBase64"] = body.base64EncodedString()
+                fields["instructions"] = try NeoSpriteStudioRelease.instructions(style: "comic", custom: "")
             }
             if let requestKey {
                 guard let id = UUID(uuidString: requestKey), id.uuidString.lowercased() == requestKey

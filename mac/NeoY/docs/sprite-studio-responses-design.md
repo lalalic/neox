@@ -109,3 +109,31 @@ Before replacing the current Studio integration:
 4. Verify retry does not generate twice, Clear/Cancel discards late output, an
    invalid PNG or mismatched digest is not shown, and desktop Sprite stays
    unchanged. Keep the existing integration live until these checks pass.
+
+## Independent Studio web releases
+
+Studio owns page assets and creative instructions, not Neo/Dots model policy.
+After the one-time compatible gateway/backend upgrade, changing the page or
+its prompt catalog only publishes a new Studio release; an already-running
+gateway reads the newly selected release on the next request. The native
+gateway still owns the existing same-origin sign-in, native camera helpers
+where required, and the fixed local model adapter. No new MCP tool, browser
+bearer, public file mount, or parallel sign-in is introduced.
+
+The signed Generate action is the request; no separate approval prompt is
+shown. It still uses Neo's existing file access and keeps the selected
+source, exact result and destination together during the request. The
+client sends creative text; the model adapter adds the verified file/output
+contract, and submits the same standard Responses body and renders only a
+validated result after completion. An acceptance receipt is not a preview.
+
+On Neo Master, use `python3 mac/NeoY/scripts/publish-studio-web.py --root
+<NeoY support directory>/sprite-studio-web` from a verified Studio checkout.
+The publisher writes the allowlisted assets and prompt catalog to an immutable
+versioned directory and atomically updates `current`. It does not restart
+Neo.app or Neos, expose the release directory publicly, or change permissions
+on any user file. Save the previous revision before switching; roll back by
+atomically restoring the old owner-private selector. If no independent release
+exists, the gateway serves the signed bundle fallback. A malformed deployed
+release fails closed. The duplicate legacy creative format remains temporarily
+supported solely for the initial rolling upgrade and its rollback.

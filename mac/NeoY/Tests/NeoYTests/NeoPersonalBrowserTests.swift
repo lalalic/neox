@@ -351,6 +351,37 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
+    func testSpriteStudioReleaseCanSwitchWithoutRestart() throws {
+        let (parent, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("sprite-studio-web")
+        let fallback = parent.appendingPathComponent("fallback")
+        try Data("embedded".utf8).write(to: fallback)
+        let read = { try NeoSpriteStudioRelease.asset("SpriteStudioApp", "mjs", limit: 200,
+                                                      root: root, bundled: { fallback }) }
+        XCTAssertEqual(try read(), Data("embedded".utf8))
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        let current = root.appendingPathComponent("current")
+        for marker in ["a", "b"] {
+            let id = String(repeating: marker, count: 64)
+            let version = root.appendingPathComponent(id)
+            try fm.createDirectory(at: version, withIntermediateDirectories: false,
+                                   attributes: [.posixPermissions: 0o700])
+            let asset = version.appendingPathComponent("SpriteStudioApp.mjs")
+            try store(marker, at: asset)
+            try store(id, at: current)
+            XCTAssertEqual(try read(), Data(marker.utf8))
+        }
+        try store("../escaped", at: current)
+        XCTAssertThrowsError(try read(), "Malformed selector must fail closed")
+        let id = String(repeating: "c", count: 64), link = root.appendingPathComponent(id)
+        try fm.createSymbolicLink(at: link, withDestinationURL: parent)
+        try store(id, at: current)
+        XCTAssertThrowsError(try read(), "Symlink release must not be served")
+    }
+
     @MainActor
     func testSpriteStudioWithAuthenticatedChrome() async throws {
         let env = ProcessInfo.processInfo.environment

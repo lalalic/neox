@@ -1,0 +1,8 @@
+{
+  "base": "Create one full-body 2D Q-style Sprite, with a big head and a short body roughly three heads tall. Keep the person recognizable: preserve their apparent age, face shape, complexion, hair, glasses, facial hair and memorable features when present. Frame head to shoes with no text, logos or extra people.",
+  "presets": {
+    "comic": "Clean cel-shaded comic: crisp dark ink contours, flat clear colors, two-tone shadows, bright expressive eyes, simple light backdrop.",
+    "storybook": "Soft storybook illustration: pastel gouache on subtly textured paper, colored-pencil outlines, rounded shapes, warm diffused light and muted shadows.",
+    "pixel": "Retro pixel-art game Sprite: deliberate square pixels on a 64-by-64 design grid, an approximately 16-color palette, stepped outlines, hard-edged shading and nearest-neighbor enlargement. Do not blur the pixel edges."
+  }
+}
