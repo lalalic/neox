@@ -3,6 +3,7 @@ import {NativeModules} from 'react-native';
 import {ChatScreen} from './chat/ChatScreen';
 import {DotsDestinationPicker} from './chat/DotsDestinationPicker';
 import {useDotsChat} from './chat/useDotsChat';
+import {dotComposerPlaceholder} from './chat/dots';
 import type {ChatItem, ChatVoiceState, ChatDictationState} from './chat/model';
 import {ReviewScreen} from './review/ReviewScreen';
 import {type ReviewGroup} from './review/model';
@@ -64,8 +65,8 @@ export function ReactChatRoot(props:NativeProps) {
     {selected ? <ChatScreen key={selected.id} items={dots.thread?.items??[]} attachments={[]} draft={dots.draft}
       voiceState={{phase:'idle'}} dictationState={{phase:'idle'}} textOnly destination={destination}
       blocked={dots.sending||!(dots.thread?.canSteer||dots.thread?.questionId)}
-      composerStatus={dots.error||(dots.sending?'Sending…':dots.thread?.status||undefined)}
-      placeholder={dots.thread?.questionId?'Answer this agent':`Message ${selected.title}`}
+      composerError={dots.error}
+      placeholder={dotComposerPlaceholder(dots.thread,dots.sending,dots.error)}
       onAction={(action,payload)=>{
         if(action==='draft.change'&&typeof payload?.draft==='string')dots.updateDraft(payload.draft);
         else if(action==='send')void dots.send();

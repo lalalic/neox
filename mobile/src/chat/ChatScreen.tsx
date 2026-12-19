@@ -34,7 +34,7 @@ export type ChatScreenProps = {
   destination?: {label:string;choose:()=>void};
   textOnly?: boolean;
   blocked?: boolean;
-  composerStatus?: string;
+  composerError?: string;
   placeholder?: string;
 };
 
@@ -56,7 +56,7 @@ export function ChatScreen({
   draft,
   voiceState,
   dictationState,
-  onAction, destination, textOnly=false, blocked=false, composerStatus, placeholder,
+  onAction, destination, textOnly=false, blocked=false, composerError, placeholder,
 }: ChatScreenProps) {
   const [localDraft, setLocalDraft] = useState(draft);
   const [addVisible, setAddVisible] = useState(false);
@@ -141,11 +141,10 @@ export function ChatScreen({
 
       <View style={styles.composerOuter}>
         <View style={styles.composer}>
-          {composerStatus ? <Text style={styles.routeStatus} accessibilityLiveRegion="polite">{composerStatus}</Text> : null}
-
           <TextInput
             testID="neoChatComposer"
             accessibilityLabel="Message"
+            accessibilityHint={textOnly ? placeholder : undefined}
             value={localDraft}
             onChangeText={updateDraft}
             placeholder={placeholder??(voiceBusy ? voiceState.phase === 'thinking' ? 'Waiting for reply…' : 'Listening…' : 'Message')}
@@ -154,6 +153,9 @@ export function ChatScreen({
             textAlignVertical="top"
             style={[styles.input,textOnly&&styles.dotInput]}
           />
+
+          {composerError && localDraft.trim() ?
+            <Text style={styles.error} accessibilityLiveRegion="polite">{composerError}</Text> : null}
 
           {(dictationState.error || voiceState.error) ? (
             <Text style={styles.error} accessibilityLiveRegion="polite">
@@ -370,7 +372,6 @@ const styles = StyleSheet.create({
   destinationOverlay: {position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center',justifyContent:'center'},
   destination: {maxWidth:'42%',minHeight:30,paddingHorizontal:10,justifyContent:'center'},
   destinationText: {color:PlatformColor('systemBlue'),fontSize:14,fontWeight:'500',textAlign:'center'},
-  routeStatus: {fontSize:12, color:PlatformColor('secondaryLabel'), paddingHorizontal:12, paddingVertical:2},
   screen: { flex: 1, backgroundColor: PlatformColor('systemBackground') },
   transcript: { flex: 1 },
   transcriptContent: { paddingHorizontal: 16, paddingVertical: 14, gap: 12, flexGrow: 1 },

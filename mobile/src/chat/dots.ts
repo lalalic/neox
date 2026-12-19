@@ -41,3 +41,12 @@ export function dotThread(value:Record<string,unknown>,requested:DotAgent):DotTh
     status: typeof value.ownerProgress==='string' ? status[value.ownerProgress]??'' :
       hex(q.id)?'Waiting for your answer': a.state==='working'?'Agent is working':''};
 }
+
+
+export function dotComposerPlaceholder(thread:DotThread|null, sending:boolean, error:string):string {
+  if (sending) return 'Sending…';
+  if (error) return error;
+  if (!thread) return 'Loading conversation…';
+  if (thread.questionId) return 'Answer neo';
+  return thread.canSteer ? 'Working, steer neo' : 'Neo unavailable';
+}

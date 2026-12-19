@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pairedREST,PairedRESTError,type RESTTransport} from '../src/services/pairedREST.ts';
-import {dotAgents,dotThread,dotTuple} from '../src/chat/dots.ts';
+import {dotAgents,dotThread,dotTuple,dotComposerPlaceholder} from '../src/chat/dots.ts';
 const session='01234567-1234-1234-1234-012345678901';
 
 test('REST carries typed server actions only; URLs, queries and nested paths never reach Swift',async()=>{
@@ -34,4 +34,15 @@ test('Dots requires an exact selected slot and generation; one seat reply cannot
  assert.equal(dotThread(record,{...b,generation:4}),null);
  assert.equal(dotThread(record,b)?.items[0].text,'Question?');
  assert.equal(dotThread(record,b)?.questionId,'e'.repeat(48));
+});
+
+test('Neos shows web-compatible state in the input placeholder',()=>{
+ const a={id:'a'.repeat(48),slot:1,generation:1,title:'Research',state:'waiting'};
+ const base={agent:a,items:[],questionId:null,canSteer:false,status:''};
+ assert.equal(dotComposerPlaceholder(null,false,''),'Loading conversation…');
+ assert.equal(dotComposerPlaceholder({...base,questionId:'e'.repeat(48)},false,''),'Answer neo');
+ assert.equal(dotComposerPlaceholder({...base,canSteer:true},false,''),'Working, steer neo');
+ assert.equal(dotComposerPlaceholder(base,false,''),'Neo unavailable');
+ assert.equal(dotComposerPlaceholder(base,true,''),'Sending…');
+ assert.equal(dotComposerPlaceholder(base,false,'Try again.'),'Try again.');
 });
