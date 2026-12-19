@@ -697,7 +697,8 @@ public final class MCPServer {
                 }
                 let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
                 guard let body, let command = try? NeoSpriteStudioConcepts.command(
-                    operation, body: body, requestKey: headers["x-neo-studio-request"]
+                    operation, body: body, requestKey: headers["x-neo-studio-request"],
+                    contentType: headers["content-type"]
                 ) else {
                     sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
                     return

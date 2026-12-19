@@ -11,7 +11,7 @@ enum NeoSpriteStudioConcepts {
             return self == .generate ? base : base + "/" + rawValue
         }
         var intent: String { "openai-concept-\(rawValue)-v1" }
-        var maxBytes: Int { self == .generate ? NeoSpriteStill.maxBytes : 2048 }
+        var maxBytes: Int { self == .generate ? 1_409_000 : 2048 }
     }
     enum Failure: Error { case malformed }
 
@@ -33,17 +33,32 @@ enum NeoSpriteStudioConcepts {
               headers["x-neo-sprite-processing"] == action.intent,
               headers["service-worker"] == nil else { return reply(403) }
         guard authenticate() else { return reply(401) }
-        let expected = action == .generate ? "image/png" : "application/json"
-        guard headers["content-type"]?.lowercased() == expected else { return reply(415) }
+        let mime = headers["content-type"]?.lowercased()
+        guard mime == "application/json" || (action == .generate && mime == "image/png")
+        else { return reply(415) }
         guard let body, !body.isEmpty else { return reply(400) }
-        guard body.count <= action.maxBytes else { return reply(413) }
+        let limit = mime == "image/png" ? NeoSpriteStill.maxBytes : action.maxBytes
+        guard body.count <= limit else { return reply(413) }
         return nil
     }
 
-    static func command(_ action: Action, body: Data, requestKey: String? = nil) throws -> Data {
+    static func command(_ action: Action, body: Data, requestKey: String? = nil,
+                        contentType: String? = nil) throws -> Data {
         var fields: [String: String] = ["action": action == .generate ? "prepare" : action.rawValue]
         if action == .generate {
-            fields["pngBase64"] = body.base64EncodedString()
+            if contentType?.lowercased() == "application/json" {
+                guard let selected = try JSONSerialization.jsonObject(with: body) as? [String: String],
+                      Set(selected.keys) == ["pngBase64", "style", "customStyle"],
+                      let png = selected["pngBase64"], !png.isEmpty, png.utf8.count <= 1_398_104,
+                      let style = selected["style"], ["comic", "storybook", "pixel", "custom"].contains(style),
+                      let custom = selected["customStyle"], custom.utf8.count <= 1_600
+                else { throw Failure.malformed }
+                fields["pngBase64"] = png
+                fields["visualStyle"] = style
+                fields["customStyle"] = custom
+            } else {
+                fields["pngBase64"] = body.base64EncodedString()
+            }
             if let requestKey {
                 guard let id = UUID(uuidString: requestKey), id.uuidString.lowercased() == requestKey
                 else { throw Failure.malformed }
@@ -56,7 +71,7 @@ enum NeoSpriteStudioConcepts {
             guard Set(incoming.keys) == allowed else { throw Failure.malformed }
             for (key, value) in incoming { fields[key] = value }
         }
-        return try JSONSerialization.data(withJSONObject: fields)
+        return try JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes)
     }
 
     /// Owner authentication and exact button intent have already been

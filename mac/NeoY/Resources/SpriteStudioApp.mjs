@@ -4,6 +4,21 @@ const mime=/^image\/(jpeg|png|webp|avif|heic|heif)$/i;
 const responsePattern=/^resp_dots_[0-9a-f]{48}$/, artifactPattern=/^spv_[0-9a-f]{48}$/, digestPattern=/^[0-9a-f]{64}$/;
 const maxPNGBase64=6990508,deadlineMs=10*60*1000+12000;
 let stream=null,photo=false,revision=0,cameraRevision=0,job=null,result=null,previewURL=null,approved=false,approving=false,retryKey=null;
+const styleNotes={
+ comic:'清晰描边、明快色块和两段阴影。',
+ storybook:'柔和淡彩、彩铅线条和纸张纹理。',
+ pixel:'像素网格、有限色板和清楚的阶梯轮廓。',
+ custom:'只写画风、线条和配色，最多 400 个字符。'
+};
+function pickedStyle(){
+ const style=id('style').value;
+ return {style,customStyle:style==='custom'?id('custom-style').value.trim():''};
+}
+async function pngBase64(blob){
+ const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
+ for(let i=0;i<bytes.length;i+=0x4000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x4000));
+ return btoa(binary);
+}
 const status=message=>{id('status').textContent=message;};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function controls(){
@@ -12,7 +27,12 @@ function controls(){
  id('capture').classList.toggle('has-photo',photo&&!on);
  video.hidden=!on;reference.hidden=!photo||on;
  id('clear').disabled=!photo&&!job&&!result;
- id('generate').disabled=!photo||on||Boolean(job)||approving;
+ const {style,customStyle}=pickedStyle(),custom=style==='custom';
+ id('custom-style-field').hidden=!custom;
+ id('style-note').textContent=styleNotes[style];
+ id('style').disabled=Boolean(job)||approving;
+ id('custom-style').disabled=Boolean(job)||approving;
+ id('generate').disabled=!photo||on||Boolean(job)||approving||(custom&&!customStyle);
  id('generate').textContent=job?'生成中…':result?'再生成一版':'生成 Q 版';
  id('approve').disabled=!result||Boolean(job)||approved||approving;
  id('approve').textContent=approved?'已选定':'用这版';
@@ -32,8 +52,8 @@ function clearResult(){
 }
 function args(action,data,signal,keepalive=false,requestKey=null){
  return {method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',keepalive,signal,
-  body:action==='generate'?data:JSON.stringify(data),
-  headers:{'Content-Type':action==='generate'?'image/png':'application/json','X-Neo-Sprite-Processing':'openai-concept-'+action+'-v1',
+  body:JSON.stringify(data),
+  headers:{'Content-Type':'application/json','X-Neo-Sprite-Processing':'openai-concept-'+action+'-v1',
    ...(requestKey?{'X-Neo-Studio-Request':requestKey}:{})}};
 }
 const apiPath=action=>'./api/concepts'+(action==='generate'?'':'/'+action);
@@ -98,15 +118,17 @@ function problem(e){
   '这次没能生成。照片还在这里，可以重试。';
 }
 async function generate(){
- if(!photo||stream||job||approving)return;
+ if(!photo||stream||job||approving||id('generate').disabled)return;
  approved=false;clearResult();
- const state={ctrl:new AbortController(),revision,id:null,key:retryKey??crypto.randomUUID()};
+ const state={ctrl:new AbortController(),revision,id:null,key:retryKey??crypto.randomUUID(),style:pickedStyle()};
  retryKey=state.key;job=state;controls();
  status('正在提交照片…');
  try{
   const still=await new Promise(resolve=>reference.toBlob(resolve,'image/png'));
   if(!still||job!==state)return;
-  const receipt=await call('generate',still,state.ctrl.signal,state.key);
+  const encoded=await pngBase64(still);
+  if(job!==state)return;
+  const receipt=await call('generate',{pngBase64:encoded,...state.style},state.ctrl.signal,state.key);
   if(!responsePattern.test(receipt.id))throw Error('Invalid response receipt');
   // If the user cleared during submission, use the receipt only to cancel.
   if(job!==state){void fetch(apiPath('cancel'),args('cancel',{responseId:receipt.id})).catch(()=>{});return;}
@@ -155,6 +177,8 @@ id('upload').addEventListener('change',async(event)=>{
  }catch{if(self===revision)status('浏览器开不了这张照片，可以转成 JPG 或 PNG 再试。');}
  finally{URL.revokeObjectURL(url);}
 });
+id('style').addEventListener('change',()=>{retryKey=null;controls();});
+id('custom-style').addEventListener('input',()=>{retryKey=null;controls();});
 id('generate').addEventListener('click',generate);
 id('approve').addEventListener('click',approve);
 id('clear').addEventListener('click',()=>{clearPhoto();status('已清除本页的照片和预览。');});

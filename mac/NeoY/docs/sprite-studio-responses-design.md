@@ -1,13 +1,16 @@
 # Sprite Studio through the standard Neo/Dots Responses API
 
-**Status:** proposal, not deployed. The isolated NeoX gateway and Rust Neos
-passed a real synthetic PNG edit over this standard API. The current production
-Studio still uses its original concept integration.
+Studio uses the standard Responses path. The selected-photo pipeline was
+verified end to end before the Q-style picker was added.
 
 ## What the owner sees
 
 - **Photo:** take or choose one image, see the crop, and change or remove it
   locally. Selection alone sends nothing.
+- **Q style:** choose clean cel-shaded comic (default), pastel storybook,
+  retro pixel art, or write a custom style prompt (1–400 characters). All
+  choices make a full-body, roughly three-heads-tall 2D character. The prompt
+  asks to preserve recognizable features rather than substitute a generic face.
 - **Generate Q 版:** one explicit action. Beside it: “点生成才会把这张图交给
   OpenAI 出图。” Generate starts one job. Show “处理中” while waiting and keep
   Cancel available; do not infer finer progress from a status alone.
@@ -25,6 +28,11 @@ handler through the same exact-path Responses dispatcher and the authenticated
 private loopback bridge. It does not replay the browser cookie or fetch a
 Master bearer. Direct HTTP callers still pass the existing machine-auth gate;
 the signed-in Studio page never receives those credentials or a machine route.
+
+The same Generate retry key applies to the same photo and style together; a
+different photo or style is a new Generate action. The service validates the
+preset and bounds custom text before sending it as quoted visual direction. A
+custom prompt cannot supply the input or output path, destination, or consent.
 
 Send the usual `Idempotency-Key` header for this Generate action. The body has
 no tools, upload fields, Studio job type, or custom model alias:

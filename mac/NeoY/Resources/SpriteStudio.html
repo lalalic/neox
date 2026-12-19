@@ -10,6 +10,18 @@
 <h2 id="capture-heading">1. 拍摄或选图</h2>
 <div class="picture capture" id="capture"><video id="video" playsinline muted hidden aria-label="摄像头预览"></video><canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas><div class="guide" aria-hidden="true"></div><p id="capture-tip">脸对准轮廓，正视镜头</p></div>
 <div class="actions"><button class="primary" id="camera" type="button">打开摄像头</button><button class="primary" id="shoot" type="button" hidden>拍照</button><button id="stop" type="button" hidden>关闭摄像头</button><label class="button upload" for="upload">选择照片</label><input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></div>
+<div class="style-field">
+<label for="style">Q 版风格</label>
+<select id="style" aria-describedby="style-note">
+<option value="comic">清线漫画</option><option value="storybook">柔和绘本</option>
+<option value="pixel">复古像素</option><option value="custom">自定义</option>
+</select>
+<p class="meta" id="style-note">清晰描边、明快色块和两段阴影。</p>
+<div id="custom-style-field" hidden>
+<label for="custom-style">描述画风</label>
+<textarea id="custom-style" rows="2" maxlength="400" placeholder="例如：木刻版画、暖色、纸纹。" aria-describedby="style-note"></textarea>
+</div>
+</div>
 <div class="actions"><button class="primary" id="generate" type="button" aria-describedby="photo-use" disabled>生成 Q 版</button><button id="clear" type="button" disabled>清除</button></div>
 <p class="meta" id="photo-use">点「生成 Q 版」才会把这一张交给 OpenAI 的图像生成服务。</p>
 <p id="status" class="status" role="status" aria-live="polite"></p>

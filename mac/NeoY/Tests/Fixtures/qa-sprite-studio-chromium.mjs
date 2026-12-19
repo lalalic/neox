@@ -150,6 +150,19 @@ try{
   await until(()=>js("document.querySelector('#status').textContent.includes('已选图')"),'browser file selection');
   assert.deepEqual(photoPosts(),[],'file selection alone must not send media');
  }
+ assert.deepEqual(await js("Array.from(document.querySelector('#style').options,o=>o.value)"),
+  ['comic','storybook','pixel','custom']);
+ const selectStyle=style=>js("(()=>{const s=document.querySelector('#style');s.value="+
+  JSON.stringify(style)+";s.dispatchEvent(new Event('change'));return document.querySelector('#style-note').textContent})()");
+ assert.match(await selectStyle('comic'),/描边/);
+ assert.match(await selectStyle('storybook'),/彩铅/);
+ assert.match(await selectStyle('pixel'),/网格/);
+ assert.match(await selectStyle('custom'),/400/);
+ assert.equal(await js("document.querySelector('#custom-style-field').hidden"),false);
+ assert.equal(await js("document.querySelector('#generate').disabled"),true,'blank custom style must not generate');
+ await js("(()=>{const e=document.querySelector('#custom-style');e.value='Violet risograph, coral accents and warm paper.';e.dispatchEvent(new Event('input'));return true})()");
+ assert.equal(await js("document.querySelector('#generate').disabled"),false);
+ assert.deepEqual(photoPosts(),[],'style selection alone must not send media');
  // Capture the actual authenticated JSON before the page transforms it into
  // a blob URL. Fetching that blob later is deliberately disallowed by CSP.
  await js("window.fixtureConcept=null; const nativeFetch=window.fetch.bind(window); window.fetch=async (...args)=>{const res=await nativeFetch(...args); if(String(args[0]).endsWith('/concepts/status')&&res.ok){const data=await res.clone().json();if(data.status==='completed')window.fixtureConcept=data;}return res;}; true");
@@ -173,6 +186,10 @@ try{
  assert.equal(fs.statSync(source).mode&0o777,0o600);
  assert.equal(createHash('sha256').update(fs.readFileSync(source)).digest('hex'),scope.sha256);
  assert.ok(job.input.includes(source)&&job.input.includes(output),'one ordinary absolute-path prompt');
+ assert.match(job.input,/roughly three heads tall/);
+ assert.match(job.input,/Keep the person recognizable/);
+ assert.match(job.input,/Violet risograph, coral accents and warm paper/);
+ assert.match(scope.styleFingerprint,/^[a-f0-9]{64}$/);
  // This is the previously observed real hosted output, injected here in place
  // of a live native worker/image-tool call. No actual account seat is used.
  if(handoff){
