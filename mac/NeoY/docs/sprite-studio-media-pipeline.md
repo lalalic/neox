@@ -3,6 +3,9 @@
 This candidate uses the existing owner-signed-in Sprite Studio for an actual
 2D concept first. It does not replace the desktop Sprite or start 3D generation.
 
+The proposed migration to one standard model prompt is described in
+[Sprite Studio through the standard Neo/Dots Responses API](sprite-studio-responses-design.md).
+
 ## Studio workflow
 
 1. Open the camera or choose a photo. Capture stops the video-only camera and
