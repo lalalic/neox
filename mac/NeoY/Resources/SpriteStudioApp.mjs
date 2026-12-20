@@ -6,6 +6,7 @@ const maxPNGBase64=6990508,deadlineMs=10*60*1000+12000;
 let stream=null,photo=false,revision=0,cameraRevision=0,job=null,result=null,previewURL=null,approved=false,approving=false,retryKey=null;
 const styleNotes={
  comic:'清晰描边、明快色块和两段阴影。',
+ animation3d:'圆润立体、柔和电影光，只生成一张设定图。',
  storybook:'柔和淡彩、彩铅线条和纸张纹理。',
  pixel:'像素网格、有限色板和清楚的阶梯轮廓。',
  custom:'只写画风、线条和配色，最多 400 个字符。'

@@ -151,10 +151,12 @@ try{
   assert.deepEqual(photoPosts(),[],'file selection alone must not send media');
  }
  assert.deepEqual(await js("Array.from(document.querySelector('#style').options,o=>o.value)"),
-  ['comic','storybook','pixel','custom']);
+  ['comic','animation3d','storybook','pixel','custom']);
  const selectStyle=style=>js("(()=>{const s=document.querySelector('#style');s.value="+
   JSON.stringify(style)+";s.dispatchEvent(new Event('change'));return document.querySelector('#style-note').textContent})()");
  assert.match(await selectStyle('comic'),/描边/);
+ assert.match(await selectStyle('animation3d'),/立体/);
+ assert.equal(await js("document.querySelector('#custom-style-field').hidden"),true);
  assert.match(await selectStyle('storybook'),/彩铅/);
  assert.match(await selectStyle('pixel'),/网格/);
  assert.match(await selectStyle('custom'),/400/);
