@@ -40,3 +40,6 @@ footer{border-top:1px solid var(--stroke);color:var(--muted);font-size:.86rem}
 .gnm-panel{margin-top:1rem}
 #gnm-mesh{display:block;width:min(100%,480px);height:auto;margin:0 auto;border-radius:1rem;background:#131d21}
 .gnm-controls{display:grid;grid-template-columns:auto minmax(0,280px);gap:.8rem;align-items:center;justify-content:center;margin-top:.8rem}
+
+.appearance-actions { margin-top:1.05rem; padding:1rem 0 0; border-top:1px solid var(--line,#43575a); }
+.appearance-actions h3 { margin:0 0 .4rem; }

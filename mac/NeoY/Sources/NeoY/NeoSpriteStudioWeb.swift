@@ -29,9 +29,11 @@ enum NeoSpriteStudioWeb {
         .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
     private static let gnmSources = NeoSpriteStudioGNM.Action.allCases
         .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
+    private static let appearanceSources = NeoSpriteStudioAppearance.Action.allCases
+        .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
     private static let security: [String: String] = [
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit) \(conceptSources) \(gnmSources); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit) \(conceptSources) \(gnmSources) \(appearanceSources); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
         "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",

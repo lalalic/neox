@@ -37,7 +37,8 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var legacyStatusItem: NSStatusItem?
     private lazy var spriteController = NeoSpriteController(voice: voiceController,
         onOpenSetup: { [weak self] in self?.showSetupWindow() },
-        onListen: { [weak self] in self?.startSpriteListening() })
+        onListen: { [weak self] in self?.startSpriteListening() },
+        appearanceStore: .shared)
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared

@@ -406,9 +406,15 @@ final class NeoPersonalBrowserTests: XCTestCase {
         let port = UInt16.random(in: 30000...49000)
         let bridgeFile = root.appendingPathComponent("dots-upstream.key")
         try store(String(repeating: "e", count: 64), at: bridgeFile)
+        let appearance = fixtureSetting("NEO_SPRITE_STUDIO_QA_APPEARANCE") == "1"
+            ? NeoSpriteAppearanceStore(root: root.appendingPathComponent("sprite-appearance")) : nil
+        let disposableRenderer = appearance == nil ? nil
+            : NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: 176, height: 176), appearance: .robot, reduceMotion: true)
+        if let disposableRenderer { appearance?.attach(disposableRenderer) }
         let server = MCPServer(name: "Sprite camera fixture", version: "1", port: port,
                                personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true,
-                               fixtureStudioGNMRoot: gnmRoot, fixtureStudioReleaseRoot: releaseRoot)
+                               fixtureStudioGNMRoot: gnmRoot, fixtureStudioReleaseRoot: releaseRoot,
+                               fixtureSpriteAppearance: appearance)
         try server.start()
         defer { server.stop() }
         for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
@@ -422,6 +428,9 @@ final class NeoPersonalBrowserTests: XCTestCase {
             var runnerEnvironment = env
             runnerEnvironment["NEO_DOTS_RUST_STORE"] = importer
             if gnmRoot != nil { runnerEnvironment["NEO_SPRITE_STUDIO_QA_GNM"] = "1" }
+            if let option = env["NEO_SPRITE_STUDIO_QA_APPEARANCE"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA_APPEARANCE"] {
+                runnerEnvironment["NEO_SPRITE_STUDIO_QA_APPEARANCE"] = option
+            }
             runner.environment = runnerEnvironment
             runner.standardOutput = output
             runner.standardError = output
@@ -434,6 +443,14 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(report.contains("PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept"), report)
         if gnmRoot != nil {
             XCTAssertTrue(report.contains("PASS: signed GNM"), report)
+        }
+        if let appearance, let disposableRenderer {
+            let snapshot = appearance.snapshot()
+            XCTAssertEqual(snapshot.revision, 2)
+            XCTAssertNil(snapshot.activeSHA256)
+            XCTAssertFalse(snapshot.canRevert)
+            XCTAssertNil(disposableRenderer.scene?.rootNode.childNode(withName: "NeoSpriteVerifiedGNMHead", recursively: true))
+            XCTAssertTrue(report.contains("PASS: owner Apply/Revert"), report)
         }
         print(report)
     }

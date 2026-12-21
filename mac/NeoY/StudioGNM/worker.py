@@ -164,6 +164,7 @@ class Fits:
                 return 409, {"status": j.status}
             if j.status == "ready":
                 return 200, {"status": "ready", "sha256": j.digest, "meshSHA256": j.mesh_sha,
+                             "responseId": j.selection[0], "artifactId": j.selection[1],
                              "model": "Google GNM v4", "vertices": 17821, "triangles": 35324,
                              "fitSeconds": j.fit_seconds}
             return 200, {"status": j.status}

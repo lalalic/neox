@@ -80,6 +80,7 @@ public final class MCPServer {
     private let fixtureRustFile: (binary:URL,mounts:URL)?
     nonisolated private let studioGNMRoot: URL
     nonisolated private let studioReleaseRoot: URL
+    nonisolated private let spriteAppearance: NeoSpriteAppearanceStore?
 
     private var listener: NWListener?
     private var toolHandlers: [String: ToolHandler] = [:]
@@ -148,7 +149,8 @@ public final class MCPServer {
          toolCallAudit: ToolCallAudit = ToolCallAudit(), personalBrowser: NeoPersonalBrowser,
          personalAdapterPort: UInt16, fixtureLoopback: Bool,
          fixtureFileMounts:[String:URL]?=nil, fixtureRustFile:(URL,URL)?=nil,
-         fixtureStudioGNMRoot: URL? = nil, fixtureStudioReleaseRoot: URL? = nil) {
+         fixtureStudioGNMRoot: URL? = nil, fixtureStudioReleaseRoot: URL? = nil,
+         fixtureSpriteAppearance: NeoSpriteAppearanceStore? = nil) {
         self.name = name
         self.version = version
         self.port = port
@@ -162,6 +164,7 @@ public final class MCPServer {
         let gnmRoot = NeoYPaths.supportDirectory.appendingPathComponent("sprite-studio-gnm", isDirectory: true)
         studioGNMRoot = fixtureLoopback ? fixtureStudioGNMRoot ?? gnmRoot : gnmRoot
         studioReleaseRoot = fixtureLoopback ? fixtureStudioReleaseRoot ?? NeoSpriteStudioRelease.root : NeoSpriteStudioRelease.root
+        spriteAppearance = fixtureLoopback ? fixtureSpriteAppearance : NeoSpriteAppearanceStore.shared
     }
 
     public nonisolated(unsafe) let toolCallAudit: ToolCallAudit
@@ -515,7 +518,8 @@ public final class MCPServer {
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
                    let path = target.split(separator: "?", maxSplits: 1).first {
                     let detail = String(path)
-                    let bound = (NeoSpriteStudioGNM.action(detail) != nil ? NeoSpriteStudioGNM.maxBytes : nil)
+                    let bound = (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
+                        ?? (NeoSpriteStudioGNM.action(detail) != nil ? NeoSpriteStudioGNM.maxBytes : nil)
                         ?? NeoSpriteStudioConcepts.action(detail)?.maxBytes ??
                         (NeoSpriteStudioWeb.processesStill(detail) ? NeoSpriteStill.maxBytes : nil)
                     if let bound, expected > bound {
@@ -694,6 +698,34 @@ public final class MCPServer {
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
         if personalHost && NeoSpriteStudioWeb.owns(path) {
+            if let styleAction = NeoSpriteStudioAppearance.action(path) {
+                if let failure = NeoSpriteStudioAppearance.rejection(styleAction, method: method, target: requestTarget,
+                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
+                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
+                    }) {
+                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
+                    return
+                }
+                let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
+                guard let body, let operation = try? NeoSpriteStudioAppearance.operation(styleAction, body: body) else {
+                    sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
+                    return
+                }
+                guard let appearance = spriteAppearance else {
+                    sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
+                    return
+                }
+                let bridge = personalBrowser.bridgeKey()
+                let task = Task.detached(priority: .userInitiated) {
+                    defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                    let reply = await NeoSpriteStudioAppearance.request(operation, store: appearance, bridge: bridge,
+                        adapterPort: self.personalAdapterPort, gnmRoot: self.studioGNMRoot)
+                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                                  contentType: reply.contentType, extraHeaders: reply.headers)
+                }
+                UnifiedGatewayInFlight.shared.install(task, for: connection)
+                return
+            }
 
             if let action = NeoSpriteStudioGNM.action(path) {
                 if let failure = NeoSpriteStudioGNM.rejection(action, method: method, target: requestTarget,

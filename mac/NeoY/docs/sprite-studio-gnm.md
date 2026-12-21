@@ -66,19 +66,34 @@ startup. Run one instance per root. Health is the broker's authorized local
    and existing owner sessions/legacy Studio routes unchanged. Native installer
    maintains its previous app and health rollback.
 
-## One-time desktop loader: separate milestone, not shipped
+## Desktop loader and owner Apply/Revert
 
-A future Neo.app release imports a validated, versioned mesh into a candidate
-head node. The rendering layer pins the exact approved mesh, bounds indices,
-geometry and expressions, and stages a new head on the main actor without
-loading code or external material URIs. Only after the owner explicitly Applies
-at the expected active revision does the app atomically persist current/previous
-selection and replace the head attachment. Body, window, movement and voice
-remain unchanged. A failed import keeps the old head; Revert restores exactly
-the previous asset. No photos become renderer state. Each future appearance
-change is a data update, not a native rebuild or process restart.
+The isolated native loader milestone prepares these controls; it does not
+itself authorize installing a signed app or applying an owner artifact.
 
-Acceptance for that separate release: two visibly different signed synthetic
-meshes, same app PID/window and movement before and after Apply, latest revision
-fences stale replies, invalid geometry fails closed, Revert restores the exact
-prior content, and loader is not enabled during this Studio rollout.
+- **Apply to Neo Sprite** is enabled only after verified GNM Step 3 output. It
+  binds the exact selected Step 2 concept, private GNM job and mesh digest,
+  visible expression amount and current desktop revision. The owner clicks it
+  explicitly. The location/angle used to inspect the browser model is not an
+  instruction to reposition or pose the desktop Sprite. Revert requires no
+  current concept, camera or browser-side model.
+- SceneKit checks the finite versioned GNM1 shape and bounded triangle indices
+  and prebuilds the new node. Private state is then atomically committed.
+  Only presentation under the current head attachment changes on the main
+  actor; body, arms, legs, scene, window, movement, mic and menus do not
+  restart. Desktop custom mesh is untextured; this is not speech lip-sync.
+  New revision readback is a result, not a queue receipt.
+- Only active and immediately prior mesh are persisted, with the prior
+  built-in head represented without a file. Revert consumes that undo entry.
+  A failed validation or save never changes the current node. Reopening the
+  app restores the stored appearance; if a recorded mesh cannot be loaded
+  it shows a valid prior or the built-in, retaining the original record.
+  Duplicate mutations do not add undo history, and stale revisions cannot
+  replace newer state. Clearing the browser preview never resets the desktop.
+- A first live rollout needs separate operator approval, the normal signed
+  native installer, and the compatible independent worker release that returns
+  the approved concept IDs with ready mesh metadata. Keep the prior native
+  binary, Studio web revision and worker executable for rollback. Check
+  pending API and GNM work, isolate owned browser QA, and publish the matching
+  frontend last. Never Apply against the owner's live Sprite for QA; the owner
+  uses their own selected GNM candidate. Later appearance swaps are data-only.

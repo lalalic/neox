@@ -16,6 +16,7 @@ final class NeoSpriteController {
     private let onListen: () -> Void
     private let voice: VoiceSessionController
     private let appearance: NeoSpriteRenderer.Appearance
+    private let appearanceStore: NeoSpriteAppearanceStore?
     private var motion = NeoSpriteMotion()
     private var motionTimer: Timer?
     private var lastMotionTick = Date()
@@ -53,8 +54,10 @@ final class NeoSpriteController {
     private(set) var isEnabled: Bool
 
     init(voice: VoiceSessionController, onOpenSetup: @escaping () -> Void,
-         onListen: @escaping () -> Void, appearance: NeoSpriteRenderer.Appearance = .robot) {
+         onListen: @escaping () -> Void, appearance: NeoSpriteRenderer.Appearance = .robot,
+         appearanceStore: NeoSpriteAppearanceStore? = nil) {
         self.voice = voice
+        self.appearanceStore = appearanceStore
         self.appearance = appearance
         self.onOpenSetup = onOpenSetup
         self.onListen = onListen
@@ -330,6 +333,7 @@ final class NeoSpriteController {
         window.contentView = root
         panel = window
         renderer = robot
+        appearanceStore?.attach(robot)
     }
 
     private func renderActivity() {

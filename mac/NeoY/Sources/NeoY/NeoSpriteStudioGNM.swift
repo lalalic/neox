@@ -80,6 +80,16 @@ enum NeoSpriteStudioGNM {
         return png
     }
 
+    static func approvedSelection(_ selection: [String: String], bridge: String, port: UInt16) async throws -> Data? {
+        guard let responseID = selection["responseId"], hex(responseID, size: 48, prefix: "resp_dots_")
+        else { throw Failure.invalid }
+        let body = try JSONEncoder().encode(["responseId": responseID])
+        let command = try NeoSpriteStudioConcepts.command(.status, body: body)
+        let state = try await NeoSpriteStudioConcepts.request(.status, command: command, bridge: bridge, port: port)
+        guard state.status == 200 else { return nil }
+        return approvedPNG(from: state.body, selection: selection)
+    }
+
     private static func endpoint(root: URL) throws -> LocalEndpoint {
         let dir = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard dir >= 0 else { throw Failure.unavailable }
@@ -109,12 +119,7 @@ enum NeoSpriteStudioGNM {
         req.httpMethod = "POST"
         req.setValue(local.key, forHTTPHeaderField: "X-Neo-Studio-Worker")
         if action == .start {
-            guard let responseID = fields["responseId"] else { throw Failure.invalid }
-            let command = try NeoSpriteStudioConcepts.command(.status, body: JSONEncoder().encode([
-                "responseId": responseID
-            ]))
-            let state = try await NeoSpriteStudioConcepts.request(.status, command: command, bridge: bridge, port: port)
-            guard state.status == 200, let png = approvedPNG(from: state.body, selection: fields) else {
+            guard let png = try await approvedSelection(fields, bridge: bridge, port: port) else {
                 return .init(status: 409)
             }
             req.setValue(fields["responseId"], forHTTPHeaderField: "X-Neo-Approved-Response")

@@ -219,6 +219,13 @@ try{
  assert.equal(got,expectedDigest);
  assert.equal(seen.some(([m,p])=>m==='POST'&&p==='/sprite-studio/api/concepts/approve'),false);
  const gnmQA=process.env.NEO_SPRITE_STUDIO_QA_GNM==='1';
+ const appearanceQA=gnmQA&&process.env.NEO_SPRITE_STUDIO_QA_APPEARANCE==='1';
+ const getAppearance=async (credentials='same-origin')=>js("(async()=>{const r=await fetch('./api/appearance/status',{method:'POST',credentials:"+JSON.stringify(credentials)+",headers:{'Content-Type':'application/json','X-Neo-Sprite-Processing':'sprite-appearance-status-v1'},body:'{}'});return {http:r.status,state:r.ok?await r.json():null}})()");
+ if(appearanceQA){
+  assert.equal((await getAppearance('omit')).http,401);
+  assert.equal((await getAppearance()).state.revision,0);
+  assert.equal(await js("document.querySelector('#gnm-apply').disabled"),true);
+ }
  const probeGNM=async (digest,credentials='same-origin')=>js("(async()=>{const v=window.fixtureConcept;const r=await fetch('./api/gnm/start',{method:'POST',credentials:"+JSON.stringify(credentials)+",headers:{'Content-Type':'application/json','X-Neo-Sprite-Processing':'local-gnm-start-v1'},body:JSON.stringify({responseId:v.id,artifactId:v.artifactId,sha256:"+digest+"})});await r.text();return r.status})()");
  if(gnmQA){
   assert.equal(await js("document.querySelector('#gnm-start').disabled"),true);
@@ -250,6 +257,18 @@ try{
   assert.notEqual(rotated.hash,expressive.hash,'real fitted expression at fixed angle');
   assert.equal(seen.filter(([,p,n])=>p==='/sprite-studio/api/gnm/mesh'&&n===200).length,1);
   console.log('PASS: signed GNM, rejected unauthenticated/unapproved/mismatched, genuine source-bound head mesh, rotation and expression');
+  if(appearanceQA){
+   assert.equal((await getAppearance()).state.revision,0,'ready preview must not apply implicitly');
+   await until(()=>js("!document.querySelector('#gnm-apply').disabled"),'owner Apply enabled');
+   await js("document.querySelector('#gnm-apply').click()");
+   await until(()=>js("document.querySelector('#appearance-status').textContent.includes('已应用')"),'native appearance receipt');
+   const applied=(await getAppearance()).state;
+   assert.equal(applied.revision,1);
+   assert.match(applied.activeSHA256,/^[0-9a-f]{64}$/);
+   assert.equal(applied.expression,65);
+   assert.equal(applied.canRevert,true);
+   assert.equal(seen.filter(([m,p,n])=>m==='POST'&&p==='/sprite-studio/api/appearance/apply'&&n===200).length,1);
+  }
  }
 
  assert.equal(seen.some(([m,p])=>m==='POST'&&p==='/sprite-studio/api/face-fit'),false);
@@ -262,6 +281,17 @@ try{
  if(gnmQA){
   assert.equal(await js("document.querySelector('#gnm-start').disabled && document.querySelector('#gnm-result').hidden"),true);
   await until(()=>seen.some(([,p,n])=>p==='/sprite-studio/api/gnm/cancel'&&n===200),'private preview release after Clear');
+  if(appearanceQA){
+   assert.equal((await getAppearance()).state.revision,1,'clearing preview must leave native selection');
+   assert.equal(await js("document.querySelector('#gnm-revert').disabled"),false,'Revert needs no current photo');
+   await js("document.querySelector('#gnm-revert').click()");
+   await until(()=>js("document.querySelector('#appearance-status').textContent.includes('已撤回')"),'native prior appearance receipt');
+   const restored=(await getAppearance()).state;
+   assert.equal(restored.revision,2);
+   assert.equal(restored.activeSHA256,undefined,'restored original built-in head');
+   assert.equal(restored.canRevert,false);
+   console.log('PASS: owner Apply/Revert through signed Studio, exact visible expression, no implicit apply, preview Clear preserves the native selection');
+  }
  }
 
  console.log('PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept. '+(handoff?

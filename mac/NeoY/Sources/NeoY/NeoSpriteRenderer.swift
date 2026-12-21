@@ -16,6 +16,9 @@ final class NeoSpriteRenderer: SCNView {
     // The action timeline must never become the source of the model's world position.
     private let restPosition = SCNVector3(0, 0.04, 0)
     private let head = SCNNode()
+    private let builtInHead = SCNNode()
+    private var builtInHeadAccessories: [SCNNode] = []
+    private var appliedHead: SCNNode?
     private var arms: [SCNNode] = []
     private var legs: [SCNNode] = []
     private var mouth: SCNNode?
@@ -139,7 +142,22 @@ final class NeoSpriteRenderer: SCNView {
                 for eye in rig.eyes { eye.runAction(blink, forKey: "chibiBlink") }
             }
         }
+        let stockNodes = head.childNodes
+        builtInHead.name = "NeoSpriteBuiltInHead"
+        head.addChildNode(builtInHead)
+        for node in stockNodes { builtInHead.addChildNode(node) }
         apply(.idle)
+    }
+
+    /// Keep the transform/animation head attachment and the entire body intact.
+    /// A replacement changes only presentation under that exact attachment.
+    func replaceHeadAppearance(with candidate: SCNNode?) {
+        appliedHead?.removeFromParentNode()
+        appliedHead = candidate
+        builtInHead.isHidden = candidate != nil
+        for node in builtInHeadAccessories { node.isHidden = candidate != nil }
+        if let candidate { head.addChildNode(candidate) }
+        setNeedsDisplay(bounds)
     }
 
     private func setupRobot() {
@@ -168,8 +186,12 @@ final class NeoSpriteRenderer: SCNView {
             ellipsoid(0.17, scale: SCNVector3(1, 0.55, 0.9),
                       at: SCNVector3(0, -0.22, 0.09), material: seam, parent: leg)
             legs.append(leg)
-            ellipsoid(0.16, scale: SCNVector3(0.7, 1.15, 0.7),
-                      at: SCNVector3(side * 0.68, 0.26, -0.04), material: shell, parent: character)
+            // The two side caps belong to the stock head visually, although
+            // their existing attachment to the body is deliberately preserved.
+            let sideCap = ellipsoid(0.16, scale: SCNVector3(0.7, 1.15, 0.7),
+                                    at: SCNVector3(side * 0.68, 0.26, -0.04), material: shell, parent: character)
+            sideCap.name = "NeoSpriteBuiltInHeadSideCap"
+            builtInHeadAccessories.append(sideCap)
         }
         ellipsoid(0.12, scale: SCNVector3(1, 1, 0.35),
                   at: SCNVector3(0, -0.56, 0.27), material: heartMaterial, parent: character)
@@ -195,8 +217,9 @@ final class NeoSpriteRenderer: SCNView {
         let antennaNode = SCNNode(geometry: antenna)
         antennaNode.position = SCNVector3(0, 0.90, 0)
         character.addChildNode(antennaNode)
-        ellipsoid(0.08, scale: SCNVector3(1, 1, 1),
-                  at: SCNVector3(0, 1.05, 0), material: heartMaterial, parent: character)
+        let antennaGlow = ellipsoid(0.08, scale: SCNVector3(1, 1, 1),
+                                    at: SCNVector3(0, 1.05, 0), material: heartMaterial, parent: character)
+        builtInHeadAccessories.append(contentsOf: [antennaNode, antennaGlow])
 
         if !reduceMotion {
             let blink = SCNAction.repeatForever(.sequence([

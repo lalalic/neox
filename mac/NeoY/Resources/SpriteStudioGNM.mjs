@@ -57,13 +57,14 @@ return {count:n,faces:t,dispose(){
 const hex=/^[0-9a-f]{64}$/,jobPattern=/^[0-9a-f]{48}$/;
 const spin=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function mountGNM(){
+ const appearance=mountAppearance();
  const btn=el('gnm-start'),out=el('gnm-status'),pane=el('gnm-result');
  let selection=null,pending=null,renderer=null,active=null;
  function setConcept(key){
   if(key===selection)return;
   pending?.abort();pending=null;
   if(active)void api('cancel',active).catch(()=>{});
-  active=null;selection=key;renderer?.dispose();renderer=null;
+  active=null;selection=key;renderer?.dispose();renderer=null;appearance.candidate(null);
   pane.hidden=true;btn.disabled=!key;btn.textContent='生成 3D 头部预览';
   out.textContent=key?'可以生成 3D 头部预览。':'先选定一张第 2 步的 Q 版图。';
  }
@@ -77,7 +78,7 @@ export function mountGNM(){
  btn.addEventListener('click',async()=>{
   if(!selection||pending)return;
   const key=selection, ctrl=new AbortController();
-  pending=ctrl;renderer?.dispose();renderer=null;pane.hidden=true;
+  pending=ctrl;renderer?.dispose();renderer=null;pane.hidden=true;appearance.candidate(null);
   btn.disabled=true;btn.textContent='拟合中…';out.textContent='Google GNM 正在根据第 2 步的设定图拟合头部。';
   const live=()=>selection===key&&pending===ctrl&&!ctrl.signal.aborted;
   try{
@@ -108,6 +109,7 @@ export function mountGNM(){
     el('gnm-yaw').value='0';el('gnm-morph').value='0';
     renderer=mesh(data);
     if(renderer.count!==state.vertices||renderer.faces!==state.triangles)throw Error('Topology differs from manifest');
+    appearance.candidate({...key,jobId:args.jobId,meshSHA256:state.meshSHA256});
     pane.hidden=false;out.textContent='3D 头部已生成。可以旋转，也可以对比中性和拟合表情。';
     return;
    }
@@ -131,4 +133,73 @@ export function mountGNM(){
   }
  });
  return {setConcept};
+}
+
+
+function mountAppearance(){
+ const apply=el('gnm-apply'),revert=el('gnm-revert'),label=el('appearance-status');
+ let selected=null, state=null, operation=0, busy=false, ticket=null;
+ const sync=()=>{
+  apply.disabled=busy||!selected||!state?.storageAvailable;
+  revert.disabled=busy||!state?.canRevert||!state?.storageAvailable;
+ };
+ function notes(prefix=''){
+  if(!state?.storageAvailable){label.textContent='桌面外观暂时无法读取。你的预览不受影响。';return;}
+  const fallback=state.recovered?'恢复到最后可用的外观。':'';
+  const name=state.activeSHA256?'自定义头部':'默认头部';
+  const visibility=state.visible?'':'桌面 Sprite 当前未显示。';
+  label.textContent=[prefix,fallback,'当前：'+name+'。',visibility].filter(Boolean).join(' ');
+ }
+ async function call(action,data){
+  const res=await fetch('./api/appearance/'+action,{method:'POST',mode:'same-origin',credentials:'same-origin',
+    cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',
+    'X-Neo-Sprite-Processing':'sprite-appearance-'+action+'-v1'},body:JSON.stringify(data)});
+  if(!res.ok)throw Object.assign(Error('Appearance operation failed'),{status:res.status});
+  const value=await res.json();
+  if(!Number.isSafeInteger(value.revision)||value.revision<0||
+     typeof value.visible!=='boolean'||typeof value.canRevert!=='boolean'||typeof value.storageAvailable!=='boolean'||
+     typeof value.recovered!=='boolean'||(value.activeSHA256!==undefined&&!hex.test(value.activeSHA256)))
+   throw Error('Invalid appearance receipt');
+  return value;
+ }
+ async function refresh(showState=true){
+  const serial=operation;
+  try{
+   const value=await call('status',{});
+   if(serial!==operation||busy||value.revision<(state?.revision??0))return;
+   state=value;
+   if(showState)notes();
+  }catch{
+   if(serial===operation&&!busy&&showState)label.textContent='暂时无法检查桌面外观。你的预览不受影响。';
+  }finally{sync();}
+ }
+ async function change(action){
+  if(busy||!state?.storageAvailable)return;
+  if(action==='apply'&&!selected||action==='revert'&&!state.canRevert)return;
+  const serial=++operation;
+  const data=action==='apply'?{...selected,expression:Number(el('gnm-morph').value),expectedRevision:state.revision}:
+     {expectedRevision:state.revision};
+  const fixed=JSON.stringify([action,data]);
+  if(!ticket||ticket.fixed!==fixed)ticket={fixed,id:crypto.randomUUID()};
+  const before=state.revision;
+  busy=true;sync();
+  label.textContent=action==='apply'?'正在应用到桌面…':'正在撤回上一版…';
+  let refreshAfter=false;
+  try{
+   const next=await call(action,{...data,requestId:ticket.id});
+   if(serial!==operation||next.revision<before||action==='apply'&&(
+     next.activeSHA256!==data.meshSHA256||next.expression!==data.expression))throw Error('Unverified appearance receipt');
+   state=next;ticket=null;
+   notes(action==='apply'?'已应用。':'已撤回。');
+  }catch(e){
+   if(e.status===409){ticket=null;refreshAfter=true;label.textContent='桌面外观或这版预览已更新。确认当前预览后再试。';}
+   else if(e.status===401)label.textContent='请重新登录 Neo Personal。';
+   else if(e.status===422)label.textContent='这版头部不兼容。已保留原来的外观。';
+   else label.textContent='没收到桌面确认。可以重试，重试不会重复替换。';
+  }finally{busy=false;sync();if(refreshAfter)void refresh(false);}
+ }
+ apply.addEventListener('click',()=>void change('apply'));
+ revert.addEventListener('click',()=>void change('revert'));
+ void refresh();
+ return {candidate(value){selected=value;sync();}};
 }
