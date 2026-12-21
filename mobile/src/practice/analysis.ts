@@ -194,9 +194,11 @@ export function analyzeTake(m: Measurement, plan: SpeakingPlan): PracticeReport 
   if (segments.length && speakingSec < target * 0.7) add('content', 55, `只说了 ${Math.round(speakingSec)} 秒，目标 ${target} 秒，内容偏单薄。`, '例子部分多给一个细节：时间、地点、一个数字。');
   if (speakingSec > target * 1.3) add('content', 45, `说了 ${Math.round(speakingSec)} 秒，超出目标 ${target} 秒。`, '删掉一个次要例子，只保留最有力的那个。');
 
+  // Pace and per-minute rates are meaningless on a few seconds of speech.
+  const enough = speakingSec >= 10;
   // Pace
   let paceScore: number | null = null;
-  if (segments.length) {
+  if (segments.length && enough) {
     const dev = wpm < pace.min ? (pace.min - wpm) / pace.min : wpm > pace.max ? (wpm - pace.max) / pace.max : 0;
     paceScore = round(clamp(100 - dev * 250 - (spread !== null && spread > 0.35 ? 10 : 0)));
     if (wpm > pace.max) add('pace', 40 + dev * 200, `语速偏快：${Math.round(wpm)} ${pace.unit}（建议 ${pace.min}–${pace.max}）。`, '每说完一句停半拍；重点词放慢念。');
@@ -206,7 +208,7 @@ export function analyzeTake(m: Measurement, plan: SpeakingPlan): PracticeReport 
 
   // Fluency
   let fluencyScore: number | null = null;
-  if (segments.length) {
+  if (segments.length && enough) {
     const pausesPerMin = longPauses / minutes;
     fluencyScore = round(clamp(100 - fillersPerMin * 8 - pausesPerMin * 6 - (first > 3 ? 5 : 0)));
     if (fillersPerMin >= 2) {
@@ -251,7 +253,7 @@ export function analyzeTake(m: Measurement, plan: SpeakingPlan): PracticeReport 
   const dimensions: Dimension[] = [
     {key: 'content', label: label.content, score: contentScore,
       detail: coverage.length ? `要点 ${coverage.filter(c => c.covered).length}/${coverage.length} · ${Math.round(speakingSec)}/${target} 秒` : `${Math.round(speakingSec)}/${target} 秒`},
-    {key: 'pace', label: label.pace, score: paceScore, detail: segments.length ? `${Math.round(wpm)} ${pace.unit}` : '没有听到说话'},
+    {key: 'pace', label: label.pace, score: paceScore, detail: !segments.length ? '没有听到说话' : enough ? `${Math.round(wpm)} ${pace.unit}` : '说得太短，暂不评'},
     {key: 'fluency', label: label.fluency, score: fluencyScore, detail: `口头禅 ${fillerTotal} · 长停顿 ${longPauses}`},
     {key: 'voice', label: label.voice, score: voiceScore,
       detail: [loudnessDb !== null ? `${loudnessDb} dB` : '', pitchRange !== null ? `语调 ${pitchRange} 半音` : ''].filter(Boolean).join(' · ') || '数据不足'},

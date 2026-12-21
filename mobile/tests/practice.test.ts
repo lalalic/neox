@@ -100,6 +100,15 @@ test('long pauses, a slow start and missed talking points are reported', () => {
   assert.equal(report.dimensions.find(d => d.key === 'camera')?.score, null);
 });
 
+test('a few seconds of speech is not judged on pace or filler rate', () => {
+  const m = take(['就是你好'], 3, {faces: []});
+  const report = analyzeTake(m, buildPlan({topic: 't', seconds: 30}));
+  assert.equal(report.dimensions.find(d => d.key === 'pace')?.score, null);
+  assert.equal(report.dimensions.find(d => d.key === 'fluency')?.score, null);
+  assert.ok(report.issues.every(i => i.dimension !== 'pace' && i.dimension !== 'fluency'));
+  assert.ok(report.issues.some(i => i.dimension === 'content'));
+});
+
 test('no speech gives a clear first issue instead of a fake score', () => {
   const report = analyzeTake(take([], 1, {durationSec: 10, faces: []}), buildPlan({topic: 't'}));
   assert.equal(report.issues[0].text, '没有识别到说话。');
