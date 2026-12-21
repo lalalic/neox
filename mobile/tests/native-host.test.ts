@@ -8,10 +8,11 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'u
 test('the shared Swift host keeps module names used by signed JavaScript bundles', () => {
   const host = source('../../Neox/App/NeoReactHost.swift');
   const entry = source('../index.tsx');
-  const modules = [...host.matchAll(/case (jobs|chat|review|connector) = "([^"]+)"/g)]
+  const modules = [...host.matchAll(/case (jobs|chat|review|connector|practice) = "([^"]+)"/g)]
     .map(([, screen, name]) => [screen, name]);
   assert.deepEqual(modules, [
     ['jobs', 'main'], ['chat', 'NeoChat'], ['review', 'NeoReview'], ['connector', 'NeoConnector'],
+    ['practice', 'NeoPractice'],
   ]);
   assert.match(entry, /registerRootComponent\(JobsScreen\)/);
   const registered = [...entry.matchAll(/AppRegistry\.registerComponent\('([^']+)'/g)]
@@ -37,4 +38,6 @@ test('default XcodeGen project has one RN build and no Swift-only alternate', ()
   assert.match(app, /ReactConnectorTab\(/);
   assert.match(app, /ReactChatTab\(/);
   assert.match(app, /ReactReviewTab\(/);
+  assert.match(app, /ReactPracticeTab\(/);
+  assert.match(source('../native/NeoMobileBridge.m'), /@"practice"/);
 });

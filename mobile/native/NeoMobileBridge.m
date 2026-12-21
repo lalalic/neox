@@ -25,7 +25,7 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)session
       ![area isKindOfClass:[NSString class]] || area.length > 32 ||
       ![action isKindOfClass:[NSString class]] || action.length > 64 ||
       ![payload isKindOfClass:[NSDictionary class]] || payload.count > 16) return;
-  NSSet *allowedAreas = [NSSet setWithArray:@[@"chat", @"review", @"connector"]];
+  NSSet *allowedAreas = [NSSet setWithArray:@[@"chat", @"review", @"connector", @"practice"]];
   if (![allowedAreas containsObject:area]) return;
   NSMutableDictionary *validated = [NSMutableDictionary new];
   // Only plain JSON values; reject arbitrary ObjC objects and huge base64
