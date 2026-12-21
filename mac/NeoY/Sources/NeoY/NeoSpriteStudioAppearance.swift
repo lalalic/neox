@@ -15,7 +15,6 @@ enum NeoSpriteStudioAppearance {
     struct Apply: Decodable, Sendable {
         let expectedRevision: Int
         let requestId: String
-        let expression: Int
         let responseId: String
         let artifactId: String
         let sha256: String
@@ -25,7 +24,7 @@ enum NeoSpriteStudioAppearance {
         var selection: [String: String] { ["responseId":responseId, "artifactId":artifactId, "sha256":sha256] }
         var job: [String: String] { ["jobId":jobId, "sha256":sha256] }
         var commitment: String {
-            [responseId, artifactId, sha256, jobId, meshSHA256, String(expression)].joined(separator: ":")
+            [responseId, artifactId, sha256, jobId, meshSHA256].joined(separator: ":")
         }
     }
     enum Operation: Sendable { case status, apply(Apply), revert(Revert) }
@@ -72,10 +71,10 @@ enum NeoSpriteStudioAppearance {
             else { throw Failure.invalid }
             return .revert(v)
         case .apply:
-            guard Set(fields.keys) == ["expectedRevision","requestId","expression","responseId","artifactId",
+            guard Set(fields.keys) == ["expectedRevision","requestId","responseId","artifactId",
                                        "sha256","jobId","meshSHA256"],
                   let v = try? JSONDecoder().decode(Apply.self, from: body),
-                  valid(v.expectedRevision, v.requestId), (0...100).contains(v.expression),
+                  valid(v.expectedRevision, v.requestId),
                   NeoSpriteStudioGNM.hex(v.responseId, size: 48, prefix: "resp_dots_"),
                   NeoSpriteStudioGNM.hex(v.artifactId, size: 48, prefix: "spv_"),
                   NeoSpriteStudioGNM.hex(v.sha256, size: 64),
@@ -89,16 +88,17 @@ enum NeoSpriteStudioAppearance {
     static func matches(_ data: Data?, _ selection: Apply) -> Bool {
         guard let data, let v = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         return v["status"] as? String == "ready"
-            && v["model"] as? String == "Google GNM v4"
+            && v["model"] as? String == NeoSpriteStudioGNM.model
+            && v["format"] as? String == "glb"
             && v["responseId"] as? String == selection.responseId
             && v["artifactId"] as? String == selection.artifactId
             && v["sha256"] as? String == selection.sha256
             && v["meshSHA256"] as? String == selection.meshSHA256
-            && v["vertices"] as? Int == NeoSpriteGNMAsset.vertices
-            && v["triangles"] as? Int == NeoSpriteGNMAsset.triangles
+            && (v["vertices"] as? Int).map { (1...NeoSpriteModelAsset.maxVertices).contains($0) } == true
+            && (v["triangles"] as? Int).map { (1...NeoSpriteModelAsset.maxTriangles).contains($0) } == true
     }
 
-    private static func asset(_ selected: Apply, bridge: String, adapterPort: UInt16, gnmRoot: URL) async throws -> NeoSpriteGNMAsset {
+    private static func asset(_ selected: Apply, bridge: String, adapterPort: UInt16, gnmRoot: URL) async throws -> NeoSpriteModelAsset {
         guard try await NeoSpriteStudioGNM.approvedSelection(selected.selection, bridge: bridge, port: adapterPort) != nil
         else { throw Failure.noMatch }
         let status = try await NeoSpriteStudioGNM.request(.status, fields: selected.job, bridge: bridge,
@@ -113,7 +113,13 @@ enum NeoSpriteStudioAppearance {
         let latest = try await NeoSpriteStudioGNM.request(.status, fields: selected.job, bridge: bridge,
                                                          port: adapterPort, root: gnmRoot)
         guard latest.status == 200, matches(latest.body, selected) else { throw Failure.noMatch }
-        return NeoSpriteGNMAsset(sha256: selected.meshSHA256, wire: wire, expression: selected.expression)
+        let asset = NeoSpriteModelAsset(sha256: selected.meshSHA256, glb: wire)
+        // The exact bytes must parse to the topology the worker announced.
+        let model = try asset.inspect()
+        guard let state = try? JSONSerialization.jsonObject(with: latest.body ?? Data()) as? [String: Any],
+              state["vertices"] as? Int == model.vertices, state["triangles"] as? Int == model.triangles
+        else { throw Failure.noMatch }
+        return asset
     }
 
     static func request(_ operation: Operation, store: NeoSpriteAppearanceStore, bridge: String?,
@@ -147,7 +153,7 @@ enum NeoSpriteStudioAppearance {
             return .init(status: 409)
         } catch NeoSpriteAppearanceStore.Failure.reusedRequest {
             return .init(status: 409)
-        } catch NeoSpriteGNMAsset.Failure.malformed {
+        } catch NeoSpriteModelAsset.Failure.malformed {
             return .init(status: 422)
         } catch {
             return .init(status: 503)

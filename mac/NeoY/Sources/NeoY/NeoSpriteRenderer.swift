@@ -18,7 +18,9 @@ final class NeoSpriteRenderer: SCNView {
     private let head = SCNNode()
     private let builtInHead = SCNNode()
     private var builtInHeadAccessories: [SCNNode] = []
-    private var appliedHead: SCNNode?
+    private var appliedBody: SCNNode?
+    private var builtInBody: [SCNNode] = []
+    private var builtInBodyBounds = (min: SCNVector3(-0.6, -1, -0.5), max: SCNVector3(0.6, 1, 0.5))
     private var arms: [SCNNode] = []
     private var legs: [SCNNode] = []
     private var mouth: SCNNode?
@@ -147,16 +149,33 @@ final class NeoSpriteRenderer: SCNView {
         head.addChildNode(builtInHead)
         for node in stockNodes { builtInHead.addChildNode(node) }
         apply(.idle)
+        builtInBody = character.childNodes
+        let (lo, hi) = character.boundingBox
+        if hi.y > lo.y { builtInBodyBounds = (lo, hi) }
     }
 
-    /// Keep the transform/animation head attachment and the entire body intact.
-    /// A replacement changes only presentation under that exact attachment.
-    func replaceHeadAppearance(with candidate: SCNNode?) {
-        appliedHead?.removeFromParentNode()
-        appliedHead = candidate
-        builtInHead.isHidden = candidate != nil
-        for node in builtInHeadAccessories { node.isHidden = candidate != nil }
-        if let candidate { head.addChildNode(candidate) }
+    /// Replace the whole visible Sprite with a verified Studio 3D model. The
+    /// character node keeps its transform and motion (hop, walk, sway), so the
+    /// model moves exactly like the built-in Sprite; built-in parts are hidden.
+    func replaceBodyAppearance(with candidate: SCNNode?) {
+        appliedBody?.removeFromParentNode()
+        appliedBody = nil
+        for node in builtInBody { node.isHidden = candidate != nil }
+        if let candidate {
+            let (lo, hi) = builtInBodyBounds
+            let (mlo, mhi) = candidate.boundingBox
+            let height = max(mhi.y - mlo.y, 0.0001)
+            let scale = (hi.y - lo.y) / height
+            candidate.scale = SCNVector3(scale, scale, scale)
+            candidate.position = SCNVector3((lo.x + hi.x) / 2 - scale * (mlo.x + mhi.x) / 2,
+                                            lo.y - scale * mlo.y,
+                                            (lo.z + hi.z) / 2 - scale * (mlo.z + mhi.z) / 2)
+            let holder = SCNNode()
+            holder.name = "NeoSpriteAppliedModel"
+            holder.addChildNode(candidate)
+            character.addChildNode(holder)
+            appliedBody = holder
+        }
         setNeedsDisplay(bounds)
     }
 

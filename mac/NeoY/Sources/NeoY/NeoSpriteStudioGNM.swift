@@ -2,7 +2,9 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Owner-signed ingress for local Studio GNM previews. No renderer mutation.
+/// Owner-signed ingress for the local Studio 3D worker: approved Step 2 concept
+/// -> textured 3D sprite (Hyper3D Rodin GLB). No renderer mutation.
+/// (Route names keep their original `gnm` wire identifiers.)
 enum NeoSpriteStudioGNM {
     enum Action: String, CaseIterable {
         case start, status, mesh, cancel
@@ -20,8 +22,9 @@ enum NeoSpriteStudioGNM {
     enum Failure: Error { case invalid, unavailable }
 
     static let maxBytes = 1_024
+    static let model = "Hyper3D Rodin Gen-2.5"
     private static let maxPNGBytes = 5 * 1024 * 1024
-    private static let maxMeshBytes = 2 * 1024 * 1024
+    private static let maxMeshBytes = NeoSpriteModelAsset.maxBytes
     private static let pngHeader = Data([137, 80, 78, 71, 13, 10, 26, 10])
 
     static func action(_ path: String) -> Action? { Action.allCases.first { $0.endpoint == path } }
@@ -115,7 +118,7 @@ enum NeoSpriteStudioGNM {
                         async throws -> NeoSpriteStudioWeb.Reply {
         let local = try endpoint(root: root)
         let url = URL(string: "http://127.0.0.1:\(local.port)/fit/" + action.rawValue)!
-        var req = URLRequest(url: url, timeoutInterval: 7)
+        var req = URLRequest(url: url, timeoutInterval: action == .mesh ? 30 : 10)
         req.httpMethod = "POST"
         req.setValue(local.key, forHTTPHeaderField: "X-Neo-Studio-Worker")
         if action == .start {
@@ -137,7 +140,7 @@ enum NeoSpriteStudioGNM {
               [200, 202, 400, 404, 409, 413, 429, 503].contains(res.statusCode),
               let mime = res.value(forHTTPHeaderField: "Content-Type") else { throw Failure.unavailable }
         if action == .mesh && res.statusCode == 200 {
-            guard mime == "application/octet-stream", data.count <= maxMeshBytes, data.starts(with: [71, 78, 77, 49])
+            guard mime == "model/gltf-binary", data.count <= maxMeshBytes, data.starts(with: [0x67, 0x6C, 0x54, 0x46])
             else { throw Failure.unavailable }
             return .init(status: 200, body: data, contentType: mime)
         }

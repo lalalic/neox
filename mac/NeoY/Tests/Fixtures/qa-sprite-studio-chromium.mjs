@@ -244,19 +244,17 @@ try{
   await js("document.querySelector('#gnm-start').click()");
   await until(()=>seen.some(([,p,n])=>p==='/sprite-studio/api/gnm/start'&&n===202),'GNM fit admission');
   assert.equal(await js("document.querySelector('#gnm-start').disabled && document.querySelector('#gnm-result').hidden"),true);
-  await until(()=>js("!document.querySelector('#gnm-result').hidden"),'actual local GNM mesh',1200);
+  await until(()=>js("!document.querySelector('#gnm-result').hidden"),'textured Rodin model',2400);
   const pixels=()=>js("(()=>{const c=document.querySelector('#gnm-mesh'),g=c.getContext('webgl2'),p=new Uint8Array(c.width*c.height*4);g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,p);let hash=2166136261,count=0;for(let i=0;i<p.length;i+=4){if(p[i]!==p[0]||p[i+1]!==p[1]||p[i+2]!==p[2])count++;for(let k=0;k<3;k++)hash=Math.imul(hash^p[i+k],16777619)>>>0;}return {hash,count};})()");
   const turn=(id,value)=>js("(()=>{const range=document.getElementById("+JSON.stringify(id)+");range.value="+value+";range.dispatchEvent(new Event('input'));return +range.value;})()");
   const initial=await pixels();
   assert.equal(await turn('gnm-yaw',37),37);
   const rotated=await pixels();
-  assert.equal(await turn('gnm-morph',65),65);
-  const expressive=await pixels();
-  assert.ok([initial,rotated,expressive].every(r=>r.count>30000),'non-background mesh');
+  assert.equal(await js("document.querySelector('#gnm-morph')"),null,'no head-expression control');
+  assert.ok([initial,rotated].every(r=>r.count>30000),'non-background model');
   assert.notEqual(initial.hash,rotated.hash,'real raster rotation');
-  assert.notEqual(rotated.hash,expressive.hash,'real fitted expression at fixed angle');
   assert.equal(seen.filter(([,p,n])=>p==='/sprite-studio/api/gnm/mesh'&&n===200).length,1);
-  console.log('PASS: signed GNM, rejected unauthenticated/unapproved/mismatched, genuine source-bound head mesh, rotation and expression');
+  console.log('PASS: signed GNM, rejected unauthenticated/unapproved/mismatched, textured source-bound Rodin model and rotation');
   if(appearanceQA){
    assert.equal((await getAppearance()).state.revision,0,'ready preview must not apply implicitly');
    await until(()=>js("!document.querySelector('#gnm-apply').disabled"),'owner Apply enabled');
@@ -265,7 +263,7 @@ try{
    const applied=(await getAppearance()).state;
    assert.equal(applied.revision,1);
    assert.match(applied.activeSHA256,/^[0-9a-f]{64}$/);
-   assert.equal(applied.expression,65);
+   assert.equal('expression' in applied,false);
    assert.equal(applied.canRevert,true);
    assert.equal(seen.filter(([m,p,n])=>m==='POST'&&p==='/sprite-studio/api/appearance/apply'&&n===200).length,1);
   }

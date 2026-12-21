@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="选照片，生成 Q 版，再预览 3D 头部。">
+<meta name="description" content="选照片，生成 Q 版设定图，再生成可以放到桌面的 3D 形象。">
 <title>Neo Sprite Studio</title>
 <link rel="stylesheet" href="./style.css">
 </head>
@@ -58,16 +58,16 @@
     <p id="status" class="status" role="status" aria-live="polite"></p>
   </section>
   <section class="panel gnm-panel" aria-labelledby="gnm-heading">
-    <div class="step-title"><h2 id="gnm-heading"><span class="number">3</span> 3D 头部</h2><span class="preview-tag">本机 · GNM</span></div>
+    <div class="step-title"><h2 id="gnm-heading"><span class="number">3</span> 3D 形象</h2><span class="preview-tag">Rodin · 带贴图</span></div>
     <div class="picture gnm-view">
       <svg class="empty-icon" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m24 6 16 9v18l-16 9-16-9V15zM8 15l16 9 16-9M24 24v18"/></svg>
-      <div id="gnm-result" hidden><canvas id="gnm-mesh" width="512" height="512" aria-label="可旋转的 3D 头部"></canvas></div>
+      <div id="gnm-result" hidden><canvas id="gnm-mesh" width="512" height="512" aria-label="可拖动旋转的 3D 形象"></canvas></div>
     </div>
     <div class="gnm-controls">
-      <label for="gnm-yaw">旋转</label><input id="gnm-yaw" type="range" min="-85" max="85" value="0">
-      <label for="gnm-morph">表情</label><input id="gnm-morph" type="range" min="0" max="100" value="0">
+      <label for="gnm-yaw">旋转</label><input id="gnm-yaw" type="range" min="-180" max="180" value="0">
     </div>
-    <div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 预览</button></div>
+    <div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 形象</button></div>
+    <p class="meta">生成时，选定的设定图发给 Hyper3D Rodin（每次约 0.5 额度）。</p>
     <p id="gnm-status" class="status" role="status" aria-live="polite">先点「用这版」。</p>
     <div class="actions appearance-buttons">
       <button id="gnm-apply" class="primary" type="button" hidden disabled>应用到桌面</button>

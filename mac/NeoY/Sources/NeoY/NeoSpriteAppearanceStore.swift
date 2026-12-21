@@ -3,7 +3,8 @@ import CryptoKit
 import Darwin
 import SceneKit
 
-/// Persists only the current and immediately prior verified desktop asset.
+/// Persists only the current and immediately prior verified desktop 3D sprite.
+/// The record is small JSON; model bytes live beside it as `models/<sha256>.glb`.
 @MainActor
 final class NeoSpriteAppearanceStore {
     static let shared = NeoSpriteAppearanceStore(
@@ -13,14 +14,13 @@ final class NeoSpriteAppearanceStore {
     struct Snapshot: Codable, Equatable, Sendable {
         let revision: Int
         let activeSHA256: String?
-        let expression: Int?
         let canRevert: Bool
         let visible: Bool
         let recovered: Bool
         let storageAvailable: Bool
     }
     enum Failure: Error { case stale, reusedRequest, unavailable, noPrior }
-    private struct Undo: Codable { let asset: NeoSpriteGNMAsset? }
+    private struct Undo: Codable { let sha256: String? }
     private struct Receipt: Codable {
         let requestID: String
         let intent: String
@@ -28,17 +28,22 @@ final class NeoSpriteAppearanceStore {
     private struct Record: Codable {
         let version: Int
         let revision: Int
-        let active: NeoSpriteGNMAsset?
+        let active: String?
         let undo: Undo?
         let last: Receipt?
-        static let initial = Record(version: 1, revision: 0, active: nil, undo: nil, last: nil)
+        static let initial = Record(version: 2, revision: 0, active: nil, undo: nil, last: nil)
+    }
+    /// Enough of any record version to keep the revision monotonic across upgrades.
+    private struct Header: Decodable {
+        let version: Int
+        let revision: Int
     }
 
     private static let highestRevision = 9_000_000_000
     private let storage: AppearanceDisk
     private var record = Record.initial
-    private var activeAsset: NeoSpriteGNMAsset?
-    private var activeMesh: NeoSpriteGNMAsset.Mesh?
+    private var activeSHA: String?
+    private var activeModel: NeoSpriteModelAsset.Model?
     private var recovered = false
     private var storageAvailable = true
     private weak var renderer: NeoSpriteRenderer?
@@ -47,21 +52,29 @@ final class NeoSpriteAppearanceStore {
         storage = AppearanceDisk(root: root)
         do {
             if let payload = try storage.read() {
-                let loaded = try JSONDecoder().decode(Record.self, from: payload)
-                guard loaded.version == 1, (0..<Self.highestRevision).contains(loaded.revision)
-                else { throw Failure.unavailable }
-                record = loaded
-                if let asset = loaded.active {
-                    if let verified = try? asset.inspect() {
-                        activeAsset = asset
-                        activeMesh = verified
+                let header = try JSONDecoder().decode(Header.self, from: payload)
+                guard (0..<Self.highestRevision).contains(header.revision) else { throw Failure.unavailable }
+                switch header.version {
+                case 1:
+                    // Version 1 stored untextured GNM heads, which are retired. Keep the
+                    // revision so stale browser tickets cannot replay, start from built-in.
+                    record = Record(version: 2, revision: header.revision, active: nil, undo: nil, last: nil)
+                case 2:
+                    record = try JSONDecoder().decode(Record.self, from: payload)
+                default:
+                    throw Failure.unavailable
+                }
+                if let sha = record.active {
+                    if let model = try? storage.model(sha).inspect() {
+                        activeSHA = sha
+                        activeModel = model
                     } else {
-                        // Leave the corrupt record untouched; keep displaying the
-                        // valid prior asset if available, otherwise the built-in head.
+                        // Leave the record untouched; show the valid prior model if any,
+                        // otherwise the built-in Sprite.
                         recovered = true
-                        if let prior = loaded.undo?.asset, let verified = try? prior.inspect() {
-                            activeAsset = prior
-                            activeMesh = verified
+                        if let prior = record.undo?.sha256, let model = try? storage.model(prior).inspect() {
+                            activeSHA = prior
+                            activeModel = model
                         }
                     }
                 }
@@ -74,31 +87,34 @@ final class NeoSpriteAppearanceStore {
 
     func attach(_ renderer: NeoSpriteRenderer) {
         self.renderer = renderer
-        renderer.replaceHeadAppearance(with: activeMesh?.node())
+        renderer.replaceBodyAppearance(with: activeModel?.node())
     }
 
     func snapshot() -> Snapshot {
-        Snapshot(revision: record.revision, activeSHA256: activeAsset?.sha256,
-                 expression: activeAsset?.expression, canRevert: !recovered && record.undo != nil,
+        Snapshot(revision: record.revision, activeSHA256: activeSHA,
+                 canRevert: !recovered && record.undo != nil,
                  visible: renderer?.window?.isVisible == true, recovered: recovered,
                  storageAvailable: storageAvailable)
     }
 
-    func apply(_ asset: NeoSpriteGNMAsset, revision: Int, requestID: String,
+    func apply(_ asset: NeoSpriteModelAsset, revision: Int, requestID: String,
                commitment: String) throws -> Snapshot {
         let intent = "apply:\(revision):\(commitment)"
         if try duplicateOrValid(revision, requestID, intent) { return snapshot() }
-        if activeAsset?.sha256 == asset.sha256 && activeAsset?.expression == asset.expression { return snapshot() }
-        let mesh = try asset.inspect()
-        return try commit(asset, mesh: mesh, undo: Undo(asset: activeAsset), receipt: Receipt(requestID: requestID, intent: intent))
+        if activeSHA == asset.sha256 { return snapshot() }
+        let model = try asset.inspect()
+        do { try storage.saveModel(asset) } catch { throw Failure.unavailable }
+        return try commit(asset.sha256, model: model, undo: Undo(sha256: activeSHA),
+                          receipt: Receipt(requestID: requestID, intent: intent))
     }
 
     func revert(revision: Int, requestID: String) throws -> Snapshot {
         let intent = "revert:\(revision)"
         if try duplicateOrValid(revision, requestID, intent) { return snapshot() }
         guard !recovered, let undo = record.undo else { throw Failure.noPrior }
-        let prior = undo.asset
-        return try commit(prior, mesh: try prior?.inspect(), undo: nil, receipt: Receipt(requestID: requestID, intent: intent))
+        let prior = undo.sha256
+        let model = try prior.map { try storage.model($0).inspect() }
+        return try commit(prior, model: model, undo: nil, receipt: Receipt(requestID: requestID, intent: intent))
     }
 
     func fulfilled(revision: Int, requestID: String, commitment: String) throws -> Snapshot? {
@@ -115,18 +131,19 @@ final class NeoSpriteAppearanceStore {
         return false
     }
 
-    private func commit(_ asset: NeoSpriteGNMAsset?, mesh: NeoSpriteGNMAsset.Mesh?,
+    private func commit(_ sha: String?, model: NeoSpriteModelAsset.Model?,
                         undo: Undo?, receipt: Receipt) throws -> Snapshot {
         // Prebuild before committing, without touching the existing renderer.
-        let candidate = renderer == nil ? nil : mesh?.node()
-        let next = Record(version: 1, revision: record.revision + 1, active: asset, undo: undo, last: receipt)
+        let candidate = renderer == nil ? nil : model?.node()
+        let next = Record(version: 2, revision: record.revision + 1, active: sha, undo: undo, last: receipt)
         do { try storage.write(JSONEncoder().encode(next)) }
         catch { throw Failure.unavailable }
         record = next
-        activeAsset = asset
-        activeMesh = mesh
+        activeSHA = sha
+        activeModel = model
         recovered = false
-        renderer?.replaceHeadAppearance(with: candidate)
+        renderer?.replaceBodyAppearance(with: candidate)
+        storage.prune(keeping: Set([sha, undo?.sha256].compactMap { $0 }))
         return snapshot()
     }
 }
@@ -135,11 +152,11 @@ private struct AppearanceDisk {
     let root: URL
     let limit = 4 * 1024 * 1024
 
-    private func openDirectory(create: Bool) throws -> Int32? {
-        if create && mkdir(root.path, S_IRWXU) != 0 && errno != EEXIST {
+    private func openDirectory(_ url: URL, create: Bool) throws -> Int32? {
+        if create && mkdir(url.path, S_IRWXU) != 0 && errno != EEXIST {
             throw CocoaError(.fileWriteNoPermission)
         }
-        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 && !create && errno == ENOENT { return nil }
         guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
         var info = stat()
@@ -148,10 +165,10 @@ private struct AppearanceDisk {
         return fd
     }
 
-    func read() throws -> Data? {
-        guard let dir = try openDirectory(create: false) else { return nil }
-        defer { close(dir) }
-        let fd = openat(dir, "state.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    private var models: URL { root.appendingPathComponent("models", isDirectory: true) }
+
+    private func readFile(_ dir: Int32, _ name: String, limit: Int) throws -> Data? {
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         if fd < 0 && errno == ENOENT { return nil }
         guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
         let f = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -165,10 +182,7 @@ private struct AppearanceDisk {
         return data
     }
 
-    func write(_ data: Data) throws {
-        guard data.count <= limit, let dir = try openDirectory(create: true)
-        else { throw CocoaError(.fileWriteOutOfSpace) }
-        defer { close(dir) }
+    private func writeFile(_ dir: Int32, _ name: String, _ data: Data) throws {
         let temp = UUID().uuidString + ".pending"
         let fd = openat(dir, temp, O_WRONLY | O_EXCL | O_CREAT | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
@@ -179,8 +193,49 @@ private struct AppearanceDisk {
         }
         try f.write(contentsOf: data)
         try f.synchronize()
-        guard renameat(dir, temp, dir, "state.json") == 0 else { throw CocoaError(.fileWriteUnknown) }
-        // The committed record is already the new source of truth after rename.
+        guard renameat(dir, temp, dir, name) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        // The renamed file is already the new source of truth.
         _ = fsync(dir)
+    }
+
+    func read() throws -> Data? {
+        guard let dir = try openDirectory(root, create: false) else { return nil }
+        defer { close(dir) }
+        return try readFile(dir, "state.json", limit: limit)
+    }
+
+    func write(_ data: Data) throws {
+        guard data.count <= limit, let dir = try openDirectory(root, create: true)
+        else { throw CocoaError(.fileWriteOutOfSpace) }
+        defer { close(dir) }
+        try writeFile(dir, "state.json", data)
+    }
+
+    func model(_ sha: String) throws -> NeoSpriteModelAsset {
+        guard NeoSpriteStudioGNM.hex(sha, size: 64), let dir = try openDirectory(models, create: false)
+        else { throw NeoSpriteModelAsset.Failure.malformed }
+        defer { close(dir) }
+        guard let data = try readFile(dir, sha + ".glb", limit: NeoSpriteModelAsset.maxBytes)
+        else { throw NeoSpriteModelAsset.Failure.malformed }
+        return NeoSpriteModelAsset(sha256: sha, glb: data)
+    }
+
+    func saveModel(_ asset: NeoSpriteModelAsset) throws {
+        guard NeoSpriteStudioGNM.hex(asset.sha256, size: 64),
+              NeoSpriteModelAsset.digest(asset.glb) == asset.sha256 else { throw CocoaError(.fileWriteUnknown) }
+        guard let parent = try openDirectory(root, create: true) else { throw CocoaError(.fileWriteNoPermission) }
+        close(parent)
+        guard let dir = try openDirectory(models, create: true) else { throw CocoaError(.fileWriteNoPermission) }
+        defer { close(dir) }
+        if (try? readFile(dir, asset.sha256 + ".glb", limit: NeoSpriteModelAsset.maxBytes)) == asset.glb { return }
+        try writeFile(dir, asset.sha256 + ".glb", asset.glb)
+    }
+
+    /// Remove model files that are neither active nor the single undo entry.
+    func prune(keeping keep: Set<String>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: models.path) else { return }
+        for name in names where name.hasSuffix(".glb") && !keep.contains(String(name.dropLast(4))) {
+            unlink(models.appendingPathComponent(name).path)
+        }
     }
 }

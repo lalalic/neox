@@ -1,30 +1,60 @@
 import AppKit
 import CryptoKit
 import SceneKit
-import Metal
 import XCTest
 @testable import NeoY
 
 @MainActor
 final class NeoSpriteAppearanceStoreTests: XCTestCase {
-    private func setting(_ key: String) -> String? {
-        let env = ProcessInfo.processInfo.environment
-        return env[key] ?? env["TEST_RUNNER_" + key]
-    }
-
-    private func fixtures() throws -> (NeoSpriteGNMAsset, NeoSpriteGNMAsset) {
-        guard let location = setting("NEO_GNM_APPEARANCE_FIXTURES") else {
-            throw XCTSkip("Needs two isolated genuine GNM fixtures")
+    /// A tiny but complete Studio GLB: one tetrahedron, normals, UVs and optional PNG texture.
+    private func asset(_ size: Float, textured: Bool = true, mutate: ((inout [String: Any]) -> Void)? = nil)
+        throws -> NeoSpriteModelAsset {
+        var bin = Data(), views: [[String: Any]] = []
+        func add(_ data: Data) -> Int {
+            while bin.count % 4 != 0 { bin.append(0) }
+            views.append(["buffer": 0, "byteOffset": bin.count, "byteLength": data.count])
+            bin.append(data)
+            return views.count - 1
         }
-        let root = URL(fileURLWithPath: location)
-        func asset(_ name: String) throws -> NeoSpriteGNMAsset {
-            let data = try Data(contentsOf: root.appendingPathComponent(name))
-            return NeoSpriteGNMAsset(sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                                     wire: data, expression: 36)
+        func floats(_ v: [Float]) -> Data { v.withUnsafeBufferPointer { Data(buffer: $0) } }
+        let position = add(floats([0, 0, 0, size, 0, 0, 0, size, 0, 0, 0, size]))
+        let normal = add(floats([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]))
+        let uv = add(floats([0, 0, 1, 0, 0, 1, 1, 1]))
+        let index = add([UInt32]([0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 3]).withUnsafeBufferPointer { Data(buffer: $0) })
+        var material: [String: Any] = ["pbrMetallicRoughness": [String: Any]()]
+        var doc: [String: Any] = [
+            "asset": ["version": "2.0"], "scene": 0, "scenes": [["nodes": [0]]], "nodes": [["mesh": 0]],
+            "meshes": [["primitives": [["attributes": ["POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2],
+                                         "indices": 3, "material": 0]]]],
+            "accessors": [
+                ["bufferView": position, "componentType": 5126, "count": 4, "type": "VEC3"],
+                ["bufferView": normal, "componentType": 5126, "count": 4, "type": "VEC3"],
+                ["bufferView": uv, "componentType": 5126, "count": 4, "type": "VEC2"],
+                ["bufferView": index, "componentType": 5125, "count": 12, "type": "SCALAR"]
+            ]
+        ]
+        if textured {
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            doc["images"] = [["bufferView": add(png), "mimeType": "image/png"]]
+            doc["textures"] = [["source": 0]]
+            material["pbrMetallicRoughness"] = ["baseColorTexture": ["index": 0]]
         }
-        let a = try asset("A.gnm"), b = try asset("B.gnm")
-        XCTAssertNotEqual(a.sha256, b.sha256)
-        return (a, b)
+        doc["materials"] = [material]
+        doc["bufferViews"] = views
+        mutate?(&doc)
+        while bin.count % 4 != 0 { bin.append(0) }
+        doc["buffers"] = [["byteLength": bin.count]]
+        var json = try JSONSerialization.data(withJSONObject: doc)
+        while json.count % 4 != 0 { json.append(0x20) }
+        var glb = Data()
+        func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { glb.append(contentsOf: $0) } }
+        glb.append(contentsOf: Array("glTF".utf8)); u32(2); u32(12 + 8 + json.count + 8 + bin.count)
+        u32(json.count); u32(0x4E4F_534A); glb.append(json)
+        u32(bin.count); u32(0x004E_4942); glb.append(bin)
+        return NeoSpriteModelAsset(sha256: NeoSpriteModelAsset.digest(glb), glb: glb)
     }
 
     private func scratch() throws -> URL {
@@ -37,8 +67,8 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
     private func uuid() -> String { UUID().uuidString.lowercased() }
 
     private func route() throws -> NeoSpriteStudioAppearance.Apply {
-        let values = [
-            "expectedRevision": 0 as Any, "requestId": uuid(), "expression": 36,
+        let values: [String: Any] = [
+            "expectedRevision": 0, "requestId": uuid(),
             "responseId": "resp_dots_" + String(repeating: "a", count: 48),
             "artifactId": "spv_" + String(repeating: "b", count: 48),
             "jobId": String(repeating: "c", count: 48), "sha256": String(repeating: "d", count: 64),
@@ -48,24 +78,22 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
         guard case let .apply(route) = try NeoSpriteStudioAppearance.operation(.apply, body: encoded) else {
             throw NeoSpriteStudioAppearance.Failure.invalid
         }
-        var invalid = values
-        invalid["path"] = "/tmp/other"
-        XCTAssertThrowsError(try NeoSpriteStudioAppearance.operation(.apply, body:
-            JSONSerialization.data(withJSONObject: invalid)))
-        invalid = values
-        invalid["expression"] = 101
-        XCTAssertThrowsError(try NeoSpriteStudioAppearance.operation(.apply, body:
-            JSONSerialization.data(withJSONObject: invalid)))
+        for extra in ["path", "expression"] {
+            var invalid = values
+            invalid[extra] = extra == "path" ? "/tmp/other" : 36
+            XCTAssertThrowsError(try NeoSpriteStudioAppearance.operation(.apply, body:
+                JSONSerialization.data(withJSONObject: invalid)))
+        }
         return route
     }
 
-    func testOnlyExactReadyJobMayBecomeNativeCandidate() throws {
+    func testOnlyExactReadyModelMayBecomeNativeCandidate() throws {
         let selected = try route()
-        let metadata: [String: Any] = ["status":"ready", "model":"Google GNM v4", "responseId":selected.responseId,
-            "artifactId":selected.artifactId, "sha256":selected.sha256, "meshSHA256":selected.meshSHA256,
-            "vertices":NeoSpriteGNMAsset.vertices, "triangles":NeoSpriteGNMAsset.triangles]
+        let metadata: [String: Any] = ["status": "ready", "model": NeoSpriteStudioGNM.model, "format": "glb",
+            "responseId": selected.responseId, "artifactId": selected.artifactId, "sha256": selected.sha256,
+            "meshSHA256": selected.meshSHA256, "vertices": 4, "triangles": 4]
         XCTAssertTrue(try NeoSpriteStudioAppearance.matches(JSONSerialization.data(withJSONObject: metadata), selected))
-        for field in ["artifactId", "responseId", "sha256", "meshSHA256", "status"] {
+        for field in ["artifactId", "responseId", "sha256", "meshSHA256", "status", "model", "format"] {
             var altered = metadata
             altered[field] = "incompatible"
             XCTAssertFalse(try NeoSpriteStudioAppearance.matches(JSONSerialization.data(withJSONObject: altered), selected))
@@ -74,187 +102,121 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
 
     func testOnlyOwnerBrowserIntentAccepted() {
         let path = NeoSpriteStudioAppearance.Action.apply.endpoint
-        let correct = ["origin":NeoPersonalBrowser.origin, "sec-fetch-site":"same-origin",
-                       "x-neo-sprite-processing":"sprite-appearance-apply-v1", "content-type":"application/json"]
+        let correct = ["origin": NeoPersonalBrowser.origin, "sec-fetch-site": "same-origin",
+                       "x-neo-sprite-processing": "sprite-appearance-apply-v1", "content-type": "application/json"]
         let body = Data("{}".utf8)
-        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method:"POST", target:path, headers:correct,
-                                                            body:body, enabled:true) { false }?.status, 401)
-        for field in ["origin","sec-fetch-site","x-neo-sprite-processing"] {
-            var wrong = correct; wrong.removeValue(forKey:field)
-            XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method:"POST", target:path, headers:wrong,
-                                                                body:body, enabled:true) { true }?.status, 403)
+        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "POST", target: path, headers: correct,
+                                                            body: body, enabled: true) { false }?.status, 401)
+        for field in ["origin", "sec-fetch-site", "x-neo-sprite-processing"] {
+            var wrong = correct; wrong.removeValue(forKey: field)
+            XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "POST", target: path, headers: wrong,
+                                                                body: body, enabled: true) { true }?.status, 403)
         }
-        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method:"GET", target:path, headers:correct,
-                                                            body:body, enabled:true) { true }?.status, 405)
+        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "GET", target: path, headers: correct,
+                                                            body: body, enabled: true) { true }?.status, 405)
     }
 
-    func testNativeHeadSwapsInSameRendererSceneWindowAndReverts() throws {
-        let (a,b) = try fixtures(), dir = try scratch()
+    func testGLBInspectionAcceptsStudioOutputAndRejectsMalformedModels() throws {
+        let good = try asset(1).inspect()
+        XCTAssertEqual(good.vertices, 4)
+        XCTAssertEqual(good.triangles, 4)
+        XCTAssertNotNil(good.texture)
+        XCTAssertNil(try asset(1, textured: false).inspect().texture)
+
+        let a = try asset(1)
+        XCTAssertThrowsError(try NeoSpriteModelAsset(sha256: String(repeating: "0", count: 64), glb: a.glb).inspect())
+        let truncated = a.glb.dropLast(4)
+        XCTAssertThrowsError(try NeoSpriteModelAsset(sha256: NeoSpriteModelAsset.digest(truncated), glb: truncated).inspect())
+        XCTAssertThrowsError(try asset(1) { doc in
+            var accessors = doc["accessors"] as! [[String: Any]]
+            accessors[3]["count"] = 1_000
+            doc["accessors"] = accessors
+        }.inspect())
+        XCTAssertThrowsError(try asset(.nan).inspect())
+        XCTAssertThrowsError(try asset(1) { $0["extensionsRequired"] = ["KHR_draco_mesh_compression"] }.inspect())
+    }
+
+    func testModelReplacesBodyInSameRendererAndReverts() throws {
+        let a = try asset(1), b = try asset(2), dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = NeoSpriteAppearanceStore(root:dir)
-        let frame = NSRect(x: 4,y: 7,width: 176,height: 176)
-        let window = NSPanel(contentRect:frame, styleMask:[.borderless], backing:.buffered, defer:false)
-        let renderer = NeoSpriteRenderer(frame:frame, appearance:.robot, reduceMotion:true)
+        let store = NeoSpriteAppearanceStore(root: dir)
+        let frame = NSRect(x: 4, y: 7, width: 176, height: 176)
+        let window = NSPanel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let renderer = NeoSpriteRenderer(frame: frame, appearance: .chibiPrototype, reduceMotion: true)
         window.contentView = renderer
         defer { window.orderOut(nil) }
         store.attach(renderer)
         let scene = try XCTUnwrap(renderer.scene)
-        let character = try XCTUnwrap(scene.rootNode.childNode(withName:"NeoSpriteCharacter", recursively:false))
-        let head = try XCTUnwrap(character.childNode(withName:"NeoSpriteHead", recursively:false))
-        let stock = try XCTUnwrap(head.childNode(withName:"NeoSpriteBuiltInHead", recursively:false))
-        let body = character.childNodes.filter {$0 !== head}.map(ObjectIdentifier.init)
-        func current() -> SCNNode? { head.childNode(withName:"NeoSpriteVerifiedGNMHead", recursively:false) }
-        func coordinates(_ node:SCNNode) throws -> Data {
-            try XCTUnwrap(node.geometry?.sources(for:.vertex).first?.data)
+        let character = try XCTUnwrap(scene.rootNode.childNode(withName: "NeoSpriteCharacter", recursively: false))
+        let builtIn = character.childNodes
+        func current() -> SCNNode? { character.childNode(withName: "NeoSpriteAppliedModel", recursively: false) }
+        func vertices(_ holder: SCNNode?) -> Data? {
+            holder?.childNodes.first?.childNodes.first?.geometry?.sources(for: .vertex).first?.data
         }
-        let sideCaps = character.childNodes.filter {$0.name == "NeoSpriteBuiltInHeadSideCap"}
-        XCTAssertEqual(sideCaps.count, 2)
-        XCTAssertFalse(stock.isHidden)
-        XCTAssertTrue(sideCaps.allSatisfy {!$0.isHidden})
         XCTAssertNil(current())
+        XCTAssertTrue(builtIn.allSatisfy { !$0.isHidden })
+
         let first = uuid()
-        XCTAssertEqual(try store.apply(a, revision:0, requestID:first, commitment:"first").revision,1)
+        XCTAssertEqual(try store.apply(a, revision: 0, requestID: first, commitment: "first").activeSHA256, a.sha256)
         let nodeA = try XCTUnwrap(current())
-        let bytesA = try coordinates(nodeA)
-        XCTAssertTrue(stock.isHidden)
-        XCTAssertTrue(sideCaps.allSatisfy { $0.isHidden })
-        XCTAssertEqual(try store.apply(a, revision:0, requestID:first, commitment:"first").revision,1)
+        XCTAssertTrue(builtIn.allSatisfy { $0.isHidden })
+        XCTAssertEqual(try store.apply(a, revision: 0, requestID: first, commitment: "first").revision, 1)
         XCTAssertTrue(nodeA === current())
-        XCTAssertThrowsError(try store.apply(b, revision:0, requestID:first, commitment:"changed"))
-        XCTAssertThrowsError(try store.apply(b, revision:0, requestID:uuid(), commitment:"stale"))
-        XCTAssertEqual(try store.apply(b, revision:1, requestID:uuid(), commitment:"second").revision,2)
-        let nodeB = try XCTUnwrap(current())
-        XCTAssertNotEqual(bytesA, try coordinates(nodeB))
-        XCTAssertEqual(nodeB.geometry?.sources(for:.vertex).first?.vectorCount, NeoSpriteGNMAsset.vertices)
-        XCTAssertEqual(nodeB.geometry?.elements.first?.primitiveCount, NeoSpriteGNMAsset.triangles)
+        XCTAssertThrowsError(try store.apply(b, revision: 0, requestID: first, commitment: "changed"))
+        XCTAssertThrowsError(try store.apply(b, revision: 0, requestID: uuid(), commitment: "stale"))
+        XCTAssertEqual(try store.apply(b, revision: 1, requestID: uuid(), commitment: "second").revision, 2)
+        XCTAssertNotEqual(vertices(nodeA), vertices(current()))
         XCTAssertTrue(renderer.scene === scene)
-        XCTAssertTrue(window.contentView === renderer)
-        XCTAssertEqual(body, character.childNodes.filter {$0 !== head}.map(ObjectIdentifier.init))
-        XCTAssertTrue(head === character.childNode(withName:"NeoSpriteHead", recursively:false))
         renderer.setPose(.wave)
-        XCTAssertTrue(nodeB === current())
-        renderer.setTalkingOverlay(true)
-        XCTAssertTrue(nodeB === current())
-        let undo = uuid()
-        XCTAssertEqual(try store.revert(revision:2, requestID:undo).activeSHA256,a.sha256)
-        XCTAssertEqual(try coordinates(XCTUnwrap(current())), bytesA)
-        XCTAssertEqual(try store.revert(revision:2, requestID:undo).revision,3)
+        XCTAssertNotNil(current())
+
+        // The fitted model occupies the built-in Sprite's height.
+        let (lo, hi) = try XCTUnwrap(current()).boundingBox
+        XCTAssertGreaterThan(hi.y - lo.y, 0.5)
+
+        XCTAssertEqual(try store.revert(revision: 2, requestID: uuid()).activeSHA256, a.sha256)
+        XCTAssertEqual(vertices(current()), vertices(nodeA))
         XCTAssertFalse(store.snapshot().canRevert)
-        let restored = NeoSpriteAppearanceStore(root:dir)
-        XCTAssertEqual(restored.snapshot().activeSHA256,a.sha256)
-        XCTAssertFalse(restored.snapshot().canRevert)
+        let models = dir.appendingPathComponent("models")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: models.path), [a.sha256 + ".glb"])
+
+        // A restart reads the same verified model back.
+        let reopened = NeoSpriteAppearanceStore(root: dir)
+        XCTAssertEqual(reopened.snapshot().activeSHA256, a.sha256)
+        XCTAssertEqual(reopened.snapshot().revision, 3)
+        XCTAssertFalse(reopened.snapshot().recovered)
     }
 
-    func testActualMetalRendererShowsTwoHeadsAndExactRevert() throws {
-        let (a,b) = try fixtures(), dir = try scratch()
-        defer { try? FileManager.default.removeItem(at:dir) }
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No local Metal device") }
-        let store = NeoSpriteAppearanceStore(root:dir)
-        let frame = NSRect(x:0,y:0,width:352,height:352)
-        let renderer = NeoSpriteRenderer(frame:frame, appearance:.robot, reduceMotion:true)
-        store.attach(renderer)
-        let offscreen = SCNRenderer(device:device,options:nil)
-        offscreen.scene = renderer.scene
-        offscreen.pointOfView = renderer.pointOfView
-        func pixels() throws -> (Data, Int) {
-            let image = offscreen.snapshot(atTime:0, with:frame.size, antialiasingMode:.none)
-            let tiff = try XCTUnwrap(image.tiffRepresentation)
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(data:tiff))
-            let png = try XCTUnwrap(bitmap.representation(using:.png,properties:[:]))
-            var color = 0
-            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
-                for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
-                    if let p = bitmap.colorAt(x:x,y:y), p.alphaComponent > 0.25 { color += 1 }
-                }
-            }
-            return (png,color)
-        }
-        let stock = try pixels()
-        _ = try store.apply(a,revision:0,requestID:uuid(),commitment:"rendered-a")
-        let first = try pixels()
-        _ = try store.apply(b,revision:1,requestID:uuid(),commitment:"rendered-b")
-        let second = try pixels()
-        _ = try store.revert(revision:2,requestID:uuid())
-        let reverted = try pixels()
-        XCTAssertGreaterThan(first.1,100)
-        XCTAssertNotEqual(stock.0,first.0)
-        XCTAssertNotEqual(first.0,second.0)
-        XCTAssertEqual(first.0,reverted.0)
-        if let location = setting("NEO_GNM_APPEARANCE_FIXTURES") {
-            let root = URL(fileURLWithPath:location)
-            try first.0.write(to:root.appendingPathComponent("native-synthetic-a.png"),options:[.atomic])
-            try second.0.write(to:root.appendingPathComponent("native-synthetic-b.png"),options:[.atomic])
-        }
-    }
-
-    func testInvalidImportsAndWriteFailureLeaveNativeAppearanceUnchanged() throws {
-        let (a,b) = try fixtures(), dir = try scratch()
+    func testRevertToBuiltInAndRetiredHeadRecordKeepsRevision() throws {
+        let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let root = dir.appendingPathComponent("state")
-        let store = NeoSpriteAppearanceStore(root:root)
-        _ = try store.apply(a, revision:0, requestID:uuid(), commitment:"original")
-        func mutated(_ offset:Int,_ bytes: [UInt8]) -> NeoSpriteGNMAsset {
-            var damaged = b.wire
-            damaged.replaceSubrange(offset..<(offset+bytes.count), with:bytes)
-            return NeoSpriteGNMAsset(sha256:SHA256.hash(data:damaged).map{String(format:"%02x",$0)}.joined(),
-                                     wire:damaged, expression:36)
-        }
-        let n = NeoSpriteGNMAsset.vertices
-        for invalid in [
-            mutated(0,[0,0,0,0]), mutated(12,[0,0,192,127]), mutated(12+n*48,[255,255,255,255]),
-            NeoSpriteGNMAsset(sha256:b.sha256, wire:b.wire.dropLast(), expression:36)
-        ] {
-            XCTAssertThrowsError(try store.apply(invalid, revision:1, requestID:uuid(), commitment:"corrupt"))
-            XCTAssertEqual(store.snapshot().activeSHA256,a.sha256)
-        }
-        let held = dir.appendingPathComponent("held")
-        try FileManager.default.moveItem(at:root,to:held)
-        try Data("block write".utf8).write(to:root)
-        XCTAssertThrowsError(try store.apply(b, revision:1, requestID:uuid(), commitment:"disk"))
-        XCTAssertEqual(store.snapshot().activeSHA256,a.sha256)
-        XCTAssertEqual(store.snapshot().revision,1)
+        let legacy = #"{"version":1,"revision":7,"active":null,"undo":null,"last":null}"#
+        let state = dir.appendingPathComponent("state.json")
+        XCTAssertTrue(FileManager.default.createFile(atPath: state.path, contents: Data(legacy.utf8),
+                                                     attributes: [.posixPermissions: 0o600]))
+        let store = NeoSpriteAppearanceStore(root: dir)
+        XCTAssertEqual(store.snapshot().revision, 7)
+        XCTAssertNil(store.snapshot().activeSHA256)
+        XCTAssertTrue(store.snapshot().storageAvailable)
+        let a = try asset(1)
+        XCTAssertEqual(try store.apply(a, revision: 7, requestID: uuid(), commitment: "x").activeSHA256, a.sha256)
+        XCTAssertNil(try store.revert(revision: 8, requestID: uuid()).activeSHA256)
+        XCTAssertThrowsError(try store.revert(revision: 9, requestID: uuid()))
     }
 
-    func testCorruptCurrentAssetRestoresKnownPriorWithoutMutation() throws {
-        let (a,b) = try fixtures(), dir = try scratch()
-        defer { try? FileManager.default.removeItem(at:dir) }
-        let store = NeoSpriteAppearanceStore(root:dir)
-        _ = try store.apply(a, revision:0, requestID:uuid(), commitment:"first")
-        _ = try store.apply(b, revision:1, requestID:uuid(), commitment:"second")
-        let file = dir.appendingPathComponent("state.json")
-        var record = try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any])
-        var broken = try XCTUnwrap(record["active"] as? [String:Any])
-        broken["sha256"] = String(repeating:"0",count:64)
-        record["active"] = broken
-        let patch = try JSONSerialization.data(withJSONObject:record)
-        try patch.write(to:file)
-        let restored = NeoSpriteAppearanceStore(root:dir)
-        XCTAssertTrue(restored.snapshot().recovered)
-        XCTAssertEqual(restored.snapshot().activeSHA256,a.sha256)
-        XCTAssertEqual(try Data(contentsOf:file),patch)
-    }
-
-    /// Run twice under distinct test host PIDs against one disposable directory.
-    func testActualProcessRestartHandoff() throws {
-        guard let phase = setting("NEO_GNM_APPEARANCE_RESTART_PHASE"),
-              let directory = setting("NEO_GNM_APPEARANCE_RESTART_ROOT")
-        else { throw XCTSkip("Optional process-restart handoff uses explicit private paths") }
-        let (a,b) = try fixtures(), root = URL(fileURLWithPath:directory)
-        let store = NeoSpriteAppearanceStore(root:root)
-        let marker = root.appendingPathComponent("test-pid")
-        if phase == "save-and-revert" {
-            XCTAssertEqual(store.snapshot().revision,0)
-            _ = try store.apply(a,revision:0,requestID:uuid(),commitment:"restart-a")
-            _ = try store.apply(b,revision:1,requestID:uuid(),commitment:"restart-b")
-            _ = try store.revert(revision:2,requestID:uuid())
-            try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to:marker)
-        } else {
-            XCTAssertEqual(phase,"restore")
-            let old = try String(contentsOf:marker,encoding:.utf8)
-            XCTAssertNotEqual(old,String(ProcessInfo.processInfo.processIdentifier))
-            XCTAssertEqual(store.snapshot().revision,3)
-            XCTAssertEqual(store.snapshot().activeSHA256,a.sha256)
-            XCTAssertFalse(store.snapshot().canRevert)
-        }
+    func testCorruptCurrentModelFallsBackToPriorWithoutMutation() throws {
+        let a = try asset(1), b = try asset(2), dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NeoSpriteAppearanceStore(root: dir)
+        _ = try store.apply(a, revision: 0, requestID: uuid(), commitment: "a")
+        _ = try store.apply(b, revision: 1, requestID: uuid(), commitment: "b")
+        let file = dir.appendingPathComponent("models/\(b.sha256).glb")
+        try Data("not a model".utf8).write(to: file)
+        let record = try Data(contentsOf: dir.appendingPathComponent("state.json"))
+        let reopened = NeoSpriteAppearanceStore(root: dir)
+        XCTAssertEqual(reopened.snapshot().activeSHA256, a.sha256)
+        XCTAssertTrue(reopened.snapshot().recovered)
+        XCTAssertFalse(reopened.snapshot().canRevert)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("state.json")), record)
     }
 }
