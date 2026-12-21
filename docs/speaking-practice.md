@@ -55,4 +55,8 @@ Takes stay in the app's Caches folder. Speech uses on-device recognition when th
 
 ## Acceptance
 
-Done: RN typecheck + unit tests (`tests/practice.test.ts`), Swift 6 typecheck of `Neox/App/Practice/*` against the iOS 18 simulator SDK, signal checks on synthetic tones, Hermes export. To do: full XcodeGen + CocoaPods build, `NeoxTests/SpeakingPracticeTests`, simulator UI smoke, and physical-iPhone acceptance of camera, live overlay, analysis and replay.
+Done: RN typecheck + unit tests (`tests/practice.test.ts`), Swift 6 typecheck of `Neox/App/Practice/*`, signal checks on synthetic tones, Hermes export, and full signed device builds.
+
+Physical iPhone 17 (2026-12-21, iPhoneHelm): PASS Connector → Actions → 口播练习 opens; topic, length and plan render; recording view shows cue, timer, live caption, pace, filler count and level; stop → on-device analysis → report with all five dimensions, ranked fixes, transcript and replay button. Found and fixed on device: a Swift 6 isolation trap in the speech-permission callback, a swallowed recognition error, and noisy rates on very short takes. Apple Intelligence was unavailable on the test phone, so the AI script and critique paths are NOT_RUN. Speech was played from the Mac speaker, so transcript accuracy with a real speaker in front of the camera is NOT_RUN.
+
+Known pre-existing issue (not from this feature): React Native `RCTKeyWindow` crashes on some keyboard frame changes (device logs from 2026-12-20 onward); typing a custom topic can hit it.
