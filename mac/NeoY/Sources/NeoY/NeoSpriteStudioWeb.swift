@@ -20,15 +20,18 @@ enum NeoSpriteStudioWeb {
         entry: Asset(name: "SpriteStudio", ext: "html", mime: "text/html; charset=utf-8", destination: "document"),
         entry + "style.css": Asset(name: "SpriteStudioStyle", ext: "css", mime: "text/css; charset=utf-8", destination: "style"),
         entry + "studio.mjs": Asset(name: "SpriteStudioApp", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
+        entry + "gnm.mjs": Asset(name: "SpriteStudioGNM", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
         entry + "cartoon.mjs": Asset(name: "SpriteStudioCartoon", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
         entry + "chibi.mjs": Asset(name: "SpriteStudioChibi", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
         entry + "chibi-sample.mjs": Asset(name: "SpriteStudioChibiSample", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script")
     ]
     private static let conceptSources = NeoSpriteStudioConcepts.Action.allCases
         .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
+    private static let gnmSources = NeoSpriteStudioGNM.Action.allCases
+        .map { NeoPersonalBrowser.origin + $0.endpoint }.joined(separator: " ")
     private static let security: [String: String] = [
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit) \(conceptSources); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; connect-src \(NeoPersonalBrowser.origin)\(cutout) \(NeoPersonalBrowser.origin)\(faceFit) \(conceptSources) \(gnmSources); base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'",
         "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
@@ -92,7 +95,8 @@ enum NeoSpriteStudioWeb {
     }
 
     static func reply(method: String, path: String, headers: [String: String],
-                      enabled: Bool, authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
+                      enabled: Bool, releaseRoot: URL = NeoSpriteStudioRelease.root,
+                      authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
         let alias = path == entryWithoutSlash
         guard enabled, let asset = assets[alias ? entry : path] else { return Reply(status: 404) }
         guard method == "GET" || method == "HEAD" else {
@@ -113,7 +117,7 @@ enum NeoSpriteStudioWeb {
         if alias {
             return Reply(status: 302, headers: security.merging(["Location": entry]) { _, new in new })
         }
-        guard let data = try? NeoSpriteStudioRelease.asset(asset.name, asset.ext, limit: 400_000, bundled: {
+        guard let data = try? NeoSpriteStudioRelease.asset(asset.name, asset.ext, limit: 400_000, root: releaseRoot, bundled: {
             Bundle.main.url(forResource: asset.name, withExtension: asset.ext)
         }) else { return Reply(status: 503) }
         var responseHeaders = security

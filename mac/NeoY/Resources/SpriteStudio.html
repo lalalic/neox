@@ -34,10 +34,18 @@
  <p id="preview-empty">生成后，Q 版设定图会出现在这儿。</p>
 </div>
 <div class="actions"><button class="primary" id="approve" type="button" disabled>用这版</button></div>
-<p class="meta">这一步不换桌面的 Sprite，也不会自行开始生成 3D。</p>
+<p class="meta">选定后，可以手动生成 3D 预览。选定本身不换桌面的 Sprite。</p>
 </section>
 </div>
-</main>
+<section class="panel gnm-panel" aria-labelledby="gnm-heading">
+<div class="preview-title"><h2 id="gnm-heading">3. 看 3D 头部预览</h2><span class="preview-tag">本机 · Google GNM</span></div>
+<p class="meta">只用第 2 步你选定的 Q 版图，不读取原始照片。预览只拟合头部几何，不带原图的发型、配色或全身，也不会修改桌面的 Sprite。</p>
+<div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 头部预览</button></div>
+<p id="gnm-status" class="status" role="status" aria-live="polite">先选定一张第 2 步的 Q 版图。</p>
+<div id="gnm-result" hidden><canvas id="gnm-mesh" width="512" height="512" aria-label="可旋转的 3D 头部"></canvas>
+<div class="gnm-controls"><label for="gnm-yaw">左右旋转</label><input id="gnm-yaw" type="range" min="-85" max="85" value="0">
+<label for="gnm-morph">拟合表情</label><input id="gnm-morph" type="range" min="0" max="100" value="0"></div>
+</div></section></main>
 <footer>NEO SPRITE STUDIO</footer>
 <script type="module" src="./studio.mjs"></script>
 </body></html>

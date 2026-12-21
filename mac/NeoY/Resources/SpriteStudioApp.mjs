@@ -1,4 +1,6 @@
+import {mountGNM} from "./gnm.mjs";
 const id=name=>document.getElementById(name);
+const gnm=mountGNM();
 const video=id('video'),reference=id('reference'),ctx=reference.getContext('2d'),concept=id('concept');
 const mime=/^image\/(jpeg|png|webp|avif|heic|heif)$/i;
 const responsePattern=/^resp_dots_[0-9a-f]{48}$/, artifactPattern=/^spv_[0-9a-f]{48}$/, digestPattern=/^[0-9a-f]{64}$/;
@@ -47,6 +49,7 @@ function drawSquare(source,w,h){
  ctx.drawImage(source,(w-side)/2,(h-side)/2,side,side,0,0,480,480);
 }
 function clearResult(){
+ gnm.setConcept(null);
  if(previewURL)URL.revokeObjectURL(previewURL);
  previewURL=null;result=null;approved=false;concept.removeAttribute('src');concept.hidden=true;
  id('preview-empty').hidden=false;id('preview-kind').textContent='2D 设定图';
@@ -108,7 +111,7 @@ async function render(candidate,state){
   if(job!==state)return;
   if(previewURL)URL.revokeObjectURL(previewURL);
   previewURL=url;concept.src=url;concept.hidden=false;id('preview-empty').hidden=true;
-  result={responseId,artifactId,sha256};approved=Boolean(candidate.approved);
+  result={responseId,artifactId,sha256};approved=Boolean(candidate.approved);if(approved)gnm.setConcept(result);
   id('preview-kind').textContent=approved?'已选定 · 2D':'待确认 · 2D';
   status('生成好了。看看像不像你，再决定要不要用这版。');
  }finally{if(previewURL!==url)URL.revokeObjectURL(url);}
@@ -156,7 +159,7 @@ async function approve(){
   if(result!==key)return;
   if(r.status!=='owner-approved-2d'||r.artifactId!==key.artifactId||r.sha256!==key.sha256)throw Error('Invalid approval receipt');
   approved=true;id('preview-kind').textContent='已选定 · 2D';
-  status('已选定这一张。当前没有开始生成 3D。');
+  gnm.setConcept(key);status('已选定这一张。可以在第 3 步手动生成 3D 预览。');
  }catch(e){if(result===key)status(problem(e));}
  finally{approving=false;controls();}
 }

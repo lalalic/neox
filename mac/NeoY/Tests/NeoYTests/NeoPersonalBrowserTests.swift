@@ -395,6 +395,8 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
         let handoff = fixtureSetting("NEO_SPRITE_STUDIO_QA_HANDOFF") ?? ""
         let upload = fixtureSetting("NEO_SPRITE_STUDIO_QA_UPLOAD") ?? ""
+        let gnmRoot = fixtureSetting("NEO_SPRITE_STUDIO_QA_GNM_ROOT").map { URL(fileURLWithPath: $0) }
+        let releaseRoot = fixtureSetting("NEO_SPRITE_STUDIO_QA_RELEASE").map { URL(fileURLWithPath: $0) }
         let (root, otp) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
@@ -405,7 +407,8 @@ final class NeoPersonalBrowserTests: XCTestCase {
         let bridgeFile = root.appendingPathComponent("dots-upstream.key")
         try store(String(repeating: "e", count: 64), at: bridgeFile)
         let server = MCPServer(name: "Sprite camera fixture", version: "1", port: port,
-                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true)
+                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true,
+                               fixtureStudioGNMRoot: gnmRoot, fixtureStudioReleaseRoot: releaseRoot)
         try server.start()
         defer { server.stop() }
         for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
@@ -418,6 +421,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
             runner.arguments = [qa, String(port), camera, String(port + 1), dots, bridgeFile.path, hosted, handoff, upload]
             var runnerEnvironment = env
             runnerEnvironment["NEO_DOTS_RUST_STORE"] = importer
+            if gnmRoot != nil { runnerEnvironment["NEO_SPRITE_STUDIO_QA_GNM"] = "1" }
             runner.environment = runnerEnvironment
             runner.standardOutput = output
             runner.standardError = output
@@ -428,6 +432,9 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }.value
         XCTAssertEqual(status, 0, report)
         XCTAssertTrue(report.contains("PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept"), report)
+        if gnmRoot != nil {
+            XCTAssertTrue(report.contains("PASS: signed GNM"), report)
+        }
         print(report)
     }
 

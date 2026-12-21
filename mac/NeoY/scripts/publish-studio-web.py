@@ -12,7 +12,7 @@ import tempfile
 FILES = (
     "SpriteStudio.html", "SpriteStudioStyle.css", "SpriteStudioApp.mjs",
     "SpriteStudioCartoon.mjs", "SpriteStudioChibi.mjs", "SpriteStudioChibiSample.mjs",
-    "SpriteStudioPrompts.json",
+    "SpriteStudioPrompts.json", "SpriteStudioGNM.mjs",
 )
 
 

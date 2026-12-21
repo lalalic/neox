@@ -40,3 +40,6 @@ A live API worker's native hosted-tool access is a separate pre-release check;
 tests must not steer an existing seat unasked. No real portrait is needed for
 these checks. Use the exact companion Neo source (section
 `docs/dots-sprite-concepts.md`) before a coordinated live Neo.app activation.
+
+For the independent real-geometry preview and separate planned desktop loader,
+see [Sprite Studio GNM](sprite-studio-gnm.md).

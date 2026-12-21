@@ -22,6 +22,8 @@ targets:
         buildPhase: resources
       - path: Resources/SpriteStudioApp.mjs
         buildPhase: resources
+      - path: Resources/SpriteStudioGNM.mjs
+        buildPhase: resources
       - path: Resources/SpriteStudioCartoon.mjs
         buildPhase: resources
       - path: Resources/SpriteStudioChibi.mjs

@@ -36,3 +36,7 @@ footer{border-top:1px solid var(--stroke);color:var(--muted);font-size:.86rem}
 .style-field select{min-height:2.75rem}.style-field textarea{resize:vertical}
 .style-field select:focus-visible,.style-field textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .style-field select:disabled,.style-field textarea:disabled{opacity:.62}.style-field textarea::placeholder{color:#a5b7af}
+
+.gnm-panel{margin-top:1rem}
+#gnm-mesh{display:block;width:min(100%,480px);height:auto;margin:0 auto;border-radius:1rem;background:#131d21}
+.gnm-controls{display:grid;grid-template-columns:auto minmax(0,280px);gap:.8rem;align-items:center;justify-content:center;margin-top:.8rem}

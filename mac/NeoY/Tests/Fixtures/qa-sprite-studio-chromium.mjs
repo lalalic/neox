@@ -218,10 +218,40 @@ try{
  const got=await js("(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(window.fixtureConcept.previewPNG),c=>c.charCodeAt(0)))),b=>b.toString(16).padStart(2,'0')).join(''))()");
  assert.equal(got,expectedDigest);
  assert.equal(seen.some(([m,p])=>m==='POST'&&p==='/sprite-studio/api/concepts/approve'),false);
+ const gnmQA=process.env.NEO_SPRITE_STUDIO_QA_GNM==='1';
+ const probeGNM=async (digest,credentials='same-origin')=>js("(async()=>{const v=window.fixtureConcept;const r=await fetch('./api/gnm/start',{method:'POST',credentials:"+JSON.stringify(credentials)+",headers:{'Content-Type':'application/json','X-Neo-Sprite-Processing':'local-gnm-start-v1'},body:JSON.stringify({responseId:v.id,artifactId:v.artifactId,sha256:"+digest+"})});await r.text();return r.status})()");
+ if(gnmQA){
+  assert.equal(await js("document.querySelector('#gnm-start').disabled"),true);
+  assert.equal(await probeGNM('v.sha256','omit'),401,'preview requires Personal credentials');
+  assert.equal(await probeGNM('v.sha256'),409,'a completed but unapproved 2D concept cannot be fitted');
+ }
+
  await js("document.querySelector('#approve').click()");
  await until(()=>js("document.querySelector('#approve').textContent==='已选定'"),'owner approval of exactly this image');
  assert.ok(seen.some(([m,p,n])=>m==='POST'&&p==='/sprite-studio/api/concepts/approve'&&n===200));
  assert.equal(photoPosts().length,1);
+ if(gnmQA){
+  assert.equal(await js("document.querySelector('#gnm-start').disabled"),false);
+  assert.equal(await probeGNM("'f'.repeat(64)"),409,'approved digest must match separately supplied fields');
+  assert.ok(!seen.some(([,p,n])=>p==='/sprite-studio/api/gnm/start'&&n===202),'approval alone cannot trigger fitting');
+  await js("document.querySelector('#gnm-start').click()");
+  await until(()=>seen.some(([,p,n])=>p==='/sprite-studio/api/gnm/start'&&n===202),'GNM fit admission');
+  assert.equal(await js("document.querySelector('#gnm-start').disabled && document.querySelector('#gnm-result').hidden"),true);
+  await until(()=>js("!document.querySelector('#gnm-result').hidden"),'actual local GNM mesh',1200);
+  const pixels=()=>js("(()=>{const c=document.querySelector('#gnm-mesh'),g=c.getContext('webgl2'),p=new Uint8Array(c.width*c.height*4);g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,p);let hash=2166136261,count=0;for(let i=0;i<p.length;i+=4){if(p[i]!==p[0]||p[i+1]!==p[1]||p[i+2]!==p[2])count++;for(let k=0;k<3;k++)hash=Math.imul(hash^p[i+k],16777619)>>>0;}return {hash,count};})()");
+  const turn=(id,value)=>js("(()=>{const range=document.getElementById("+JSON.stringify(id)+");range.value="+value+";range.dispatchEvent(new Event('input'));return +range.value;})()");
+  const initial=await pixels();
+  assert.equal(await turn('gnm-yaw',37),37);
+  const rotated=await pixels();
+  assert.equal(await turn('gnm-morph',65),65);
+  const expressive=await pixels();
+  assert.ok([initial,rotated,expressive].every(r=>r.count>30000),'non-background mesh');
+  assert.notEqual(initial.hash,rotated.hash,'real raster rotation');
+  assert.notEqual(rotated.hash,expressive.hash,'real fitted expression at fixed angle');
+  assert.equal(seen.filter(([,p,n])=>p==='/sprite-studio/api/gnm/mesh'&&n===200).length,1);
+  console.log('PASS: signed GNM, rejected unauthenticated/unapproved/mismatched, genuine source-bound head mesh, rotation and expression');
+ }
+
  assert.equal(seen.some(([m,p])=>m==='POST'&&p==='/sprite-studio/api/face-fit'),false);
  const fixtureHistory=(await (await fixture.owner('state')).json()).seats[0].apiHistory??[];
  assert.ok(fixtureHistory.some(row=>JSON.stringify(row).includes(source)),'owner-only API history records the ordinary prompt');
@@ -229,6 +259,11 @@ try{
  assert.equal(await js("document.documentElement.scrollWidth<=innerWidth"),true);
  await js("document.querySelector('#clear').click()");
  assert.equal(await js("document.querySelector('#generate').disabled && document.querySelector('#concept').hidden"),true);
+ if(gnmQA){
+  assert.equal(await js("document.querySelector('#gnm-start').disabled && document.querySelector('#gnm-result').hidden"),true);
+  await until(()=>seen.some(([,p,n])=>p==='/sprite-studio/api/gnm/cancel'&&n===200),'private preview release after Clear');
+ }
+
  console.log('PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept. '+(handoff?
   'The exact isolated lease was bridged to a native Dot image tool. Hosted synthetic PNG SHA-256 '+expectedDigest+'. No live seat was used.':
   'Existing hosted synthetic PNG injected by a disposable fixture worker; no live seat or provider call.'));
