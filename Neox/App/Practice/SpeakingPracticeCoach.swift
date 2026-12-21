@@ -8,7 +8,7 @@ import FoundationModels
 /// and the text-to-speech sample reading. Everything runs on the phone; when
 /// the model is unavailable the JS plan still coaches with its framework.
 @MainActor
-final class SpeakingPracticeCoach: NSObject, ObservableObject, @preconcurrency AVSpeechSynthesizerDelegate {
+final class SpeakingPracticeCoach: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var speaking = false
     private let synthesizer = AVSpeechSynthesizer()
 
@@ -75,8 +75,13 @@ final class SpeakingPracticeCoach: NSObject, ObservableObject, @preconcurrency A
         speaking = false
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { speaking = false }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { speaking = false }
+    // Delegate callbacks may arrive off the main thread; hop explicitly.
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.speaking = false }
+    }
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.speaking = false }
+    }
 
     enum CoachError: LocalizedError {
         case unavailable

@@ -30,9 +30,7 @@ final class SpeakingPracticeRecorder: NSObject, ObservableObject {
         state = .preparing
         guard await AVCaptureDevice.requestAccess(for: .video) else { return fail("需要相机权限：请在设置里允许 Neo 使用相机。") }
         guard await AVCaptureDevice.requestAccess(for: .audio) else { return fail("需要麦克风权限：请在设置里允许 Neo 使用麦克风。") }
-        let speechOK = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            SFSpeechRecognizer.requestAuthorization { done.resume(returning: $0 == .authorized) }
-        }
+        let speechOK = await Self.requestSpeechAuthorization()
         if speechOK { recognizer = SFSpeechRecognizer(locale: Locale(identifier: language == "en" ? "en-US" : "zh-CN")) }
         if !configured {
             guard configureSession() else { return fail("无法打开前置相机或麦克风。") }
@@ -43,6 +41,28 @@ final class SpeakingPracticeRecorder: NSObject, ObservableObject {
             queue.async { if !session.isRunning { session.startRunning() }; done.resume() }
         }
         state = .ready
+    }
+
+    /// Speech callbacks arrive on a background queue. Build them outside the
+    /// main actor so Swift 6 does not trap on an isolation check, then hop
+    /// back to the main actor explicitly.
+    private nonisolated static func requestSpeechAuthorization() async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            SFSpeechRecognizer.requestAuthorization { done.resume(returning: $0 == .authorized) }
+        }
+    }
+
+    private nonisolated static func liveHandler(for recorder: SpeakingPracticeRecorder) -> @Sendable (SFSpeechRecognitionResult?, Error?) -> Void {
+        { [weak recorder] result, _ in
+            guard let result else { return }
+            let text = result.bestTranscription.formattedString
+            let first = result.bestTranscription.segments.first?.timestamp
+            Task { @MainActor [weak recorder] in
+                guard let recorder, recorder.state == .recording else { return }
+                recorder.liveText = text
+                if recorder.firstSpeechAt == nil, let first, !text.isEmpty { recorder.firstSpeechAt = first }
+            }
+        }
     }
 
     private var isFailed: Bool { if case .failed = state { return true }; return false }
@@ -80,16 +100,7 @@ final class SpeakingPracticeRecorder: NSObject, ObservableObject {
         request.addsPunctuation = true
         if recognizer?.supportsOnDeviceRecognition == true { request.requiresOnDeviceRecognition = true }
         if let recognizer, recognizer.isAvailable {
-            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-                guard let result else { return }
-                let text = result.bestTranscription.formattedString
-                let first = result.bestTranscription.segments.first?.timestamp
-                Task { @MainActor [weak self] in
-                    guard let self, self.state == .recording else { return }
-                    self.liveText = text
-                    if self.firstSpeechAt == nil, let first, !text.isEmpty { self.firstSpeechAt = first }
-                }
-            }
+            recognitionTask = recognizer.recognitionTask(with: request, resultHandler: Self.liveHandler(for: self))
         }
         liveText = ""
         firstSpeechAt = nil
