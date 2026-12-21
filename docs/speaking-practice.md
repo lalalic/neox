@@ -6,6 +6,10 @@
 
 Practise on-camera talking (口播) on the phone: pick a topic, get coached on how to say it, record a take with the front camera, and get feedback on delivery within seconds. Everything is measured on the phone; video and audio never leave it.
 
+## Entry
+
+Connector → Actions → **口播练习** opens the practice screen full screen (关闭 returns to Connector). It is not a top-level tab.
+
 ## User loop
 
 1. **Topic** – type one or pick an example; choose 30/60/90 s (default 60), a structure (default 钩子·观点·例子·收尾; also PREP and STAR) and 中文/English.
@@ -17,7 +21,7 @@ Practise on-camera talking (口播) on the phone: pick a topic, get coached on h
 
 | Concern | Owner | Why |
 | --- | --- | --- |
-| Screens, topics, frameworks, plan, all scoring thresholds and advice | RN `mobile/src/practice/` | Tunable by signed OTA |
+| Connector action row, screens, topics, frameworks, plan, all scoring thresholds and advice | RN `mobile/src/practice/` | Tunable by signed OTA |
 | Camera/mic capture, AVAssetWriter, live speech, TTS, Foundation Models, files | Swift `Neox/App/Practice/` | Device privileges; no existing bridge records video |
 | Signal measurement (speech segments, dBFS/0.5 s, F0/0.1 s, Vision face box/yaw/roll every 0.5 s) | Swift `SpeakingPracticeAnalyzer`/`Signal` | Needs AVFoundation, Speech and Vision |
 

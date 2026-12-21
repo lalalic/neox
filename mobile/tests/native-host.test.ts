@@ -38,6 +38,6 @@ test('default XcodeGen project has one RN build and no Swift-only alternate', ()
   assert.match(app, /ReactConnectorTab\(/);
   assert.match(app, /ReactChatTab\(/);
   assert.match(app, /ReactReviewTab\(/);
-  assert.match(app, /ReactPracticeTab\(/);
+  assert.match(source('../../Neox/App/ReactConnectorTab.swift'), /ReactPracticeTab\(/);
   assert.match(source('../native/NeoMobileBridge.m'), /@"practice"/);
 });

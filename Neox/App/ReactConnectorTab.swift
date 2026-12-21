@@ -17,6 +17,7 @@ struct ReactConnectorTab: View {
     @State private var pendingMaster: StagedMasterDestination?
     @State private var showingVlogSubmission = false
     @State private var showingTourRunner = false
+    @State private var showingPractice = false
     @State private var hasTemp = false
     @State private var clearingTemp = false
     @State private var remoteChecked = false
@@ -24,7 +25,7 @@ struct ReactConnectorTab: View {
     private var canBindREST: Bool {
         isActive && runtime.ready && !runtime.failed && !reactUnsupported && scenePhase == .active
             && !showingRemote && !showingMasterPairing && pendingMaster == nil
-            && !showingVlogSubmission && !showingTourRunner
+            && !showingVlogSubmission && !showingTourRunner && !showingPractice
     }
 
     var body: some View {
@@ -63,6 +64,19 @@ struct ReactConnectorTab: View {
         }
         .sheet(isPresented: $showingVlogSubmission) { VlogSubmissionView() }
         .sheet(isPresented: $showingTourRunner) { CaptureTourRunnerView(tours: tours) }
+        .fullScreenCover(isPresented: $showingPractice) {
+            NavigationStack {
+                ReactPracticeTab(isActive: showingPractice)
+                    .navigationTitle("口播练习")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("关闭") { showingPractice = false }
+                                .accessibilityIdentifier("practiceClose")
+                        }
+                    }
+            }
+        }
         .onDisappear { personalCode.clear(); NeoMobileRESTSession.unbind(session) }
         .onChange(of: canBindREST, initial: true) { _, enabled in
             if enabled { NeoMobileRESTSession.bind(session, master: savedMaster) }
@@ -302,6 +316,8 @@ struct ReactConnectorTab: View {
             personalCode.request(from: savedMaster)
         case "createVlog" where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             showingVlogSubmission = true
+        case "openPractice" where !showingRemote && !showingVlogSubmission && !showingTourRunner && !showingPractice:
+            showingPractice = true
         case "tour", "captureTourStart", "captureTourResume"
             where !showingRemote && !showingVlogSubmission && !showingTourRunner:
             guard tours.session != nil else { return }

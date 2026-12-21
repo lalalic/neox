@@ -1,7 +1,7 @@
 import AppCopilotKit
 import SwiftUI
 
-/// Neo Mobile: Chat, Relay Jobs, Markcut Review Inbox, 口播 practice and phone Connector.
+/// Neo Mobile: Chat, Relay Jobs, Markcut Review Inbox and phone Connector.
 @main
 struct NeoxApp: App {
     @UIApplicationDelegateAdaptor(MarkcutReviewNotificationDelegate.self) private var reviewNotifications
@@ -13,7 +13,7 @@ struct NeoxApp: App {
     @State private var showingMasterReauthorization = false
 
     private enum MobileTab: Hashable {
-        case chat, jobs, reviews, practice, connector
+        case chat, jobs, reviews, connector
     }
     @Environment(\.scenePhase) private var scenePhase
     @State private var enteredBackground = false
@@ -55,12 +55,6 @@ struct NeoxApp: App {
                 }
                     .tabItem { Label("Review Inbox", systemImage: "checkmark.rectangle.stack") }
                     .tag(MobileTab.reviews)
-                    .toolbar(.hidden, for: .tabBar)
-                Group {
-                    ReactPracticeTab(isActive: selectedTab == .practice)
-                }
-                    .tabItem { Label("口播", systemImage: "music.mic") }
-                    .tag(MobileTab.practice)
                     .toolbar(.hidden, for: .tabBar)
                 Group {
                     ReactConnectorTab(isActive: selectedTab == .connector)
@@ -132,7 +126,6 @@ struct NeoxApp: App {
             topButton(.chat, "Chat", "bubble.left.and.bubble.right", "chat")
             topButton(.jobs, "Jobs", "list.bullet.rectangle", "jobs")
             topButton(.reviews, "Review", "checkmark.rectangle.stack", "reviews")
-            topButton(.practice, "口播", "music.mic", "practice")
             topButton(.connector, "Connector", "cable.connector", "connector")
         }
         .padding(.horizontal, 9)

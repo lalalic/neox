@@ -52,7 +52,7 @@ export function connectorIntent(
     }
     case 'getPersonalSignInCode':case 'reauthorizePersonalCode':
       return preferred&&Object.keys(payload).length===0?command(action):null;
-    case 'createVlog':case 'clearTemp':case 'captureTourStart':case 'captureTourResume':case 'captureTourCancel':
+    case 'createVlog':case 'openPractice':case 'clearTemp':case 'captureTourStart':case 'captureTourResume':case 'captureTourCancel':
       return command(action);
     default:return null;
   }
