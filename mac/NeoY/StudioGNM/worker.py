@@ -51,8 +51,10 @@ RODIN_FIELDS = (
     ("material", "PBR"),
     ("mesh_mode", "Raw"),
     ("quality_override", "40000"),
-    ("prompt", "Cute chibi full-body character figurine exactly as in the image: big head, "
-               "short body, standing upright, clean smooth toy surfaces, single character only."),
+    ("prompt", "One cute chibi character, full body, exactly as in the image: big head, short body, "
+               "standing upright facing forward with arms slightly away from the body and legs "
+               "slightly apart. Keep the exact face, colors, outfit and hairstyle; clean smooth "
+               "surfaces; no base, pedestal, ground or props."),
 )
 FILE_HOST = re.compile(r"(?:[a-z0-9-]+\.)*hyper3d\.com\Z")
 TEXTURE_EDGE = 1024

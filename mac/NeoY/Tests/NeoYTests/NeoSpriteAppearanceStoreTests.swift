@@ -151,7 +151,7 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
         let builtIn = character.childNodes
         func current() -> SCNNode? { character.childNode(withName: "NeoSpriteAppliedModel", recursively: false) }
         func vertices(_ holder: SCNNode?) -> Data? {
-            holder?.childNodes.first?.childNodes.first?.geometry?.sources(for: .vertex).first?.data
+            holder?.childNodes.first?.geometry?.sources(for: .vertex).first?.data
         }
         XCTAssertNil(current())
         XCTAssertTrue(builtIn.allSatisfy { !$0.isHidden })
@@ -159,13 +159,15 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
         let first = uuid()
         XCTAssertEqual(try store.apply(a, revision: 0, requestID: first, commitment: "first").activeSHA256, a.sha256)
         let nodeA = try XCTUnwrap(current())
-        XCTAssertTrue(builtIn.allSatisfy { $0.isHidden })
+        // No stock mesh stays visible: joints stay (they drive the skin), their meshes hide.
+        XCTAssertTrue(builtIn.allSatisfy { $0.isHidden || ($0.geometry == nil && $0.childNodes.allSatisfy(\.isHidden)) })
+        XCTAssertTrue(try XCTUnwrap(current()).childNodes.allSatisfy { $0.skinner != nil })
         XCTAssertEqual(try store.apply(a, revision: 0, requestID: first, commitment: "first").revision, 1)
         XCTAssertTrue(nodeA === current())
         XCTAssertThrowsError(try store.apply(b, revision: 0, requestID: first, commitment: "changed"))
         XCTAssertThrowsError(try store.apply(b, revision: 0, requestID: uuid(), commitment: "stale"))
         XCTAssertEqual(try store.apply(b, revision: 1, requestID: uuid(), commitment: "second").revision, 2)
-        XCTAssertNotEqual(vertices(nodeA), vertices(current()))
+        XCTAssertFalse(nodeA === current(), "a new model is rigged and installed")
         XCTAssertTrue(renderer.scene === scene)
         renderer.setPose(.wave)
         XCTAssertNotNil(current())

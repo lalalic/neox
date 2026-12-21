@@ -87,7 +87,7 @@ final class NeoSpriteAppearanceStore {
 
     func attach(_ renderer: NeoSpriteRenderer) {
         self.renderer = renderer
-        renderer.replaceBodyAppearance(with: activeModel?.node())
+        renderer.replaceBodyAppearance(with: activeModel.map(renderer.prepareBody))
     }
 
     func snapshot() -> Snapshot {
@@ -134,7 +134,7 @@ final class NeoSpriteAppearanceStore {
     private func commit(_ sha: String?, model: NeoSpriteModelAsset.Model?,
                         undo: Undo?, receipt: Receipt) throws -> Snapshot {
         // Prebuild before committing, without touching the existing renderer.
-        let candidate = renderer == nil ? nil : model?.node()
+        let candidate = model.flatMap { model in renderer.map { $0.prepareBody(model) } }
         let next = Record(version: 2, revision: record.revision + 1, active: sha, undo: undo, last: receipt)
         do { try storage.write(JSONEncoder().encode(next)) }
         catch { throw Failure.unavailable }

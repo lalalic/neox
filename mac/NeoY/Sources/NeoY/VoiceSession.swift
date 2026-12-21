@@ -708,6 +708,13 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     }
 
     private func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await Self.speechAuthorization()
+    }
+
+    /// TCC answers on a background queue. A closure formed inside this
+    /// main-actor class would inherit main-actor isolation and trap there,
+    /// so the request is made from a nonisolated context.
+    private nonisolated static func speechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }

@@ -15,14 +15,19 @@ final class NeoSpriteRenderer: SCNView {
     private let character = SCNNode()
     // The action timeline must never become the source of the model's world position.
     private let restPosition = SCNVector3(0, 0.04, 0)
-    private let head = SCNNode()
+    let head = SCNNode()
     private let builtInHead = SCNNode()
     private var builtInHeadAccessories: [SCNNode] = []
     private var appliedBody: SCNNode?
+    private var appliedExtras: [SCNNode] = []
+    private var appliedHidden: [SCNNode] = []
+    private var appliedJointRest: [(SCNNode, SCNVector3)] = []
+    private var appliedMouth: SCNNode?
+    private var appliedMouthRadii = SCNVector3(1, 1, 1)
     private var builtInBody: [SCNNode] = []
     private var builtInBodyBounds = (min: SCNVector3(-0.6, -1, -0.5), max: SCNVector3(0.6, 1, 0.5))
-    private var arms: [SCNNode] = []
-    private var legs: [SCNNode] = []
+    private(set) var arms: [SCNNode] = []
+    private(set) var legs: [SCNNode] = []
     private var mouth: SCNNode?
     private var chibiRig: NeoSpriteChibiRig?
     private var currentPose: NeoSpritePose = .idle
@@ -154,29 +159,111 @@ final class NeoSpriteRenderer: SCNView {
         if hi.y > lo.y { builtInBodyBounds = (lo, hi) }
     }
 
-    /// Replace the whole visible Sprite with a verified Studio 3D model. The
-    /// character node keeps its transform and motion (hop, walk, sway), so the
-    /// model moves exactly like the built-in Sprite; built-in parts are hidden.
-    func replaceBodyAppearance(with candidate: SCNNode?) {
+    /// Fit and rig a verified Studio model to this Sprite without touching
+    /// the scene, so a commit can prebuild it before persisting.
+    func prepareBody(_ model: NeoSpriteModelAsset.Model) -> NeoSpriteModelRig {
+        let (lo, hi) = builtInBodyBounds
+        return NeoSpriteModelRig.build(model, fittingMin: SIMD3(Float(lo.x), Float(lo.y), Float(lo.z)),
+                                       max: SIMD3(Float(hi.x), Float(hi.y), Float(hi.z)))
+    }
+
+    /// Replace the visible Sprite with a rigged Studio model. The model is
+    /// skinned to the Sprite's own head, arm and leg joints (moved to the
+    /// model's neck, shoulders and hips), so every existing pose and the
+    /// whole-body motion drive it; its eyes blink and its mouth talks.
+    /// Built-in meshes are hidden, and restored exactly on revert.
+    func replaceBodyAppearance(with rig: NeoSpriteModelRig?) {
         appliedBody?.removeFromParentNode()
         appliedBody = nil
-        for node in builtInBody { node.isHidden = candidate != nil }
-        if let candidate {
-            let (lo, hi) = builtInBodyBounds
-            let (mlo, mhi) = candidate.boundingBox
-            let height = max(mhi.y - mlo.y, 0.0001)
-            let scale = (hi.y - lo.y) / height
-            candidate.scale = SCNVector3(scale, scale, scale)
-            candidate.position = SCNVector3((lo.x + hi.x) / 2 - scale * (mlo.x + mhi.x) / 2,
-                                            lo.y - scale * mlo.y,
-                                            (lo.z + hi.z) / 2 - scale * (mlo.z + mhi.z) / 2)
-            let holder = SCNNode()
-            holder.name = "NeoSpriteAppliedModel"
-            holder.addChildNode(candidate)
-            character.addChildNode(holder)
-            appliedBody = holder
+        for node in appliedExtras { node.removeFromParentNode() }
+        appliedExtras = []
+        appliedMouth = nil
+        for (node, position) in appliedJointRest { node.position = position }
+        appliedJointRest = []
+        for node in appliedHidden { node.isHidden = false }
+        appliedHidden = []
+        defer { updateMouthAnimation(); setNeedsDisplay(bounds) }
+        guard let rig else { return }
+
+        let joints = [head] + arms + legs
+        func hide(_ node: SCNNode) { if !node.isHidden { node.isHidden = true; appliedHidden.append(node) } }
+        for node in builtInBody where !joints.contains(where: { $0 === node }) { hide(node) }
+        for joint in joints { joint.childNodes.forEach(hide) }
+
+        let anatomy = rig.anatomy
+        func place(_ node: SCNNode, _ point: SIMD3<Float>) -> SIMD3<Float> {
+            appliedJointRest.append((node, node.position))
+            node.position = SCNVector3(point)
+            return point
         }
-        setNeedsDisplay(bounds)
+        func side(_ nodes: [SCNNode], left: Bool) -> SCNNode? {
+            nodes.first { (Float($0.position.x) < 0) == left } ?? (left ? nodes.first : nodes.last)
+        }
+        let torso = SCNNode()
+        torso.name = "NeoSpriteAppliedTorso"
+        character.addChildNode(torso)
+        appliedExtras.append(torso)
+        var bones: [SCNNode] = [torso, head]
+        var rest: [SIMD3<Float>] = [.zero, place(head, anatomy.neck)]
+        let limbs = [side(arms, left: true), side(arms, left: false), side(legs, left: true), side(legs, left: false)]
+        for (index, limb) in limbs.enumerated() {
+            let left = index % 2 == 0
+            let point = index < 2 ? anatomy.shoulder(left: left) : anatomy.hip(left: left)
+            if let limb, !bones.contains(where: { $0 === limb }) {
+                bones.append(limb)
+                rest.append(place(limb, point))
+            } else {
+                bones.append(torso)
+                rest.append(.zero)
+            }
+        }
+        var root = matrix_identity_float4x4
+        root.columns.3 = SIMD4(Float(restPosition.x), Float(restPosition.y), Float(restPosition.z), 1)
+        if let parent = character.parent { root = simd_float4x4(parent.simdWorldTransform) * root }
+
+        let holder = SCNNode()
+        holder.name = "NeoSpriteAppliedModel"
+        for node in rig.skinnedNodes(bones: bones, restRoot: root, restJoints: rest) { holder.addChildNode(node) }
+        character.addChildNode(holder)
+        appliedBody = holder
+
+        func feature(_ f: NeoSpriteModelRig.Feature, _ name: String) -> SCNNode {
+            let sphere = SCNSphere(radius: 1)
+            sphere.segmentCount = 24
+            let paint = SCNMaterial()
+            paint.lightingModel = .lambert
+            paint.diffuse.contents = NSColor(calibratedRed: CGFloat(f.color.x), green: CGFloat(f.color.y),
+                                             blue: CGFloat(f.color.z), alpha: 1)
+            sphere.firstMaterial = paint
+            let node = SCNNode(geometry: sphere)
+            node.name = name
+            node.position = SCNVector3(f.center - anatomy.neck)
+            node.scale = SCNVector3(f.radii)
+            node.isHidden = true
+            head.addChildNode(node)
+            appliedExtras.append(node)
+            return node
+        }
+        for lid in rig.lids {
+            let node = feature(lid, "NeoSpriteAppliedEyelid")
+            guard !reduceMotion else { continue }
+            let open = CGFloat(lid.radii.y)
+            node.runAction(.repeatForever(.sequence([
+                .wait(duration: 3.8),
+                .customAction(duration: 0.085) { node, time in
+                    node.isHidden = false
+                    node.scale.y = open * max(0.05, min(time / 0.085, 1))
+                },
+                .customAction(duration: 0.12) { node, time in
+                    node.scale.y = open * max(0.05, 1 - min(time / 0.12, 1))
+                },
+                .run { $0.isHidden = true }
+            ])), forKey: "modelBlink")
+        }
+        if let mouth = rig.mouth {
+            appliedMouth = feature(mouth, "NeoSpriteAppliedMouth")
+            appliedMouthRadii = SCNVector3(mouth.radii)
+        }
     }
 
     private func setupRobot() {
@@ -297,6 +384,12 @@ final class NeoSpriteRenderer: SCNView {
     /// Apply a timed cue supplied by the preview/player, not by an assumed voice rhythm.
     func setChibiMouthShape(_ shape: NeoSpriteChibiRig.MouthShape) {
         chibiRig?.setMouthShape(shape)
+        if let appliedMouth {
+            appliedMouth.removeAction(forKey: "talk")
+            appliedMouth.isHidden = shape == .rest || shape == .closed
+            appliedMouth.scale = SCNVector3(appliedMouthRadii.x * shape.scale.x,
+                                            appliedMouthRadii.y * shape.scale.y * 2.2, appliedMouthRadii.z)
+        }
     }
 
     /// Deterministic pose sampling for the isolated prototype renders.
@@ -314,6 +407,24 @@ final class NeoSpriteRenderer: SCNView {
     private func updateMouthAnimation() {
         mouth?.removeAllActions()
         mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
+        if let appliedMouth {
+            appliedMouth.removeAllActions()
+            appliedMouth.isHidden = true
+            appliedMouth.scale = appliedMouthRadii
+            if !reduceMotion, speakingOverlay || currentPose == .speaking {
+                // Open and close the model's mouth while Neo speaks.
+                let open = appliedMouthRadii.y
+                appliedMouth.isHidden = false
+                appliedMouth.runAction(.repeatForever(.sequence([
+                    .customAction(duration: 0.13) { node, time in
+                        node.scale.y = open * (0.3 + 1.4 * min(time / 0.13, 1))
+                    },
+                    .customAction(duration: 0.15) { node, time in
+                        node.scale.y = open * (1.7 - 1.4 * min(time / 0.15, 1))
+                    }
+                ])), forKey: "talk")
+            }
+        }
         guard !reduceMotion, speakingOverlay || currentPose == .speaking else { return }
         mouth?.runAction(.repeatForever(.sequence([
             .scale(to: 1.5, duration: 0.13),
@@ -380,10 +491,12 @@ final class NeoSpriteRenderer: SCNView {
             }
         }
         if pose == .wave {
+            // Lift the +x arm out to the side (positive z swings a
+            // hanging +x arm outward, as in flight) and wag it there.
             if let arm = arms.last {
                 arm.runAction(.repeatForever(.sequence([
-                    .rotateTo(x: 0, y: 0, z: -1.35, duration: 0.24),
-                    .rotateTo(x: 0, y: 0, z: -0.70, duration: 0.24)
+                    .rotateTo(x: 0, y: 0, z: 1.35, duration: 0.24),
+                    .rotateTo(x: 0, y: 0, z: 0.95, duration: 0.24)
                 ])), forKey: "wave")
             }
         }

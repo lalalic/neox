@@ -40,6 +40,40 @@ signed gateway, CSP and release tooling stay unchanged.
    A v1 appearance record (retired GNM head) migrates to the built-in Sprite
    with its revision preserved.
 
+## Animating the applied model (`NeoSpriteModelRig`)
+
+Rodin returns a static mesh, so the native side rigs it on load instead of
+moving it as one rigid picture:
+
+- **Anatomy** from a 48×64 front silhouette of the fitted mesh: neck (narrowest
+  row in the upper band), crotch (gap between the legs), torso half-width
+  (capped near the feet width so arms pressed to the body still separate),
+  shoulder and hip pivots.
+- **Skinning**: every vertex gets smooth weights over six bones — torso, head,
+  left/right arm, left/right leg — which are the *same* joint nodes the
+  built-in Sprite animates (`SCNSkinner`, bind pose = fitted rest pose). Walk,
+  wave, sit, flight, head tilt and idle bob therefore drive the model exactly
+  like the original robot. The armpit seam is softened and a shoulder cap
+  follows the arm, so the sleeve moves with a lifted arm.
+- **Face**: the painted eyes and mouth are located in the base-colour texture
+  (dark, front-facing samples on the head). Skin-tinted eyelids close every
+  ~3.8 s (blink); a dark mouth overlay is scaled by the existing talking /
+  viseme cues (`setTalkingOverlay`, `setChibiMouthShape`). If the face cannot
+  be found the model still animates its body, just without blink/lip overlays.
+- Wave lifts the +x arm outward (positive z), shared with the built-in robot.
+
+## Prompts
+
+- Concept (`Resources/SpriteStudioPrompts.json`): the Q版 sheet asks for a
+  straight-on, relaxed neutral standing pose, arms slightly away from the body,
+  open empty hands, legs slightly apart with both feet visible, eyes open,
+  small closed-mouth smile, plain light background, no props, floor or cast
+  shadow and soft even lighting — the shape that image-to-3D and the rig both
+  segment best.
+- Rodin (`StudioGNM/worker.py`): one chibi character, full body, exactly as in
+  the image, upright and front-facing with arms and legs slightly apart, same
+  face/colours/outfit/hair, clean surfaces, no base or props.
+
 ## Trust boundaries
 
 - The browser never supplies a path, URL, worker endpoint or model bytes.
