@@ -104,6 +104,9 @@ test('no speech gives a clear first issue instead of a fake score', () => {
   const report = analyzeTake(take([], 1, {durationSec: 10, faces: []}), buildPlan({topic: 't'}));
   assert.equal(report.issues[0].text, '没有识别到说话。');
   assert.equal(report.overall, 0);
+  const failed = analyzeTake(take([], 1, {durationSec: 10, faces: [], speechError: '语音识别失败（kAFAssistantErrorDomain 1101）'}), buildPlan({topic: 't'}));
+  assert.match(failed.issues[0].text, /没有转出文字：语音识别失败/);
+  assert.equal(parseMeasurement({attemptId: ID, speechError: 'x'})?.speechError, 'x');
 });
 
 test('native measurement snapshots are validated and bounded', () => {

@@ -18,6 +18,8 @@ export type Measurement = {
   /** One sample per 0.5 s; empty when the camera was not used. */
   faces: FaceSample[];
   onDevice: boolean;
+  /** Why speech recognition produced nothing, when the phone knows. */
+  speechError?: string;
 };
 
 export type DimensionKey = 'content' | 'pace' | 'fluency' | 'voice' | 'camera';
@@ -259,7 +261,9 @@ export function analyzeTake(m: Measurement, plan: SpeakingPlan): PracticeReport 
   const scored = dimensions.filter(d => d.score !== null);
   const totalWeight = scored.reduce((a, d) => a + weight[d.key], 0);
   const overall = totalWeight ? round(scored.reduce((a, d) => a + (d.score as number) * weight[d.key], 0) / totalWeight) : 0;
-  if (!segments.length) issues.push({dimension: 'content', severity: 100, text: '没有识别到说话。', drill: '检查麦克风权限，靠近手机再拍一次。'});
+  if (!segments.length) issues.push(m.speechError
+    ? {dimension: 'content', severity: 100, text: `没有转出文字：${m.speechError}。`, drill: '检查网络和“设置 › 隐私与安全 › 语音识别”，再拍一次。'}
+    : {dimension: 'content', severity: 100, text: '没有识别到说话。', drill: '检查麦克风权限，靠近手机再拍一次。'});
 
   const strengths = scored.filter(d => (d.score as number) >= 85).map(d => `${d.label}不错（${d.detail}）`);
   return {
@@ -331,5 +335,6 @@ export function parseMeasurement(value: unknown): Measurement | null {
         yaw: typeof x.yaw === 'number' ? x.yaw : null, roll: typeof x.roll === 'number' ? x.roll : null};
     }).slice(0, 2000),
     onDevice: r.onDevice === true,
+    ...(typeof r.speechError === 'string' && r.speechError ? {speechError: r.speechError.slice(0, 200)} : {}),
   };
 }

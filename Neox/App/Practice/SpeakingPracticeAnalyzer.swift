@@ -18,9 +18,11 @@ enum SpeakingPracticeAnalyzer {
         async let speech = transcribe(url: url, asset: asset, duration: duration, language: language)
         let loudness = SpeakingPracticeSignal.loudness(samples)
         let pitch = SpeakingPracticeSignal.pitch(samples).map { ($0 * 10).rounded() / 10 }
-        let (segments, onDevice) = await speech
-        return snapshot(attemptId: attemptId, language: language, duration: duration, segments: segments,
-                        loudness: loudness, pitch: pitch, faces: await faces, onDevice: onDevice)
+        let (segments, onDevice, speechError) = await speech
+        var result = snapshot(attemptId: attemptId, language: language, duration: duration, segments: segments,
+                              loudness: loudness, pitch: pitch, faces: await faces, onDevice: onDevice)
+        if let speechError { result["speechError"] = speechError }
+        return result
     }
 
     static func snapshot(attemptId: String, language: String, duration: Double, segments: [Segment],
@@ -100,24 +102,36 @@ enum SpeakingPracticeAnalyzer {
 
     /// On-device recognition has no length limit. Apple's server recognizer is
     /// limited to about a minute, so longer server takes are split into chunks.
-    static func transcribe(url: URL, asset: AVAsset, duration: Double, language: String) async -> ([Segment], Bool) {
+    static func transcribe(url: URL, asset: AVAsset, duration: Double, language: String) async -> ([Segment], Bool, String?) {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return ([], false, "没有语音识别权限") }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language == "en" ? "en-US" : "zh-CN")),
-              recognizer.isAvailable, SFSpeechRecognizer.authorizationStatus() == .authorized else { return ([], false) }
-        let onDevice = recognizer.supportsOnDeviceRecognition
-        if onDevice || duration <= 55 {
-            return ((try? await recognize(recognizer, url: url, onDevice: onDevice, offset: 0)) ?? [], onDevice)
+              recognizer.isAvailable else { return ([], false, "语音识别暂时不可用") }
+        if recognizer.supportsOnDeviceRecognition {
+            do { return (try await recognize(recognizer, url: url, onDevice: true, offset: 0), true, nil) }
+            catch { /* The on-device model can be missing; fall back to Apple's service below. */ }
+        }
+        if duration <= 55 {
+            do { return (try await recognize(recognizer, url: url, onDevice: false, offset: 0), false, nil) }
+            catch { return ([], false, describe(error)) }
         }
         var all: [Segment] = []
+        var lastError: String?
         var start = 0.0
         while start < duration {
             let length = min(50, duration - start)
-            if let chunk = try? await exportAudio(asset, start: start, length: length) {
-                all += (try? await recognize(recognizer, url: chunk, onDevice: false, offset: start)) ?? []
-                try? FileManager.default.removeItem(at: chunk)
-            }
+            do {
+                let chunk = try await exportAudio(asset, start: start, length: length)
+                defer { try? FileManager.default.removeItem(at: chunk) }
+                all += try await recognize(recognizer, url: chunk, onDevice: false, offset: start)
+            } catch { lastError = describe(error) }
             start += length
         }
-        return (all, false)
+        return (all, false, all.isEmpty ? lastError : nil)
+    }
+
+    private static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        return "语音识别失败（\(e.domain) \(e.code)）"
     }
 
     private static func recognize(_ recognizer: SFSpeechRecognizer, url: URL, onDevice: Bool, offset: Double) async throws -> [Segment] {
