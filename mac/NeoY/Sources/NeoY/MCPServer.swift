@@ -1086,7 +1086,7 @@ public final class MCPServer {
             }
             sendJSON(connection:connection,status:200,json:["csrf":csrf]);return
         }
-        // Add only the Dots alias and its own response IDs; other model requests keep their old route.
+        // Add only Neos pool aliases (neo/<host>s) and their own response IDs; other model requests keep their old route.
         if let command = NeoDotsResponsesRoute.command(method: method, path: path, body: body,
                                                          idempotencyKey: headers["idempotency-key"]) {
             let noStore = ["Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]

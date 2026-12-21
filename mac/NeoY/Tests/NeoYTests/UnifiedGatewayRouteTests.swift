@@ -8,6 +8,27 @@ private final class DashboardNoRedirect: NSObject, URLSessionTaskDelegate, @unch
 }
 
 final class UnifiedGatewayRouteTests: XCTestCase {
+    func testNeosModelPoolsUseOneHostNeutralRoute() throws {
+        let post = { (model: String) -> Data? in
+            NeoDotsResponsesRoute.command(method: "POST", path: NeoDotsResponsesRoute.base,
+                body: try? JSONSerialization.data(withJSONObject: ["model": model, "input": "hi"]),
+                idempotencyKey: "k1")
+        }
+        for model in ["neo/dots", "neo/muses", "neo/duets", "neo/any-host2s"] {
+            let data = try XCTUnwrap(post(model), model)
+            let command = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(command["action"] as? String, "create")
+            XCTAssertEqual((command["body"] as? [String: Any])?["model"] as? String, model)
+            XCTAssertEqual(command["key"] as? String, "k1")
+        }
+        for model in ["neo/dot", "neo/s", "neo/Dots", "neo/a_bs", "neo/\(String(repeating: "a", count: 25))s",
+                      "default/gpt-6.1-sol", "neo", "neo/dots/x"] {
+            XCTAssertNil(post(model), model)
+        }
+        XCTAssertNotNil(NeoDotsResponsesRoute.command(method: "GET",
+            path: NeoDotsResponsesRoute.base + "/resp_dots_" + String(repeating: "a", count: 48), body: nil, idempotencyKey: nil))
+    }
+
     func testUnauthenticatedAndMethodEscalationFailClosed() {
         XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/", browserAuthorized: false, bearerAuthorized: false))
         XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/orchestrator-chat/pending", browserAuthorized: true, bearerAuthorized: false))

@@ -1,13 +1,25 @@
 import Foundation
 
-/// Exact matching keeps personal Codex and public Models unchanged.
+/// Exact matching keeps personal Codex and public Models unchanged. The
+/// `neo/<host>s` namespace (neo/dots, neo/duets, ...) belongs to Neos: each
+/// host's model pool is owner-registered data inside Neos, which accepts or
+/// rejects the alias. No host is named here.
 enum NeoDotsResponsesRoute {
     static let base = "/neo-model/v1/responses"
+
+    /// `neo/` + host name + `s`; a host name is a lowercase letter followed by
+    /// lowercase letters, digits or `-`, at most 24 characters.
+    static func isNeosModel(_ model: String) -> Bool {
+        guard model.hasPrefix("neo/"), model.hasSuffix("s") else { return false }
+        let name = model.utf8.dropFirst(4).dropLast()
+        guard let first = name.first, (97...122).contains(first), (1...24).contains(name.count) else { return false }
+        return name.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+    }
     static func command(method: String, path: String, body: Data?, idempotencyKey: String?) -> Data? {
         if path == base && method == "POST" {
             guard let body, body.count <= 64 * 1024,
                   let input = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                  input["model"] as? String == "neo/dots" else { return nil }
+                  let model = input["model"] as? String, isNeosModel(model) else { return nil }
             var command: [String: Any] = ["action": "create", "body": input]
             if let idempotencyKey { command["key"] = idempotencyKey }
             return try? JSONSerialization.data(withJSONObject: command)
