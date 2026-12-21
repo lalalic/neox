@@ -64,8 +64,8 @@ export function mountGNM(){
   pending?.abort();pending=null;
   if(active)void api('cancel',active).catch(()=>{});
   active=null;selection=key;renderer?.dispose();renderer=null;
-  pane.hidden=true;btn.disabled=!key;btn.textContent='生成 3D 头部预览';
-  out.textContent=key?'可以生成 3D 头部预览。':'先选定一张第 2 步的 Q 版图。';
+  pane.hidden=true;btn.disabled=!key;btn.textContent='生成 3D 预览';
+  out.textContent=key?'':'先点「用这版」。';
  }
  async function api(name,data,signal){
   const response=await fetch('./api/gnm/'+name,{method:'POST',mode:'same-origin',credentials:'same-origin',
@@ -78,7 +78,7 @@ export function mountGNM(){
   if(!selection||pending)return;
   const key=selection, ctrl=new AbortController();
   pending=ctrl;renderer?.dispose();renderer=null;pane.hidden=true;
-  btn.disabled=true;btn.textContent='拟合中…';out.textContent='Google GNM 正在根据第 2 步的设定图拟合头部。';
+  btn.disabled=true;btn.textContent='拟合中…';out.textContent='正在本机拟合…';
   const live=()=>selection===key&&pending===ctrl&&!ctrl.signal.aborted;
   try{
    const ack=await (await api('start',key)).json();
@@ -108,7 +108,7 @@ export function mountGNM(){
     el('gnm-yaw').value='0';el('gnm-morph').value='0';
     renderer=mesh(data);
     if(renderer.count!==state.vertices||renderer.faces!==state.triangles)throw Error('Topology differs from manifest');
-    pane.hidden=false;out.textContent='3D 头部已生成。可以旋转，也可以对比中性和拟合表情。';
+    pane.hidden=false;out.textContent='已生成 · 无贴图';
     return;
    }
    if(live()){
@@ -126,7 +126,7 @@ export function mountGNM(){
    }
   }finally{
    if(pending===ctrl){
-    pending=null;btn.disabled=!selection;btn.textContent=renderer?'再生成预览':'生成 3D 头部预览';
+    pending=null;btn.disabled=!selection;btn.textContent=renderer?'再生成预览':'生成 3D 预览';
    }
   }
  });
