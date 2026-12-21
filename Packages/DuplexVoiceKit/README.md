@@ -11,6 +11,10 @@ server, or transport assumptions in the core module.
   `AVSpeechSynthesizer.write` PCM TTS (built; device behavior not yet validated)
 - `DuplexVoiceLiveKit`: LiveKit 2.19 local PCM capture with Voice Processing,
   without a Room or server (macOS package build verified)
+- `DuplexVoiceAVFoundation`: `AVAudioEngineVoiceIO`, one AVAudioEngine that
+  owns microphone capture (platform voice processing) and speech playback, so
+  echo cancellation hears what is played. Playback never opens the microphone.
+  Used by Neo.app's Sprite; no LiveKit dependency.
 - Host-owned `SpeechAudioOutput` for the streaming LiveKit playback adapter
 - Stateful sentence merging and strict FIFO TTS queue
 - Duplicate replay and sequence checks, explicit completion after playback,
@@ -55,6 +59,10 @@ backend or event system.
 ## Build and remaining device gates
 
 `swift test`
+
+`DVK_AUDIO_SMOKE=1 swift test --filter SilentPlaybackSmokeTests` additionally
+plays real Apple TTS through `AVAudioEngineVoiceIO` at zero volume (no
+microphone) to check completion and interruption on the local output device.
 
 The full package resolves LiveKit 2.19.0 as a SwiftPM dependency. To use the
 components independently, add the respective library products to your app.

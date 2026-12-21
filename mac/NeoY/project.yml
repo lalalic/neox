@@ -6,6 +6,10 @@ options:
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 
+packages:
+  DuplexVoiceKit:
+    path: ../../Packages/DuplexVoiceKit
+
 targets:
   NeoY:
     type: application
@@ -43,6 +47,13 @@ targets:
         buildPhase: resources
     resources:
       - Resources/Scripts
+    dependencies:
+      - package: DuplexVoiceKit
+        product: DuplexVoiceKit
+      - package: DuplexVoiceKit
+        product: DuplexVoiceApple
+      - package: DuplexVoiceKit
+        product: DuplexVoiceAVFoundation
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.neox.neoy

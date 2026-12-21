@@ -53,13 +53,17 @@ The reusable voice SDK lives at [`Packages/DuplexVoiceKit/`](Packages/DuplexVoic
 with its own `Package.swift`, `LICENSE`, public protocol surface and tests.
 `project.yml` registers it as a **local** Swift package and links the
 `DuplexVoiceKit`, `DuplexVoiceApple` and `DuplexVoiceLiveKit` products to NeoxApp.
+Neo.app (`mac/NeoY/project.yml`) links `DuplexVoiceKit`, `DuplexVoiceApple` and
+`DuplexVoiceAVFoundation` for Sprite speech and Listen & Talk, without LiveKit.
+The package targets macOS 11 to match Neo.app.
 The package is product-neutral; it is not a Neo chat transport or server.
 Other local iOS projects can reference this package by path. It is not yet a
 standalone remotely installable GitHub Swift package because its manifest is
 nested inside this repository.
 
 The current package implements generic STT/TTS protocols, Apple speech adapters,
-LiveKit 2.19 local capture and TTS sentence merging/FIFO playback coordination.
+LiveKit 2.19 local capture, an AVAudioEngine capture+playback owner
+(`DuplexVoiceAVFoundation`) and TTS sentence merging/FIFO playback coordination.
 The **LiveKit audio output**, real VAD/barge-in and iPhone full-duplex E2E are
 still outstanding. Adding a package dependency does **not** enable a Voice UI
 or replace the existing Chat composer dictation implementation.

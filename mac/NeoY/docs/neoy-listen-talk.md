@@ -1,6 +1,14 @@
 # Neo Listen & Talk — Native Codex and Sprite control
 
-Neo.app uses macOS Speech and AVSpeechSynthesizer for on-device voice interaction.
+Neo.app runs voice on device through the shared `Packages/DuplexVoiceKit`
+(the same package Neo Mobile's Chat voice uses): Apple speech recognition and
+synthesis providers, the package's sentence-merging FIFO `SpeechQueue`, and
+one `AVAudioEngineVoiceIO` (`DuplexVoiceAVFoundation`) that owns both the
+microphone and Sprite speech playback. Because speech plays through the same
+voice-processing engine that captures the microphone, platform echo
+cancellation hears exactly what the Sprite says. Speaking never opens the
+microphone; hands-free keeps it open across turns until Listen & Talk stops.
+No LiveKit library or server is used on the Mac.
 The native microphone is enabled only by the user, through Listen & Talk or
 clicking the Sprite. A recognized user utterance is submitted through the
 **local resident Codex Orchestrator** shared with Neo Mobile; Neo.app receives

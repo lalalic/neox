@@ -64,7 +64,7 @@ public actor LiveKitSpeechOutput: SpeechAudioOutput {
         while await handle.isPlaying(destination: .local) {
             try Task.checkCancellation()
             guard token == generation else { throw CancellationError() }
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
     }
 

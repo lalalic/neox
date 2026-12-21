@@ -1,5 +1,8 @@
 import AVFoundation
 import AppKit
+import DuplexVoiceAVFoundation
+import DuplexVoiceApple
+import DuplexVoiceKit
 import Speech
 import SwiftUI
 
@@ -135,42 +138,6 @@ protocol VoiceSynthesizer: AnyObject {
     func stop()
 }
 
-@MainActor
-final class SystemVoiceSynthesizer: NSObject, VoiceSynthesizer {
-    private let synthesizer = AVSpeechSynthesizer()
-    private var completions: [ObjectIdentifier: (Bool) -> Void] = [:]
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
-
-    func speak(_ text: String, completion: @escaping (Bool) -> Void) {
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: text.range(of: "[\\u4e00-\\u9fff]", options: .regularExpression) != nil ? "zh-CN" : "en-US")
-        completions[ObjectIdentifier(utterance)] = completion
-        synthesizer.speak(utterance)
-    }
-
-    func stop() { synthesizer.stopSpeaking(at: .immediate) }
-}
-
-extension SystemVoiceSynthesizer: AVSpeechSynthesizerDelegate {
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let identifier = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.complete(identifier, delivered: true) }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let identifier = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.complete(identifier, delivered: false) }
-    }
-
-    private func complete(_ identifier: ObjectIdentifier, delivered: Bool) {
-        completions.removeValue(forKey: identifier)?(delivered)
-    }
-}
-
 // Voice is a WebHelm caller, not a browser-specific MCP facade.
 enum VoiceWebHelmDelivery {
     static func acceptsQueueReceipt(_ stdout: String) -> Bool {
@@ -250,7 +217,7 @@ extension Notification.Name {
 }
 
 @MainActor
-final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
+final class VoiceSessionController: NSObject, ObservableObject {
     @Published private(set) var state: VoiceSessionState = .idle {
         didSet { NotificationCenter.default.post(name: .neoSpriteVoiceChanged, object: nil) }
     }
@@ -268,19 +235,21 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
 
     private let synthesizer: VoiceSynthesizer
     private var commandExecutor: @Sendable (String, String, String) async throws -> VoiceCommandOutcome
-    private var engine: AVAudioEngine?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
+    // Capture and recognition come from DuplexVoiceKit, shared with Neo Mobile.
+    // The audio device is Neo.app's single owner, also used for Sprite speech.
+    private let audio: AVAudioEngineVoiceIO
+    private let recognition: any SpeechRecognitionProvider
+    private var turnAudio: AsyncThrowingStream<AudioFrame, Error>.Continuation?
+    private var forwardTask: Task<Void, Never>?
+    private var recognitionTask: Task<Void, Never>?
     private var stopTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var restartTask: Task<Void, Never>?
     private var speakingCount = 0
-    private var recognizer: SFSpeechRecognizer?
     private var didSubmitTurn = false
     private var finalResultReceived = false
     private var stopGeneration = 0
     private var recognitionGeneration = 0
-    private var tapInstalled = false
     private struct ReplySegment: Equatable {
         let text: String
         let final: Bool
@@ -297,10 +266,14 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
     private var replyState: ReplyState?
 
     init(
-        synthesizer: VoiceSynthesizer = SystemVoiceSynthesizer(),
+        synthesizer: VoiceSynthesizer = DuplexVoiceSynthesizer(),
+        audio: AVAudioEngineVoiceIO = NeoVoiceAudio.io,
+        recognition: any SpeechRecognitionProvider = AppleSpeechRecognitionProvider(),
         commandExecutor: @escaping @Sendable (String, String, String) async throws -> VoiceCommandOutcome = { _, _, text in .completed(text) }
     ) {
         self.synthesizer = synthesizer
+        self.audio = audio
+        self.recognition = recognition
         self.commandExecutor = commandExecutor
         super.init()
     }
@@ -321,15 +294,13 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
                 recognitionGeneration += 1
                 stopGeneration += 1
                 stopTask?.cancel()
-                removeInputTap()
-                engine?.stop()
+                endTurnAudio()
                 recognitionTask?.cancel()
                 recognitionTask = nil
-                request = nil
-                engine = nil
                 muted = false
                 state = .idle
             }
+            audio.stopCapture()
         }
     }
 
@@ -383,53 +354,54 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
             fail("Speech recognition is unavailable for \(language). Try en-US or zh-CN.")
             return
         }
-        self.recognizer = recognizer
-        recognizer.delegate = self
-        let audioEngine = AVAudioEngine()
-        let speechRequest = SFSpeechAudioBufferRecognitionRequest()
-        speechRequest.shouldReportPartialResults = true
-        self.engine = audioEngine
-        let input = audioEngine.inputNode
-        // Voice-processing I/O enables platform acoustic echo cancellation so
-        // microphone capture can stay live while AVSpeechSynthesizer is playing.
-        // Some audio interfaces do not support it; preserve listening and use
-        // the additional recognized-text echo filter in that case.
+        // One shared device owner with platform voice processing (echo
+        // cancellation) that also plays Sprite speech, so the canceller hears
+        // exactly what Neo says. The microphone stays open across hands-free
+        // turns; each turn gets its own frame stream.
+        let frames: AsyncThrowingStream<AudioFrame, Error>
         do {
-            try input.setVoiceProcessingEnabled(true)
-            echoCancellationAvailable = input.isVoiceProcessingEnabled
+            frames = try audio.openCaptureStream()
         } catch {
-            echoCancellationAvailable = false
-            NSLog("Neo duplex voice: voice processing unavailable (%@)", error.localizedDescription)
-        }
-        let format = input.outputFormat(forBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
-            Task { @MainActor in
-                guard let self, self.state == .listening, !self.muted else { return }
-                self.request?.append(buffer)
-            }
-        }
-        tapInstalled = true
-        do {
-            audioEngine.prepare()
-            try audioEngine.start()
-        } catch {
-            removeInputTap()
             fail("Microphone could not start: \(error.localizedDescription)")
             return
         }
-        self.request = speechRequest
+        echoCancellationAvailable = audio.voiceProcessingEnabled
+        if !echoCancellationAvailable {
+            NSLog("Neo duplex voice: voice processing unavailable on this input device")
+        }
+        var opened: AsyncThrowingStream<AudioFrame, Error>.Continuation?
+        let turnFrames = AsyncThrowingStream<AudioFrame, Error>(bufferingPolicy: .bufferingNewest(200)) { opened = $0 }
+        turnAudio = opened
         if !preservingPendingReply || sessionID == nil {
             self.sessionID = UUID().uuidString
         }
         self.state = .listening
-        recognitionTask = recognizer.recognitionTask(with: speechRequest) { [weak self] result, error in
-            Task { @MainActor in
-                guard let self, recognitionID == self.recognitionGeneration else { return }
-                if let result {
-                    await self.acceptRecognition(text: result.bestTranscription.formattedString, isFinal: result.isFinal, generation: recognitionID)
-                } else if let error, self.state == .listening {
-                    self.fail("Speech recognition failed: \(error.localizedDescription)")
+        forwardTask = Task { [weak self] in
+            do {
+                for try await frame in frames {
+                    guard let self, recognitionID == self.recognitionGeneration else { return }
+                    guard self.state == .listening, !self.muted else { continue }
+                    self.turnAudio?.yield(frame)
                 }
+            } catch {}
+        }
+        let transcripts = recognition.transcribe(audio: turnFrames, language: language)
+        recognitionTask = Task { [weak self] in
+            do {
+                for try await event in transcripts {
+                    guard let self, recognitionID == self.recognitionGeneration else { return }
+                    switch event {
+                    case let .partial(text):
+                        await self.acceptRecognition(text: text, isFinal: false, generation: recognitionID)
+                    case let .final(text):
+                        await self.acceptRecognition(text: text, isFinal: true, generation: recognitionID)
+                    case .speechStarted, .speechEnded:
+                        break
+                    }
+                }
+            } catch {
+                guard let self, recognitionID == self.recognitionGeneration, self.state == .listening else { return }
+                self.fail("Speech recognition failed: \(error.localizedDescription)")
             }
         }
         // A turn is bounded even after an explicit start; start again for another turn.
@@ -446,10 +418,8 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         stopGeneration += 1
         stopTask?.cancel()
         silenceTask?.cancel()
-        removeInputTap()
-        engine?.stop()
-        request?.endAudio()
-        // After endAudio, Speech needs time to emit its final transcription.
+        endTurnAudio()
+        // After the audio ends, Speech needs time to emit its final transcription.
         // A bounded grace period prevents losing the last words if it never does.
         for _ in 0..<20 where !finalResultReceived && !didSubmitTurn {
             try? await NeoYSleep.sleep(for: .milliseconds(100))
@@ -632,12 +602,12 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         stopTask?.cancel()
         silenceTask?.cancel()
         let finalText = transcript
-        removeInputTap()
-        engine?.stop()
+        endTurnAudio()
         recognitionTask?.cancel()
         recognitionTask = nil
-        request = nil
-        engine = nil
+        // Hands-free keeps the microphone (and echo cancellation) open for the
+        // next turn; a single turn releases it.
+        if !handsFreeEnabled { audio.stopCapture() }
         state = .completed
         // Do NOT wait for a completed command's TTS before restarting input.
         // Submission/TTS and the next recognition turn can now overlap.
@@ -688,10 +658,13 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         }
     }
 
-    private func removeInputTap() {
-        guard tapInstalled else { return }
-        tapInstalled = false
-        engine?.inputNode.removeTap(onBus: 0)
+    /// Ends this turn's audio. Recognition then delivers its final result.
+    private func endTurnAudio() {
+        forwardTask?.cancel()
+        forwardTask = nil
+        turnAudio?.finish()
+        turnAudio = nil
+        audio.closeCaptureStream()
     }
 
     private func fail(_ message: String) {
@@ -700,9 +673,10 @@ final class VoiceSessionController: NSObject, ObservableObject, SFSpeechRecogniz
         silenceTask?.cancel()
         errorMessage = message
         state = .error
-        removeInputTap()
-        engine?.stop()
+        endTurnAudio()
         recognitionTask?.cancel()
+        recognitionTask = nil
+        audio.stopCapture()
         stopTask?.cancel()
         stopGeneration += 1
     }
