@@ -16,11 +16,14 @@ final class NeoSpriteToolsTests: XCTestCase {
     func testRightClickMenuOwnsSpriteSettingsWithoutVoiceWindow() {
         let voice = VoiceSessionController(synthesizer: ProbeSynthesizer())
         let controller = NeoSpriteController(voice: voice, onOpenSetup: {}, onListen: {})
+        let storedZoom = UserDefaults.standard.object(forKey: NeoSpriteController.zoomKey)
+        UserDefaults.standard.removeObject(forKey: NeoSpriteController.zoomKey)
+        defer { if let storedZoom { UserDefaults.standard.set(storedZoom, forKey: NeoSpriteController.zoomKey) } }
         let menu = controller.contextMenu()
         let titles = menu.items.map(\.title)
         XCTAssertEqual(titles, [
             "Start Listening", "Autonomous Roaming", "Screen-Aware Targets",
-            "Open Neo Setup…", "Reset Sprite Position", "Hide Neo Sprite",
+            "Open Neo Setup…", "Sprite Size (100%)", "Reset Sprite Position", "Hide Neo Sprite",
         ])
         XCTAssertFalse(titles.contains("Listen & Talk…"))
         XCTAssertEqual(menu.items.first(where: { $0.title == "Hide Neo Sprite" })?.action.map(NSStringFromSelector),

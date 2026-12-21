@@ -8,7 +8,20 @@ final class NeoSpriteController {
     static let screenTargetsKey = "NeoSpriteScreenTargetsEnabled"
     private static let positionXKey = "NeoSpritePositionX"
     private static let positionYKey = "NeoSpritePositionY"
-    private static let panelSize = NSSize(width: 176, height: 196)
+    static let zoomKey = "NeoSpriteZoom"
+    static let zoomLevels: [CGFloat] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    private static let basePanelSize = NSSize(width: 176, height: 196)
+    private static let baseRendererHeight: CGFloat = 176
+
+    /// User-chosen sprite size, persisted across launches; snaps to a known level.
+    static var zoom: CGFloat {
+        guard UserDefaults.standard.object(forKey: zoomKey) != nil else { return 1 }
+        let stored = CGFloat(UserDefaults.standard.double(forKey: zoomKey))
+        return zoomLevels.min(by: { abs($0 - stored) < abs($1 - stored) }) ?? 1
+    }
+    private static var panelSize: NSSize {
+        NSSize(width: (basePanelSize.width * zoom).rounded(), height: (basePanelSize.height * zoom).rounded())
+    }
 
     var onVisibilityChanged: ((Bool) -> Void)?
     var onRoamingChanged: ((Bool) -> Void)?
@@ -297,9 +310,10 @@ final class NeoSpriteController {
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.clear.cgColor
-        let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width, height: 176),
+        let robot = NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: size.width,
+                                                    height: (Self.baseRendererHeight * Self.zoom).rounded()),
                                       appearance: appearance)
-        robot.autoresizingMask = [.width]
+        robot.autoresizingMask = []
         robot.toolTip = nil
         robot.onClick = { [weak self] in
             guard let self else { return }
@@ -379,8 +393,50 @@ final class NeoSpriteController {
         if #unavailable(macOS 14.0) { targets.isEnabled = false }
         let reset = NSMenuItem(title: "Reset Sprite Position", action: #selector(resetFromSprite), keyEquivalent: "")
         let hide = NSMenuItem(title: "Hide Neo Sprite", action: #selector(hideFromSprite), keyEquivalent: "")
-        for item in [listenItem, roaming, targets, open, reset, hide] { item.target = self; menu.addItem(item) }
+        for item in [listenItem, roaming, targets, open] { item.target = self; menu.addItem(item) }
+        menu.addItem(sizeMenuItem())
+        for item in [reset, hide] { item.target = self; menu.addItem(item) }
         return menu
+    }
+
+    private func sizeMenuItem() -> NSMenuItem {
+        let zoom = Self.zoom
+        let item = NSMenuItem(title: "Sprite Size (\(Int((zoom * 100).rounded()))%)", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let zoomIn = NSMenuItem(title: "Zoom In", action: #selector(zoomInFromSprite), keyEquivalent: "+")
+        zoomIn.isEnabled = zoom < Self.zoomLevels.last!
+        let zoomOut = NSMenuItem(title: "Zoom Out", action: #selector(zoomOutFromSprite), keyEquivalent: "-")
+        zoomOut.isEnabled = zoom > Self.zoomLevels.first!
+        let actual = NSMenuItem(title: "Actual Size", action: #selector(actualSizeFromSprite), keyEquivalent: "0")
+        actual.isEnabled = zoom != 1
+        for entry in [zoomIn, zoomOut, actual] { entry.target = self; submenu.addItem(entry) }
+        submenu.autoenablesItems = false
+        item.submenu = submenu
+        return item
+    }
+
+    /// Steps the sprite one size level up (+1) or down (-1).
+    func stepZoom(_ direction: Int) {
+        let levels = Self.zoomLevels
+        let index = levels.firstIndex(of: Self.zoom) ?? 1
+        setZoom(levels[min(max(index + direction, 0), levels.count - 1)])
+    }
+
+    func setZoom(_ value: CGFloat) {
+        UserDefaults.standard.set(Double(value), forKey: Self.zoomKey)
+        guard let panel else { return }
+        let old = panel.frame
+        let size = Self.panelSize
+        guard size != old.size else { return }
+        // Keep the feet planted: anchor the bottom-centre of the sprite.
+        let origin = Self.clampedPosition(NSPoint(x: old.midX - size.width / 2, y: old.minY))
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        // The renderer keeps the base aspect (square, headroom above), scaled.
+        renderer?.frame = NSRect(x: 0, y: 0, width: size.width,
+                                 height: (Self.baseRendererHeight * Self.zoom).rounded())
+        motion.resetRoute()
+        clearJevDestination()
+        persistPosition()
     }
 
     @objc private func openSetupFromSprite() { onOpenSetup() }
@@ -392,6 +448,9 @@ final class NeoSpriteController {
     @objc private func toggleRoamingFromSprite() { setRoamingEnabled(!isRoamingEnabled) }
     @objc private func toggleScreenTargetsFromSprite() { setScreenTargetsEnabled(!isScreenTargetsEnabled) }
     @objc private func resetFromSprite() { resetPosition() }
+    @objc private func zoomInFromSprite() { stepZoom(1) }
+    @objc private func zoomOutFromSprite() { stepZoom(-1) }
+    @objc private func actualSizeFromSprite() { setZoom(1) }
     @objc private func hideFromSprite() { setEnabled(false) }
 
     private func clearJevDestination() {

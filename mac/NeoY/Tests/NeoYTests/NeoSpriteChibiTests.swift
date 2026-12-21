@@ -96,6 +96,67 @@ final class NeoSpriteChibiTests: XCTestCase {
     }
 
     @MainActor
+    func testContextMenuZoomResizesSpriteAroundItsFeet() throws {
+        let defaults = UserDefaults.standard
+        let keys = [NeoSpriteController.enabledKey, NeoSpriteController.zoomKey,
+                    "NeoSpritePositionX", "NeoSpritePositionY"]
+        let originals = keys.map { defaults.object(forKey: $0) }
+        let existingWindows = Set(NSApp.windows.map { ObjectIdentifier($0) })
+        defaults.set(false, forKey: NeoSpriteController.enabledKey)
+        defaults.removeObject(forKey: NeoSpriteController.zoomKey)
+        // Start mid-screen so growing is not clamped by a screen edge.
+        let visible = try XCTUnwrap(NSScreen.main?.visibleFrame)
+        defaults.set(Double((visible.midX - 88).rounded()), forKey: "NeoSpritePositionX")
+        defaults.set(Double((visible.midY - 98).rounded()), forKey: "NeoSpritePositionY")
+        let controller = NeoSpriteController(voice: VoiceSessionController(), onOpenSetup: {}, onListen: {},
+                                             appearance: .chibiPrototype)
+        defer {
+            controller.stop()
+            for (key, value) in zip(keys, originals) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        XCTAssertEqual(NeoSpriteController.zoom, 1)
+        controller.start()
+        controller.setEnabled(true)
+        let panel = try XCTUnwrap(NSApp.windows.first {
+            $0.identifier?.rawValue == "NeoSpritePanel" && !existingWindows.contains(ObjectIdentifier($0))
+        })
+        let spriteView = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NeoSpriteRenderer }.first)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 176, height: 196))
+
+        let menu = controller.contextMenu()
+        let size = try XCTUnwrap(menu.items.first { $0.title.hasPrefix("Sprite Size") })
+        XCTAssertEqual(size.title, "Sprite Size (100%)")
+        XCTAssertEqual(size.submenu?.items.map(\.title), ["Zoom In", "Zoom Out", "Actual Size"])
+        XCTAssertEqual(size.submenu?.items.map(\.isEnabled), [true, true, false])
+
+        let before = panel.frame
+        controller.stepZoom(1)
+        XCTAssertEqual(NeoSpriteController.zoom, 1.25)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 220, height: 245))
+        XCTAssertEqual(spriteView.frame.height, 220, accuracy: 1)
+        XCTAssertEqual(panel.frame.midX, before.midX, accuracy: 1)
+        XCTAssertEqual(panel.frame.minY, before.minY, accuracy: 1)
+        XCTAssertEqual(controller.contextMenu().items.first { $0.title.hasPrefix("Sprite Size") }?.title,
+                       "Sprite Size (125%)")
+
+        for _ in 0..<10 { controller.stepZoom(1) }
+        XCTAssertEqual(NeoSpriteController.zoom, 2)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 352, height: 392))
+        XCTAssertEqual(controller.contextMenu().items.first { $0.title.hasPrefix("Sprite Size") }?
+            .submenu?.items.first?.isEnabled, false)
+
+        for _ in 0..<10 { controller.stepZoom(-1) }
+        XCTAssertEqual(NeoSpriteController.zoom, 0.75)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 132, height: 147))
+
+        controller.setZoom(1)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 176, height: 196))
+        XCTAssertEqual(spriteView.frame.height, 176, accuracy: 1)
+    }
+
+    @MainActor
     func testNativePanelReceivesPrototypeWithoutBecomingKey() throws {
         let defaults = UserDefaults.standard
         let enabledKey = NeoSpriteController.enabledKey
