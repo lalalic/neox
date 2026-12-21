@@ -52,7 +52,7 @@ function clearResult(){
  gnm.setConcept(null);
  if(previewURL)URL.revokeObjectURL(previewURL);
  previewURL=null;result=null;approved=false;concept.removeAttribute('src');concept.hidden=true;
- id('preview-empty').hidden=false;id('preview-kind').textContent='2D 设定图';
+ id('preview-empty').hidden=false;id('preview-kind').textContent='2D';
 }
 function args(action,data,signal,keepalive=false,requestKey=null){
  return {method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',keepalive,signal,
@@ -113,7 +113,7 @@ async function render(candidate,state){
   previewURL=url;concept.src=url;concept.hidden=false;id('preview-empty').hidden=true;
   result={responseId,artifactId,sha256};approved=Boolean(candidate.approved);if(approved)gnm.setConcept(result);
   id('preview-kind').textContent=approved?'已选定 · 2D':'待确认 · 2D';
-  status('生成好了。看看像不像你，再决定要不要用这版。');
+  status('已生成。');
  }finally{if(previewURL!==url)URL.revokeObjectURL(url);}
 }
 function problem(e){
@@ -136,7 +136,7 @@ async function generate(){
   if(!responsePattern.test(receipt.id))throw Error('Invalid response receipt');
   // If the user cleared during submission, use the receipt only to cancel.
   if(job!==state){void fetch(apiPath('cancel'),args('cancel',{responseId:receipt.id})).catch(()=>{});return;}
-  state.id=receipt.id;const start=Date.now();status('等 neo/dots 领取任务…');
+  state.id=receipt.id;const start=Date.now();status('排队中…');
   while(job===state&&Date.now()-start<deadlineMs){
    await pause(1500);if(job!==state)return;
    const data=await call('status',{responseId:state.id},state.ctrl.signal);
@@ -145,7 +145,7 @@ async function generate(){
    if(['failed','cancelled','requires_action','incomplete'].includes(data.status)){
     retryKey=null;status('这次没能完成出图。照片还在这里，可以重试。');return;
    }
-   if(data.status==='in_progress')status('neo/dots 正在处理 Q 版任务…');
+   if(data.status==='in_progress')status('生成 Q 版中…');
   }
   if(job===state){retryKey=null;cancelJob();status('出图超时。照片还在这里，可以重试。');}
  }catch(e){if(job===state&&!state.ctrl.signal.aborted)status(problem(e));}
@@ -159,7 +159,7 @@ async function approve(){
   if(result!==key)return;
   if(r.status!=='owner-approved-2d'||r.artifactId!==key.artifactId||r.sha256!==key.sha256)throw Error('Invalid approval receipt');
   approved=true;id('preview-kind').textContent='已选定 · 2D';
-  gnm.setConcept(key);status('已选定这一张。可以在第 3 步手动生成 3D 预览。');
+  gnm.setConcept(key);status('已选定。');
  }catch(e){if(result===key)status(problem(e));}
  finally{approving=false;controls();}
 }
@@ -167,7 +167,7 @@ id('camera').addEventListener('click',startCamera);
 id('stop').addEventListener('click',()=>{stopCamera();status('摄像头已关闭。');});
 id('shoot').addEventListener('click',()=>{
  if(!stream||!video.videoWidth||!video.videoHeight){status('摄像头还没准备好。');return;}
- revision++;drawSquare(video,video.videoWidth,video.videoHeight);finish('已拍照。点「生成 Q 版」继续。');
+ revision++;drawSquare(video,video.videoWidth,video.videoHeight);finish('已拍照。');
 });
 id('upload').addEventListener('change',async(event)=>{
  const file=event.currentTarget.files?.[0];event.currentTarget.value='';
@@ -177,7 +177,7 @@ id('upload').addEventListener('change',async(event)=>{
  try{
   const source=new Image();source.src=url;await source.decode();
   if(self!==revision)return;
-  drawSquare(source,source.naturalWidth,source.naturalHeight);finish('已选图。点「生成 Q 版」继续。');
+  drawSquare(source,source.naturalWidth,source.naturalHeight);finish('已选图。');
  }catch{if(self===revision)status('浏览器开不了这张照片，可以转成 JPG 或 PNG 再试。');}
  finally{URL.revokeObjectURL(url);}
 });
@@ -185,7 +185,7 @@ id('style').addEventListener('change',()=>{retryKey=null;controls();});
 id('custom-style').addEventListener('input',()=>{retryKey=null;controls();});
 id('generate').addEventListener('click',generate);
 id('approve').addEventListener('click',approve);
-id('clear').addEventListener('click',()=>{clearPhoto();status('已清除本页的照片和预览。');});
+id('clear').addEventListener('click',()=>{clearPhoto();status('已清除。');});
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden&&(stream||id('camera').disabled)){stopCamera();status('摄像头已关闭。');}
 });

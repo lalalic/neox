@@ -1,58 +1,82 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="先做一张像你的 Q 版设定图，再决定是否做 3D。"><title>Neo Sprite Studio · 我的 Q 版 Sprite</title><link rel="stylesheet" href="./style.css"></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="选照片，生成 Q 版，再预览 3D 头部。">
+<title>Neo Sprite Studio</title>
+<link rel="stylesheet" href="./style.css">
+</head>
 <body>
-<header class="top"><a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a></header>
+<header class="top">
+  <a class="logo" href="./" aria-label="Neo Sprite Studio"><span class="mark" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none"><rect x="5" y="7" width="20" height="17" rx="6" stroke="currentColor" stroke-width="2"/><path d="M15 7V4M11 14h.1m7.8 0h.1M12 19c2 2 4 2 6 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> Neo <span>Sprite Studio</span></a>
+</header>
 <main>
-<section class="intro"><p class="eyebrow">NEO SPRITE · 创作实验室</p><h1>做一个<em>Q 版的你。</em></h1><p>拍一张清楚的正脸，先看全身 Q 版设定图。选中你喜欢的一版，再考虑做 3D。</p></section>
+<h1>做个<em> Q 版的你</em></h1>
 <div class="studio">
-<section class="panel" aria-labelledby="capture-heading">
-<h2 id="capture-heading">1. 拍摄或选图</h2>
-<div class="picture capture" id="capture"><video id="video" playsinline muted hidden aria-label="摄像头预览"></video><canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas><div class="guide" aria-hidden="true"></div><p id="capture-tip">脸对准轮廓，正视镜头</p></div>
-<div class="actions"><button class="primary" id="camera" type="button">打开摄像头</button><button class="primary" id="shoot" type="button" hidden>拍照</button><button id="stop" type="button" hidden>关闭摄像头</button><label class="button upload" for="upload">选择照片</label><input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"></div>
-<div class="style-field">
-<label for="style">Q 版风格</label>
-<select id="style" aria-describedby="style-note">
-<option value="comic">清线漫画</option><option value="animation3d">3D 动画电影</option>
-<option value="storybook">柔和绘本</option>
-<option value="pixel">复古像素</option><option value="custom">自定义</option>
-</select>
-<p class="meta" id="style-note">清晰描边、明快色块和两段阴影。</p>
-<div id="custom-style-field" hidden>
-<label for="custom-style">描述画风</label>
-<textarea id="custom-style" rows="2" maxlength="400" placeholder="例如：木刻版画、暖色、纸纹。" aria-describedby="style-note"></textarea>
+  <section class="panel" aria-labelledby="capture-heading">
+    <div class="step-title"><h2 id="capture-heading"><span class="number">1</span> 照片</h2></div>
+    <div class="picture capture" id="capture">
+      <svg class="empty-icon" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8" y="10" width="32" height="28" rx="6"/><circle cx="19" cy="20" r="3"/><path d="m10 34 9-8 7 6 6-9 7 8"/></svg>
+      <video id="video" playsinline muted hidden aria-label="摄像头预览"></video>
+      <canvas id="reference" width="480" height="480" hidden role="img" aria-label="已选照片"></canvas>
+      <div class="guide" aria-hidden="true"></div>
+      <p id="capture-tip">正脸对准轮廓</p>
+    </div>
+    <div class="actions">
+      <label class="button upload primary" for="upload">选照片</label>
+      <input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif">
+      <button id="camera" type="button">摄像头</button>
+      <button class="primary" id="shoot" type="button" hidden>拍照</button>
+      <button id="stop" type="button" hidden>关闭</button>
+      <button id="clear" type="button" disabled>清除</button>
+    </div>
+  </section>
+  <section class="panel preview-panel" aria-labelledby="preview-heading">
+    <div class="step-title"><h2 id="preview-heading"><span class="number">2</span> Q 版设定图</h2><span class="preview-tag" id="preview-kind">2D</span></div>
+    <div class="picture result">
+      <img id="concept" hidden alt="为你生成的全身 Q 版设定图">
+      <div id="preview-empty" aria-hidden="true"><svg class="empty-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M25 7v10m-5-5h10m7 13v8m-4-4h8M14 10l5 9 10 5-10 5-5 9-4-9-9-5 9-5z"/></svg></div>
+    </div>
+    <div class="style-field">
+      <label class="visually-hidden" for="style">Q 版风格</label>
+      <select id="style" aria-describedby="style-note">
+        <option value="comic">清线漫画</option><option value="animation3d">3D 动画电影</option>
+        <option value="storybook">柔和绘本</option><option value="pixel">复古像素</option><option value="custom">自定义</option>
+      </select>
+      <span class="visually-hidden" id="style-note">清晰描边、明快色块和两段阴影。</span>
+      <div id="custom-style-field" hidden>
+        <label class="visually-hidden" for="custom-style">描述画风</label>
+        <textarea id="custom-style" rows="2" maxlength="400" placeholder="描述画风（最多 400 字）" aria-describedby="style-note"></textarea>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="generate" type="button" aria-describedby="photo-use" disabled>生成 Q 版</button>
+      <button id="approve" type="button" disabled>用这版</button>
+    </div>
+    <p class="meta" id="photo-use">生成时，照片发给 OpenAI。</p>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+  </section>
+  <section class="panel gnm-panel" aria-labelledby="gnm-heading">
+    <div class="step-title"><h2 id="gnm-heading"><span class="number">3</span> 3D 头部</h2><span class="preview-tag">本机 · GNM</span></div>
+    <div class="picture gnm-view">
+      <svg class="empty-icon" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m24 6 16 9v18l-16 9-16-9V15zM8 15l16 9 16-9M24 24v18"/></svg>
+      <div id="gnm-result" hidden><canvas id="gnm-mesh" width="512" height="512" aria-label="可旋转的 3D 头部"></canvas></div>
+    </div>
+    <div class="gnm-controls">
+      <label for="gnm-yaw">旋转</label><input id="gnm-yaw" type="range" min="-85" max="85" value="0">
+      <label for="gnm-morph">表情</label><input id="gnm-morph" type="range" min="0" max="100" value="0">
+    </div>
+    <div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 预览</button></div>
+    <p id="gnm-status" class="status" role="status" aria-live="polite">先点「用这版」。</p>
+    <div class="actions appearance-buttons">
+      <button id="gnm-apply" class="primary" type="button" hidden disabled>应用到桌面</button>
+      <button id="gnm-revert" type="button" hidden disabled>撤回上一版</button>
+    </div>
+    <p class="status" id="appearance-status" role="status" aria-live="polite"></p>
+  </section>
 </div>
-</div>
-<div class="actions"><button class="primary" id="generate" type="button" aria-describedby="photo-use" disabled>生成 Q 版</button><button id="clear" type="button" disabled>清除</button></div>
-<p class="meta" id="photo-use">点「生成 Q 版」才会把这一张交给 OpenAI 的图像生成服务。</p>
-<p id="status" class="status" role="status" aria-live="polite"></p>
-</section>
-<section class="panel preview-panel" aria-labelledby="preview-heading">
-<div class="preview-title"><h2 id="preview-heading">2. 看看像不像你</h2><span class="preview-tag" id="preview-kind">2D 设定图</span></div>
-<div class="picture result">
- <img id="concept" hidden alt="为你生成的全身 Q 版设定图">
- <p id="preview-empty">生成后，Q 版设定图会出现在这儿。</p>
-</div>
-<div class="actions"><button class="primary" id="approve" type="button" disabled>用这版</button></div>
-<p class="meta">选定后，可以手动生成 3D 预览。选定本身不换桌面的 Sprite。</p>
-</section>
-</div>
-<section class="panel gnm-panel" aria-labelledby="gnm-heading">
-<div class="preview-title"><h2 id="gnm-heading">3. 看 3D 头部预览</h2><span class="preview-tag">本机 · Google GNM</span></div>
-<p class="meta">只用第 2 步你选定的 Q 版图，不读取原始照片。预览只拟合头部几何，不带原图的发型、配色或全身，也不会修改桌面的 Sprite。</p>
-<div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 头部预览</button></div>
-<p id="gnm-status" class="status" role="status" aria-live="polite">先选定一张第 2 步的 Q 版图。</p>
-<div id="gnm-result" hidden><canvas id="gnm-mesh" width="512" height="512" aria-label="可旋转的 3D 头部"></canvas>
-<div class="gnm-controls"><label for="gnm-yaw">左右旋转</label><input id="gnm-yaw" type="range" min="-85" max="85" value="0">
-<label for="gnm-morph">拟合表情</label><input id="gnm-morph" type="range" min="0" max="100" value="0"></div>
-</div>
-<div class="appearance-actions">
-<h3>桌面 Sprite</h3>
-<p class="meta">只有你点击「应用到桌面」才会替换头部。身体、动作和窗口都保留。</p>
-<div class="actions"><button id="gnm-apply" class="primary" type="button" disabled>应用到桌面</button>
-<button id="gnm-revert" type="button" disabled>撤回上一版</button></div>
-<p class="status" id="appearance-status" role="status" aria-live="polite">正在检查桌面外观…</p>
-</div></section></main>
-<footer>NEO SPRITE STUDIO</footer>
+</main>
 <script type="module" src="./studio.mjs"></script>
-</body></html>
+</body>
+</html>
