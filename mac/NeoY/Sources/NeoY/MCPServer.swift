@@ -78,6 +78,7 @@ public final class MCPServer {
     private let fixtureLoopback: Bool
     nonisolated private let fixtureFileMounts: [String:URL]?
     private let fixtureRustFile: (binary:URL,mounts:URL)?
+    private let studioLiveRoot: URL
     nonisolated private let studioGNMRoot: URL
     nonisolated private let studioReleaseRoot: URL
     nonisolated private let spriteAppearance: NeoSpriteAppearanceStore?
@@ -150,7 +151,8 @@ public final class MCPServer {
          personalAdapterPort: UInt16, fixtureLoopback: Bool,
          fixtureFileMounts:[String:URL]?=nil, fixtureRustFile:(URL,URL)?=nil,
          fixtureStudioGNMRoot: URL? = nil, fixtureStudioReleaseRoot: URL? = nil,
-         fixtureSpriteAppearance: NeoSpriteAppearanceStore? = nil) {
+         fixtureSpriteAppearance: NeoSpriteAppearanceStore? = nil,
+         fixtureStudioLiveRoot: URL? = nil) {
         self.name = name
         self.version = version
         self.port = port
@@ -164,6 +166,7 @@ public final class MCPServer {
         let gnmRoot = NeoYPaths.supportDirectory.appendingPathComponent("sprite-studio-gnm", isDirectory: true)
         studioGNMRoot = fixtureLoopback ? fixtureStudioGNMRoot ?? gnmRoot : gnmRoot
         studioReleaseRoot = fixtureLoopback ? fixtureStudioReleaseRoot ?? NeoSpriteStudioRelease.root : NeoSpriteStudioRelease.root
+        studioLiveRoot = (fixtureLoopback ? fixtureStudioLiveRoot : nil) ?? NeoSpriteStudioLive.root
         spriteAppearance = fixtureLoopback ? fixtureSpriteAppearance : NeoSpriteAppearanceStore.shared
     }
 
@@ -697,6 +700,15 @@ public final class MCPServer {
         // Opt-in owner-browser routes. Machine auth and OAuth retain their original paths.
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
+        if personalHost && NeoSpriteStudioLive.owns(path) {
+            let page = NeoSpriteStudioLive.reply(method: method, path: path, target: requestTarget,
+                headers: headers, enabled: personalPolicy != nil, root: studioLiveRoot) { refresh in
+                    personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
+                }
+            sendHTTP(connection: connection, status: page.status, body: page.body,
+                     contentType: page.type, extraHeaders: page.headers)
+            return
+        }
         if personalHost && NeoSpriteStudioWeb.owns(path) {
             if let styleAction = NeoSpriteStudioAppearance.action(path) {
                 if let failure = NeoSpriteStudioAppearance.rejection(styleAction, method: method, target: requestTarget,

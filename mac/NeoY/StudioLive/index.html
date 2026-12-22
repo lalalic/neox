@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141225">
+  <title>实时卡通头 · Sprite Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/sprite-studio/live/studio.css">
+  <script type="module" src="/sprite-studio/live/app.mjs"></script>
+</head>
+<body>
+  <main class="studio">
+    <header class="mast">
+      <a href="/sprite-studio/">‹ Sprite Studio</a>
+      <span class="edition">LIVE LAB / 01</span>
+    </header>
+    <div class="heading">
+      <div>
+        <div class="eyebrow">NEO / CAMERA EFFECT</div>
+        <h1>实时卡通头</h1>
+        <p>转头、眨眼或者笑一下，3D 角色会跟着你动。</p>
+      </div>
+      <div class="controls">
+        <button type="button" id="start" class="primary">开启摄像头</button>
+        <button type="button" id="stop" class="secondary" disabled>停止</button>
+      </div>
+    </div>
+    <section class="stage" aria-label="卡通头画面">
+      <div class="stagebar">
+        <span class="pulse" id="indicator" data-state="idle"></span>
+        <span id="status" role="status" aria-live="polite">摄像头已关闭</span>
+        <span id="fps" class="measurement"></span>
+      </div>
+      <div id="frame" class="frame" data-show="false">
+        <video id="input" playsinline muted hidden></video>
+        <div id="picture" class="picture">
+          <canvas id="backdrop" aria-hidden="true"></canvas>
+          <canvas id="head" aria-hidden="true"></canvas>
+        </div>
+        <div id="placeholder" class="placeholder">
+          <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
+            <circle cx="40" cy="40" r="30" fill="#43335f"/>
+            <path d="M20 45V38c0-13 9-20 20-20s20 7 20 20v7c0 11-9 18-20 18s-20-7-20-18Z" fill="#efb583"/>
+            <path d="M19 35c0-15 14-21 25-19 10 1 16 6 16 17-6 2-13-3-16-7-6 8-13 11-25 9Z" fill="#392343"/>
+            <path d="M31 44v2m18-2v2m-15 7c4 4 8 4 12 0" stroke="#332040" fill="none" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <strong>看镜头，然后做个表情</strong>
+        </div>
+      </div>
+    </section>
+    <footer>
+      <span>只在此浏览器处理，不上传画面，不开启麦克风。</span>
+      <span>MediaPipe 人脸追踪 · 3D 卡通角色 · 实验版</span>
+    </footer>
+  </main>
+</body>
+</html>

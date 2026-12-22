@@ -503,4 +503,76 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
+    func testStudioLiveRouteIsSeparateAndReadOnly() throws {
+        let entry = NeoSpriteStudioLive.entry
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let nav = ["sec-fetch-mode":"navigate", "sec-fetch-dest":"document"]
+        let fetch = ["sec-fetch-site":"same-origin", "sec-fetch-dest":"empty"]
+        func get(_ method: String, _ path: String, _ headers: [String:String] = [:],
+                 signedIn: Bool = false, target: String? = nil) -> NeoSpriteStudioLive.Reply {
+            NeoSpriteStudioLive.reply(method: method, path: path, target: target ?? path, headers: headers,
+                                      enabled: true, root: root) { _ in
+                signedIn ? NeoPersonalBrowser.Proof(capability: "fixture", dashboardCSRF: "fixture", cookie: nil) : nil
+            }
+        }
+        let guest = get("GET", entry, nav)
+        XCTAssertEqual(guest.status, 303)
+        XCTAssertTrue(guest.headers["Location"]?.contains("/sprite-studio/live/") == true)
+        XCTAssertEqual(get("GET", entry + "face.task", fetch).status, 401)
+        XCTAssertEqual(get("POST", entry, nav, signedIn: true).status, 405)
+        XCTAssertEqual(get("GET", entry + "face.task", ["sec-fetch-site":"cross-site", "sec-fetch-dest":"empty"], signedIn: true).status, 403)
+        XCTAssertEqual(get("GET", entry + "face.task", fetch.merging(["service-worker":"script"]) { _, v in v }, signedIn: true).status, 403)
+        XCTAssertEqual(get("GET", entry + "../style.css", fetch, signedIn: true).status, 404)
+        XCTAssertEqual(get("GET", entry + "index.html", nav, signedIn: true).status, 404)
+        XCTAssertEqual(get("GET", entry + "face.task", fetch, signedIn: true, target: entry + "face.task?ignored=1").status, 404)
+        XCTAssertEqual(get("GET", entry, nav, signedIn: true).status, 503)
+        XCTAssertTrue(guest.headers["Content-Security-Policy"]?.contains("'wasm-unsafe-eval'") == true)
+        XCTAssertTrue(guest.headers["Content-Security-Policy"]?.contains("worker-src 'none'") == true)
+        XCTAssertFalse(guest.headers["Content-Security-Policy"]?.contains("api/") == true)
+        XCTAssertEqual(guest.headers["Permissions-Policy"], "camera=(self), microphone=(), geolocation=()")
+        let policy = NeoPersonalBrowser.Policy(enabled: true, publicFiles: [], privateMounts: [])
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget(NeoSpriteStudioLive.alias, policy: policy), entry)
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget(NeoSpriteStudioWeb.entry, policy: policy), NeoSpriteStudioWeb.entry)
+    }
+
+    @MainActor
+    func testStudioLiveWithAuthenticatedCamera() async throws {
+        let env = ProcessInfo.processInfo.environment
+        func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }
+        guard let qa = fixtureSetting("NEO_SPRITE_LIVE_QA"),
+              let camera = fixtureSetting("NEO_SPRITE_LIVE_CAMERA"),
+              let assets = fixtureSetting("NEO_SPRITE_LIVE_ASSETS"),
+              let output = fixtureSetting("NEO_SPRITE_LIVE_QA_OUTPUT") else {
+            throw XCTSkip("Optional authenticated Chromium and synthetic camera fixture")
+        }
+        let (root, otp) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
+        try mint("012345", now: clock.t, at: otp)
+        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,
+                  at: root.appendingPathComponent("policy.json"))
+        let port = UInt16.random(in: 30000...49000)
+        let server = MCPServer(name: "Studio Live Camera fixture", version: "1", port: port,
+                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true,
+                               fixtureStudioLiveRoot: URL(fileURLWithPath: assets))
+        try server.start()
+        defer { server.stop() }
+        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(server.isRunning)
+        let (status, report) = try await Task.detached {
+            let runner = Process(), log = Pipe()
+            runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+            runner.arguments = [qa, String(port), camera, output]
+            runner.standardOutput = log
+            runner.standardError = log
+            try runner.run()
+            let report = String(decoding: log.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            runner.waitUntilExit()
+            return (runner.terminationStatus, report)
+        }.value
+        XCTAssertEqual(status, 0, report)
+        XCTAssertTrue(report.contains("PASS: signed live camera head"), report)
+        print(report)
+    }
+
 }

@@ -1,0 +1,79 @@
+# Sprite Studio / Live camera head
+
+`/sprite-studio/live/` is a separate, signed-in camera effect; it is not the
+Rodin Studio, Neos Responses API, screen recorder, or desktop Sprite loader.
+Only the browser tracks video. There is no audio capture, upload, crop storage,
+identity matching, payment, or recording. A large opaque 3D cartoon head
+covers the selected face when tracked. On lost tracking, the preview goes
+blank. It is not an anonymization product and does not mask bystanders.
+
+## Design and deployment
+
+Under [NeoY's architecture contract](../docs/design-principles.md), webcam
+permission belongs to the browser. NeoY only reuses its existing owner-session
+boundary: exact static resources, verified owner-private releases, GET/HEAD
+only and a page-specific CSP/Permissions-Policy. The existing Studio routes
+remain untouched. No new MCP tool, state machine, provider, user login or
+native camera permission is required. Loading the page is not camera consent;
+the browser is asked only after the owner's Start click. Stop and page
+visibility transitions release video tracks. The pipeline keeps only the
+current frame, pose and expressions in memory.
+
+The existing Google GNM v4 still-image fitter was measured offline on Neo
+Master using a fictional PNG: setup **3.27 s**; warm fits **3.24–3.96 s/frame**
+(three, median **3.82 s**, **0.26 fps**). This is not a benchmark of other GNM
+architecture variants. The prototype instead uses Google MediaPipe Face
+Landmarker to derive a 3D model matrix and facial blendshapes, and renders a
+procedurally modeled Three.js head with pose, eyelids, open mouth and smile.
+The cartoon is generic and does not mimic the owner's identity. No GNM or
+Rodin weights are loaded by this page.
+
+The MediaPipe JavaScript and both SIMD variants of the accompanying WebAssembly
+are pinned to [@mediapipe/tasks-vision 0.10.14](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.14)
+(Apache 2.0; source: [MediaPipe](https://github.com/google-ai-edge/mediapipe)).
+The versioned [float16 v1 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)
+is Google's developer-supplied Face Landmarker bundle. Three.js
+[0.160.1](https://github.com/mrdoob/three.js/tree/r160) is MIT licensed. Assets
+are staged and SHA-256 checked in a private immutable release. Production
+browsers fetch only same-origin model/runtime bytes, never a CDN. The
+publisher keeps source credits with the installed asset release; they are
+not browser-accessible resources.
+
+Install the signed gateway route using the normal NeoX native deployment
+workflow only when authorized. Afterwards, publish the static assets with
+`../scripts/publish-studio-live.py --root ~/.neo/data/app/sprite-studio-live-web`.
+Updating an already-installed static release does not restart Neo.app.
+The separate root and pointer allow rolling back this prototype without
+changing the primary Studio. Keep the prior pointer for a tested rollback.
+
+## Verification
+
+In the separate NeoX fixture, run the `NeoPersonalBrowserTests` cases
+`testStudioLiveRouteIsSeparateAndReadOnly` and
+`testStudioLiveWithAuthenticatedCamera`. The latter takes
+`NEO_SPRITE_LIVE_QA` (absolute path to `Tests/Fixtures/qa-studio-live-camera.mjs`),
+`NEO_SPRITE_LIVE_ASSETS` (this publisher's disposable release),
+`NEO_SPRITE_LIVE_CAMERA` (synthetic Y4M) and `NEO_SPRITE_LIVE_QA_OUTPUT`
+(existing disposable directory). Pass as `TEST_RUNNER_` environment variables
+when using Xcode, and point the runner's `NEO_HOME` and `NEO_ROOT` at an
+isolated instance rather than the live Neo Master folders.
+
+Use `Tests/Fixtures/make-studio-live-camera.py` to derive moving test frames
+from Google's official [MediaPipe testing portrait](https://storage.googleapis.com/mediapipe-assets/portrait.jpg).
+Convert the frames using `ffmpeg -framerate 30 -i frames/%04d.jpg -pix_fmt yuv420p moving.y4m`.
+For a WebHelm leased-tab check use `qa-studio-live-webhelm.mjs` and a small
+`.webm` of that synthetic fixture instead; place the test runner shim
+`webhelm-local-runner` (which invokes the authorised local WebHelm CLI)
+in the disposable output directory. The WebHelm script substitutes a canvas/video
+fixture **before** clicking Start; it never asks for a physical camera.
+
+Neo Master's isolated, HTTPS Chrome run measured about **29–30 tracked frames/s**,
+**11 ms median**, **16.5 ms p95** to process and render-submit a frame from the
+synthetic 30 fps source. These are in-tab measurements on Apple M3, not
+camera-to-screen latency, mobile performance or natural-expression accuracy.
+The fixture's rendered head moved and changed orientation; the real model
+returned changing mouth, smile and eyelid signals, and the extreme closed/open
+rig states were checked separately. Stop ended every video track, lost
+tracking hid the raw preview, and no media or third-party requests occurred.
+The narrow layout was exercised at 390 px; no physical phone, portrait or
+owner webcam was used.
