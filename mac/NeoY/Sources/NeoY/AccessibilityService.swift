@@ -599,16 +599,22 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
     }
 
     /// Find one element inside web page content by its accessible name or
-    /// placeholder. Chrome builds its page tree only when asked, so this turns
-    /// it on and waits up to three seconds for a unique match.
+    /// placeholder. Chrome builds its page tree only for an assistive client
+    /// (AXEnhancedUserInterface), so this turns it on for the lookup, waits up
+    /// to five seconds for a unique match, then turns it back off.
     @MainActor
     func findPageControl(appRef: String, label: String, role: String?) async throws -> (app: NSRunningApplication, frame: CGRect, element: AXUIElement) {
         let apps = runningApplications(appRef)
-        for app in apps {
-            AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let roots = apps.map { AXUIElementCreateApplication($0.processIdentifier) }
+        for root in roots {
+            AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+        defer {
+            for root in roots { AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
         }
         var lastError: Error = DemoRecorderError.message("No page element matched '\(label)'")
-        for attempt in 0..<12 {
+        for attempt in 0..<20 {
             if attempt > 0 { try await NeoYSleep.sleep(for: .milliseconds(250)) }
             var found: [(title: String, role: String?, app: NSRunningApplication, frame: CGRect, element: AXUIElement)] = []
             for app in apps {
