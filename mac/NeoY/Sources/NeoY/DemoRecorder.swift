@@ -301,15 +301,20 @@ final class DemoRecorder: NSObject {
     }
 
     /// demo.click / demo.type: show the cursor cue, then send real native input.
-    func performInput(_ text: String?, target: DemoTarget?, app: String?) async throws -> String {
+    func performInput(_ text: String?, target: DemoTarget?, app: String?, intervalMs: Int = 0) async throws -> String {
         guard state == "recording", !timeline.isPaused else {
             throw DemoRecorderError.message("demo input needs an active, unpaused recording")
         }
         let accessibility = NeoYAccessibilityController.shared
         var control: (frame: CGRect, element: AXUIElement?)?
+        if target?.page == true && (app == nil || target?.label == nil) {
+            throw DemoRecorderError.message("a page target needs app and target.label")
+        }
         if let app {
             if let label = target?.label, target?.elementIndex == nil, target?.rect == nil {
-                let match = try accessibility.findControl(appRef: app, label: label, role: target?.role)
+                let match = target?.page == true
+                    ? try await accessibility.findPageControl(appRef: app, label: label, role: target?.role)
+                    : try accessibility.findControl(appRef: app, label: label, role: target?.role)
                 _ = try await accessibility.activate(appRef: String(match.app.processIdentifier))
                 control = (match.frame, match.element)
             } else {
@@ -327,7 +332,7 @@ final class DemoRecorder: NSObject {
             } else if control != nil {
                 throw DemoRecorderError.message("demo.type needs an element target, or no target to use the focused field")
             }
-            _ = try await accessibility.type(text, target: nil)
+            _ = try await accessibility.type(text, target: nil, intervalMs: intervalMs)
         } else {
             guard let control else { throw DemoRecorderError.message("demo.click requires a target") }
             _ = try accessibility.press(control)
@@ -930,10 +935,14 @@ enum DemoRecorderTools {
                 "label": .object(["type": .string("string")]),
                 "role": .object(["type": .string("string")]),
                 "rect": .object(["type": .string("object")]),
+                "page": .object(["type": .string("boolean"), "description": .string("Find label inside web page content (needs app)")]),
             ])]),
-            "app": stringProp("App name or bundle ID to bring to the front"),
+            "app": stringProp("App name, bundle ID or pid to bring to the front"),
         ]
-        if text { properties["text"] = stringProp("Text to type") }
+        if text {
+            properties["text"] = stringProp("Text to type")
+            properties["interval_ms"] = .object(["type": .string("integer"), "description": .string("Delay between characters, 0-1000 ms")])
+        }
         return schema(properties, required: text ? ["text"] : ["target"])
     }
 
@@ -943,7 +952,14 @@ enum DemoRecorderTools {
         let target = try object["target"].map { try JSONDecoder().decode(DemoTarget.self, from: JSONEncoder().encode($0)) }
         let text = typing ? string("text") : nil
         if typing && text == nil { throw DemoRecorderError.message("demo.type requires text") }
-        return try await DemoRecorder.shared.performInput(text, target: target, app: string("app"))
+        var intervalMs = 0
+        switch object["interval_ms"] {
+        case .int(let value)?: intervalMs = value
+        case .double(let value)?: intervalMs = Int(value)
+        default: break
+        }
+        guard (0...1000).contains(intervalMs) else { throw DemoRecorderError.message("interval_ms must be 0-1000") }
+        return try await DemoRecorder.shared.performInput(text, target: target, app: string("app"), intervalMs: intervalMs)
     }
 
     private static func integerProp() -> JSONValue {

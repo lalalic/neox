@@ -25,6 +25,8 @@ struct DemoTarget: Codable, Equatable, Sendable {
     var path: String?
     var label: String?
     var role: String?
+    /// Look the label up inside web page content instead of native controls.
+    var page: Bool?
 
     enum CodingKeys: String, CodingKey {
         case rect
@@ -33,15 +35,17 @@ struct DemoTarget: Codable, Equatable, Sendable {
         case path
         case label
         case role
+        case page
     }
 
-    init(rect: CGRect? = nil, stateID: String? = nil, elementIndex: String? = nil, path: String? = nil, label: String? = nil, role: String? = nil) {
+    init(rect: CGRect? = nil, stateID: String? = nil, elementIndex: String? = nil, path: String? = nil, label: String? = nil, role: String? = nil, page: Bool? = nil) {
         self.rect = rect
         self.stateID = stateID
         self.elementIndex = elementIndex
         self.path = path
         self.label = label
         self.role = role
+        self.page = page
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +56,7 @@ struct DemoTarget: Codable, Equatable, Sendable {
         path = try values.decodeIfPresent(String.self, forKey: .path)
         label = try values.decodeIfPresent(String.self, forKey: .label)
         role = try values.decodeIfPresent(String.self, forKey: .role)
+        page = try values.decodeIfPresent(Bool.self, forKey: .page)
         guard rect != nil || !(elementIndex ?? "").isEmpty || !(path ?? "").isEmpty || !(label ?? "").isEmpty else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Target requires an element_index, rect, path, or label"))
         }

@@ -117,6 +117,25 @@ final class DemoRuntimeTests: XCTestCase {
     }
 
 
+    func testInnermostKeepsTheInnerCopyOfARepeatedTitle() {
+        let outer = CGRect(x: 0, y: 0, width: 100, height: 30)
+        let inner = CGRect(x: 10, y: 5, width: 60, height: 20)
+        let other = CGRect(x: 200, y: 0, width: 80, height: 30)
+        let kept = NeoYAccessibilityController.innermost([
+            (" group WebHelm - Collapsed", outer),
+            (" group WebHelm - Collapsed", inner),
+            ("Google", other),
+            ("Google", other),
+        ])
+        XCTAssertEqual(kept, [1, 2])
+    }
+
+    func testPageTargetDecodes() throws {
+        let target = try JSONDecoder().decode(DemoTarget.self, from: Data(#"{"label":"Search","role":"AXTextArea","page":true}"#.utf8))
+        XCTAssertEqual(target.page, true)
+        XCTAssertEqual(target.label, "Search")
+    }
+
     func testControlLookupPrefersExactTitleAndRejectsAmbiguity() throws {
         let tabs: [(title: String, role: String?)] = [("Issues", "AXRadioButton"), ("Issues - help", "AXRadioButton"), ("Issues", "AXButton")]
         XCTAssertEqual(try NeoYAccessibilityController.uniqueMatch(tabs, label: " issues ", role: "AXRadioButton"), 0)

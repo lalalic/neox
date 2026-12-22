@@ -186,21 +186,23 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         return Self.json(["action": "click", "frame": resolved.frame])
     }
 
-    func type(_ text: String, target: DemoTarget?) async throws -> String {
+    func type(_ text: String, target: DemoTarget?, intervalMs: Int = 0) async throws -> String {
         if let target {
             let resolved = try resolve(target)
             if let element = resolved.element {
                 _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             }
         }
-        text.forEach { character in
+        for (offset, character) in text.enumerated() {
+            if offset > 0, intervalMs > 0 { try await NeoYSleep.sleep(for: .milliseconds(intervalMs)) }
             if character == "\n" {
                 postKeyEvent(36, flags: [])
             } else {
                 postUnicode(character)
             }
+            // One timeline event per keystroke, stamped when it is sent.
+            await DemoRecorder.shared.recordDispatchedInput(kind: "type", frame: nil)
         }
-        await DemoRecorder.shared.recordDispatchedInput(kind: "type", frame: nil)
         return Self.json(["action": "type", "characters": text.count])
     }
 
@@ -590,9 +592,66 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
                 queue.append(contentsOf: Self.array(element, kAXChildrenAttribute) ?? [])
             }
         }
+        found = Self.innermost(found.map { ($0.title, $0.frame) }).map { found[$0] }
         let match = found[try Self.uniqueMatch(found.map { ($0.title, $0.role) }, label: label, role: role)]
         AXUIElementPerformAction(Self.element(match.element, kAXWindowAttribute) ?? match.element, kAXRaiseAction as CFString)
         return (match.app, match.frame, match.element)
+    }
+
+    /// Find one element inside web page content by its accessible name or
+    /// placeholder. Chrome builds its page tree only when asked, so this turns
+    /// it on and waits up to three seconds for a unique match.
+    @MainActor
+    func findPageControl(appRef: String, label: String, role: String?) async throws -> (app: NSRunningApplication, frame: CGRect, element: AXUIElement) {
+        let apps = runningApplications(appRef)
+        for app in apps {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+        var lastError: Error = DemoRecorderError.message("No page element matched '\(label)'")
+        for attempt in 0..<12 {
+            if attempt > 0 { try await NeoYSleep.sleep(for: .milliseconds(250)) }
+            var found: [(title: String, role: String?, app: NSRunningApplication, frame: CGRect, element: AXUIElement)] = []
+            for app in apps {
+                var queue = windows(of: app).map { ($0, false) }
+                var next = 0
+                while next < queue.count, next < 8_000 {
+                    let (element, inPage) = queue[next]
+                    next += 1
+                    let elementRole = Self.string(element, kAXRoleAttribute)
+                    let page = inPage || elementRole == "AXWebArea"
+                    if inPage, let rect = frame(for: element), rect.width > 0, rect.height > 0,
+                       let title = Self.displayTitle(element) ?? Self.string(element, "AXPlaceholderValue") {
+                        found.append((title, elementRole, app, rect, element))
+                    }
+                    queue.append(contentsOf: (Self.array(element, kAXChildrenAttribute) ?? []).map { ($0, page) })
+                }
+            }
+            found = Self.innermost(found.map { ($0.title, $0.frame) }).map { found[$0] }
+            do {
+                let match = found[try Self.uniqueMatch(found.map { ($0.title, $0.role) }, label: label, role: role)]
+                return (match.app, match.frame, match.element)
+            } catch {
+                lastError = error
+                if case DemoRecorderError.message(let text) = error, !text.hasPrefix("No ") { throw error }
+            }
+        }
+        throw lastError
+    }
+
+    /// Chrome repeats a control's title on a wrapper element. Among elements
+    /// with the same title where one frame holds another, keep the inner one.
+    static func innermost(_ candidates: [(title: String, frame: CGRect)]) -> [Int] {
+        candidates.indices.filter { index in
+            let me = candidates[index]
+            let key = me.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !candidates.indices.contains { other in
+                guard other != index else { return false }
+                let them = candidates[other]
+                guard them.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key,
+                      me.frame.contains(them.frame) else { return false }
+                return me.frame != them.frame || other < index
+            }
+        }
     }
 
     /// An exact title wins over a partial one; anything but one match fails.
