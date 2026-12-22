@@ -308,9 +308,12 @@ final class DemoRecorder: NSObject {
         let accessibility = NeoYAccessibilityController.shared
         var control: (frame: CGRect, element: AXUIElement?)?
         if let app {
-            let running = try await accessibility.activate(appRef: app)
             if let label = target?.label, target?.elementIndex == nil, target?.rect == nil {
-                control = try accessibility.findControl(in: running, label: label, role: target?.role)
+                let match = try accessibility.findControl(appRef: app, label: label, role: target?.role)
+                _ = try await accessibility.activate(appRef: String(match.app.processIdentifier))
+                control = (match.frame, match.element)
+            } else {
+                _ = try await accessibility.activate(appRef: app)
             }
         }
         if control == nil, let target { control = try accessibility.resolve(target) }

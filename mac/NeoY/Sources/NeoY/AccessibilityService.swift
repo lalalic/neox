@@ -554,8 +554,14 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         guard AXIsProcessTrusted() else {
             throw DemoRecorderError.message("Neo needs macOS Accessibility permission")
         }
-        guard let app = runningApplication(appRef) else {
+        let candidates = runningApplications(appRef)
+        guard let app = candidates.first else {
             throw DemoRecorderError.message("App not found: \(appRef)")
+        }
+        // Several instances may share a bundle ID; typing must not pick one by chance.
+        guard candidates.count == 1 || app.isActive else {
+            let pids = candidates.map { String($0.processIdentifier) }.joined(separator: ", ")
+            throw DemoRecorderError.message("Several instances of \(appRef) have windows; pass one pid as app: \(pids)")
         }
         app.activate(options: [.activateIgnoringOtherApps])
         for _ in 0..<20 {
@@ -567,22 +573,26 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
 
     /// Find one native control (tab, tab group, toolbar button) by its title.
     /// Web page content is skipped, so a page cannot impersonate a tab.
-    func findControl(in app: NSRunningApplication, label: String, role: String?) throws -> (frame: CGRect, element: AXUIElement?) {
-        var queue = [accessibilityRoot(for: app)]
-        var found: [(title: String, role: String?, frame: CGRect, element: AXUIElement)] = []
-        var next = 0
-        while next < queue.count, next < 2_000 {
-            let element = queue[next]
-            next += 1
-            let elementRole = Self.string(element, kAXRoleAttribute)
-            if elementRole == "AXWebArea" { continue }
-            if let title = Self.displayTitle(element), let rect = frame(for: element) {
-                found.append((title, elementRole, rect, element))
+    /// Searches every window of every matching instance; the match must be unique.
+    func findControl(appRef: String, label: String, role: String?) throws -> (app: NSRunningApplication, frame: CGRect, element: AXUIElement) {
+        var found: [(title: String, role: String?, app: NSRunningApplication, frame: CGRect, element: AXUIElement)] = []
+        for app in runningApplications(appRef) {
+            var queue = windows(of: app)
+            var next = 0
+            while next < queue.count, next < 2_000 {
+                let element = queue[next]
+                next += 1
+                let elementRole = Self.string(element, kAXRoleAttribute)
+                if elementRole == "AXWebArea" { continue }
+                if let title = Self.displayTitle(element), let rect = frame(for: element) {
+                    found.append((title, elementRole, app, rect, element))
+                }
+                queue.append(contentsOf: Self.array(element, kAXChildrenAttribute) ?? [])
             }
-            queue.append(contentsOf: Self.array(element, kAXChildrenAttribute) ?? [])
         }
-        let index = try Self.uniqueMatch(found.map { ($0.title, $0.role) }, label: label, role: role)
-        return (found[index].frame, found[index].element)
+        let match = found[try Self.uniqueMatch(found.map { ($0.title, $0.role) }, label: label, role: role)]
+        AXUIElementPerformAction(Self.element(match.element, kAXWindowAttribute) ?? match.element, kAXRaiseAction as CFString)
+        return (match.app, match.frame, match.element)
     }
 
     /// An exact title wins over a partial one; anything but one match fails.
@@ -602,10 +612,23 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
     }
 
     private func runningApplication(_ ref: String) -> NSRunningApplication? {
+        runningApplications(ref).first
+    }
+
+    /// Matches by name, bundle ID or pid. Instances with windows come first,
+    /// the active one leading; windowless (headless) ones are dropped if possible.
+    private func runningApplications(_ ref: String) -> [NSRunningApplication] {
         let lower = ref.lowercased()
-        return NSWorkspace.shared.runningApplications.first {
+        let matches = NSWorkspace.shared.runningApplications.filter {
             $0.bundleIdentifier?.lowercased() == lower || $0.localizedName?.lowercased() == lower
+                || String($0.processIdentifier) == lower
         }
+        let windowed = matches.filter { !windows(of: $0).isEmpty }.sorted { $0.isActive && !$1.isActive }
+        return windowed.isEmpty ? matches : windowed
+    }
+
+    private func windows(of app: NSRunningApplication) -> [AXUIElement] {
+        Self.array(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) ?? []
     }
 
     private func accessibilityRoot(for app: NSRunningApplication) -> AXUIElement {
