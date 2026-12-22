@@ -1,11 +1,66 @@
 import {createTracker,measurements} from './tracking.mjs';
-import {faceRenderer} from './avatar.mjs';
+import {faceRenderer,builtins,loadLocalAvatar,AvatarImportError} from './avatar.mjs';
 
 const $=id=>document.getElementById(id);
 const video=$('input'), frame=$('frame'), picture=$('picture'), backdrop=$('backdrop'), overlay=$('head');
 const status=$('status'), indicator=$('indicator'), fps=$('fps'), start=$('start'), stop=$('stop');
 const ctx=backdrop.getContext('2d',{alpha:false});
 let epoch=0,live=null,mode='idle';
+const chooser=$('avatar-select'),fileInput=$('avatar-file'),importBtn=$('import-avatar'),avatarMsg=$('avatar-message');
+const preview=$('avatar-preview'),pc=preview.getContext('2d');
+let chosen=builtins.pip,localModel=null,selectionEpoch=0;
+function explain(text,error=false){
+  avatarMsg.textContent=text;avatarMsg.hidden=!text;avatarMsg.dataset.error=String(error);
+}
+function renderThumbnail(model){
+  const scratch=document.createElement('canvas'),w=preview.width,h=preview.height;
+  const renderer=faceRenderer(scratch,model,{preview:true});
+  try{
+    const shape={x:.5,y:.55,height:.63,width:.57,blinkL:0,blinkR:0,smile:.2,jaw:0,
+      matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]};
+    if(!renderer.draw(shape,w,h,1))throw Error('模型无法预览');
+    const out=document.createElement('canvas');out.width=w;out.height=h;
+    out.getContext('2d').drawImage(scratch,0,0);return out;
+  }finally{renderer.dispose();}
+}
+function swap(model){
+  if(!pc)throw Error('无法预览 3D 模型');
+  const thumb=renderThumbnail(model);
+  live?.avatar?.setModel(model);
+  pc.clearRect(0,0,preview.width,preview.height);pc.drawImage(thumb,0,0);
+  chosen=model;chooser.value=chosen.key;
+  preview.setAttribute('aria-label',chosen.name+' · 3D 预览');
+}
+chooser.addEventListener('change',()=>{
+  ++selectionEpoch;
+  try{swap(chooser.value==='local'?localModel:builtins[chooser.value]);explain('');}
+  catch{chooser.value=chosen.key;explain('无法切换，已保留当前卡通头。',true);}
+});
+importBtn.addEventListener('click',()=>fileInput.click());
+fileInput.addEventListener('change',async()=>{
+  const file=fileInput.files?.[0];fileInput.value='';
+  if(!file)return;
+  const id=++selectionEpoch;
+  explain('正在检查本地模型…');let next=null;
+  try{
+    next=await loadLocalAvatar(file);
+    if(selectionEpoch!==id){next.dispose();return;}
+    swap(next);
+    localModel?.dispose();
+    localModel=next;
+    const option=$('local-avatar');
+    option.textContent=next.name;option.hidden=false;option.disabled=false;chooser.value=next.key;
+    explain('已导入 '+next.name+'。文件仅在此页面使用。');
+  }catch(error){
+    next?.dispose();
+    if(selectionEpoch===id){
+      chooser.value=chosen.key;
+      explain('没有替换当前卡通头。'+(error instanceof AvatarImportError?error.message:'模型无效或不受支持。'),true);
+    }
+  }
+});
+try{swap(chosen);}catch{explain('这个浏览器暂时无法预览 3D 模型。',true);}
+
 const set=(state,label)=>{
   if(mode!==state||status.textContent!==label){mode=state;status.textContent=label;indicator.dataset.state=state;}
   start.disabled=state!=='idle'&&state!=='error';
@@ -65,7 +120,7 @@ function cycle(s,now,metadata){
       const pose=s.avatar.draw(result,w,h,now);
       if(!pose){frame.dataset.show='false';s.avatar.clear();set('looking','请正对摄像头');}
       else {
-        frame.dataset.show='true';set('live','正在追踪');
+        frame.dataset.show='true';frame.dataset.avatar=pose.model;set('live','正在追踪');
         const ms=performance.now()-begin;
         if(!s.fpsStart)s.fpsStart=now;
         s.count++;s.cost.push(ms);
@@ -107,7 +162,7 @@ async function request(){
     if(epoch!==id){engine.close();return;}
     s.engine=engine;
     failure='浏览器无法渲染 3D，请尝试最新版 Chrome 或 Safari';
-    s.avatar=faceRenderer(overlay);
+    s.avatar=faceRenderer(overlay,chosen);
     video.srcObject=local;
     await video.play();
     if(epoch!==id)return;

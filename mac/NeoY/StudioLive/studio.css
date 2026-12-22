@@ -35,3 +35,17 @@ footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.4rem 
   .controls .primary { flex:1; }
   .stage { border-radius:13px; }
 }
+
+.avatars { display:grid; grid-template-columns:auto minmax(135px,1fr) auto; align-items:center; gap:.6rem .85rem; background:#211930; border:1px solid #544567; border-radius:13px; padding:.45rem .72rem; margin:0 0 .75rem; }
+#avatar-preview { width:64px;height:64px; border-radius:10px; background:#332546; }
+.avatar-picker { display:grid; gap:.25rem; color:#e3ceed; font-size:.82rem; }
+.avatar-picker select { width:min(100%,300px); padding:.46rem .45rem; min-height:40px; color:#f5efff; background:#312441; border:1px solid #77618d; border-radius:8px; font:inherit; font-size:.92rem; }
+.avatar-import { display:grid; gap:.35rem; justify-items:end; font-size:.79rem; }
+.avatar-import details { position:relative; color:#dec8e8; }
+.avatar-import summary { cursor:pointer; }
+.avatar-import details p { position:absolute; z-index:5; right:0; max-width:min(69vw,345px); width:24em; padding:.65rem; margin:.3rem 0; background:#302041; border:1px solid #725c87; border-radius:8px; box-shadow:0 8px 18px #09071194; }
+#avatar-message { grid-column:1/-1; font-size:.83rem; margin:0; }
+#avatar-message[data-error=true] { color:#ffd1cc; }
+@media(max-width:450px) { .avatars { gap:.45rem; grid-template-columns:auto minmax(0,1fr) auto; padding:.4rem; }
+  .avatar-import button { padding-inline:.45rem;font-size:.78rem;min-height:41px; }
+  #avatar-preview { width:49px;height:49px; } }

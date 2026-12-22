@@ -7,6 +7,42 @@ identity matching, payment, or recording. A large opaque 3D cartoon head
 covers the selected face when tracked. On lost tracking, the preview goes
 blank. It is not an anonymization product and does not mask bystanders.
 
+## Replaceable head
+
+Choose **眼镜小子** or **薄荷宇航员**, or import a local **GLB 2.0**. The
+thumbnail previews the current shape without requesting camera access. A
+successful switch replaces only the geometry and materials; the camera track,
+MediaPipe instance and pose smoothing are unchanged. The page keeps a single
+optional imported model for this open page only. Import, decode and preview
+are entirely local; refresh defaults to the first built-in.
+
+Prepare a **head-only** neutral pose facing **+Z**, **Y up**; in Blender export
+the object with Shape Keys enabled in binary GLTF (GLB). Use real POSITION
+morph targets whose names are supplied in `mesh.extras.targetNames`, such as
+`eyeBlinkLeft`, `eyeBlinkRight`, `jawOpen`, `mouthSmileLeft` and
+`mouthSmileRight`. Combined `blink` and `smile` are supported, as are common
+case/underscore variations, `blink_l/r`, `aa` and `happy`. Provide a real
+nonzero displacement for each expression. The card stops at an explicit
+error and leaves the previous model intact if the necessary rig is absent.
+
+The loader only accepts self-contained, uncompressed triangle geometry
+(12 MiB / 120k vertices maximum), opaque base-colour materials, optional
+embedded PNG/JPEG base-colour textures and UV0. It does not load URLs, external
+buffer or image files, sparse data, compression extensions, armature skins,
+or animation tracks. It does not reconstruct morphology in arbitrary
+unrigged GLBs. Resize texture images to no more than 2048 px per side. A mesh
+with gaps or transparency is not a privacy mask.
+
+The live avatar WebHelm fixture `qa-studio-live-avatars.mjs` exercises the two
+built-ins and a genuine generated GLB on one synthetic video track, and
+checks that invalid, external-data and unrigged imports cannot replace it.
+`make-studio-live-avatars.py OUTPUT/fixture-glbs` produces the local fixtures.
+Use the existing authenticated fixture as below, with the avatar test script
+and `.webm` camera clip. For a production smoke use the script argument
+`live` in place of the local port; that path uses an existing owner-signed-in
+leased WebHelm tab, not a generated sign-in code. The actual browser camera
+is replaced with the synthetic stream before clicking Start.
+
 ## Design and deployment
 
 Under [NeoY's architecture contract](../docs/design-principles.md), webcam
