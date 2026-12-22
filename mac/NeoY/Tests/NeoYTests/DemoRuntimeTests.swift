@@ -116,4 +116,13 @@ final class DemoRuntimeTests: XCTestCase {
         XCTAssertNoThrow(try JSONDecoder().decode(DemoTarget.self, from: Data(valid.utf8)))
     }
 
+
+    func testControlLookupPrefersExactTitleAndRejectsAmbiguity() throws {
+        let tabs: [(title: String, role: String?)] = [("Issues", "AXRadioButton"), ("Issues - help", "AXRadioButton"), ("Issues", "AXButton")]
+        XCTAssertEqual(try NeoYAccessibilityController.uniqueMatch(tabs, label: " issues ", role: "AXRadioButton"), 0)
+        XCTAssertEqual(try NeoYAccessibilityController.uniqueMatch(tabs, label: "help", role: nil), 1)
+        XCTAssertThrowsError(try NeoYAccessibilityController.uniqueMatch(tabs, label: "Issues", role: nil))
+        XCTAssertThrowsError(try NeoYAccessibilityController.uniqueMatch(tabs, label: "missing", role: nil))
+        XCTAssertThrowsError(try NeoYAccessibilityController.uniqueMatch(tabs, label: "  ", role: nil))
+    }
 }

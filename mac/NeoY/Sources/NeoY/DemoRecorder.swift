@@ -34,6 +34,8 @@ final class DemoRecorder: NSObject {
         inputEventMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .keyDown]
         ) { [weak self] event in
+            // Input posted by Neo itself is recorded at dispatch with its target.
+            if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
             let observedAt = Date()
             let kind = event.type == .keyDown ? "type" : "click"
             Task { @MainActor [weak self] in
@@ -290,6 +292,43 @@ final class DemoRecorder: NSObject {
             break
         }
         try timeline.record(primitive, target: resolvedTarget, text: text, durationMS: overlayDuration)
+        return statusJSON()
+    }
+
+    func recordDispatchedInput(kind: String, frame: CGRect?) {
+        guard state == "recording" else { return }
+        _ = try? timeline.recordObservedInput(kind: kind, at: Date(), target: frame.map { DemoTarget(rect: $0) })
+    }
+
+    /// demo.click / demo.type: show the cursor cue, then send real native input.
+    func performInput(_ text: String?, target: DemoTarget?, app: String?) async throws -> String {
+        guard state == "recording", !timeline.isPaused else {
+            throw DemoRecorderError.message("demo input needs an active, unpaused recording")
+        }
+        let accessibility = NeoYAccessibilityController.shared
+        var control: (frame: CGRect, element: AXUIElement?)?
+        if let app {
+            let running = try await accessibility.activate(appRef: app)
+            if let label = target?.label, target?.elementIndex == nil, target?.rect == nil {
+                control = try accessibility.findControl(in: running, label: label, role: target?.role)
+            }
+        }
+        if control == nil, let target { control = try accessibility.resolve(target) }
+        if let control {
+            _ = try await perform(.cursor, target: DemoTarget(rect: control.frame))
+            try await NeoYSleep.sleep(for: .milliseconds(400))
+        }
+        if let text {
+            if let element = control?.element {
+                _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            } else if control != nil {
+                throw DemoRecorderError.message("demo.type needs an element target, or no target to use the focused field")
+            }
+            _ = try await accessibility.type(text, target: nil)
+        } else {
+            guard let control else { throw DemoRecorderError.message("demo.click requires a target") }
+            _ = try accessibility.press(control)
+        }
         return statusJSON()
     }
 
@@ -775,6 +814,12 @@ enum DemoRecorderTools {
             ToolDefinition(name: "demo.cursor", description: "Show a 1.2-second virtual yellow focus cursor at a measured target without moving the physical pointer or changing input focus. Separate-layer recordings preserve its frame/time as metadata.", parameters: targetSchema()) { args in
                 try await DemoRecorderTools.run(.cursor, args: args)
             },
+            ToolDefinition(name: "demo.click", description: "Click a control and add it to the timeline. With app and target.label, finds a native tab, tab group or toolbar control by title.", parameters: inputSchema(text: false)) { args in
+                try await DemoRecorderTools.input(args, typing: false)
+            },
+            ToolDefinition(name: "demo.type", description: "Type into the focused field, or an element target, and add it to the timeline. The text is not stored.", parameters: inputSchema(text: true)) { args in
+                try await DemoRecorderTools.input(args, typing: true)
+            },
             ToolDefinition(name: "demo.highlight", description: "Briefly emphasize a target.", parameters: targetSchema(text: true)) { args in
                 try await DemoRecorderTools.run(.highlight, args: args)
             },
@@ -872,6 +917,30 @@ enum DemoRecorderTools {
         var value: [String: JSONValue] = ["type": .string("object"), "properties": .object(properties)]
         if !required.isEmpty { value["required"] = .array(required.map(JSONValue.string)) }
         return .object(value)
+    }
+
+    private static func inputSchema(text: Bool) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "target": .object(["type": .string("object"), "properties": .object([
+                "state_id": .object(["type": .string("string")]),
+                "element_index": .object(["type": .string("string")]),
+                "label": .object(["type": .string("string")]),
+                "role": .object(["type": .string("string")]),
+                "rect": .object(["type": .string("object")]),
+            ])]),
+            "app": stringProp("App name or bundle ID to bring to the front"),
+        ]
+        if text { properties["text"] = stringProp("Text to type") }
+        return schema(properties, required: text ? ["text"] : ["target"])
+    }
+
+    private static func input(_ args: JSONValue, typing: Bool) async throws -> String {
+        guard case .object(let object) = args else { throw DemoRecorderError.message("Invalid arguments") }
+        let string: (String) -> String? = { key in object[key].flatMap { if case .string(let value) = $0 { value } else { nil } } }
+        let target = try object["target"].map { try JSONDecoder().decode(DemoTarget.self, from: JSONEncoder().encode($0)) }
+        let text = typing ? string("text") : nil
+        if typing && text == nil { throw DemoRecorderError.message("demo.type requires text") }
+        return try await DemoRecorder.shared.performInput(text, target: target, app: string("app"))
     }
 
     private static func integerProp() -> JSONValue {

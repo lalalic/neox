@@ -169,7 +169,11 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
 
     @MainActor
     func click(_ target: DemoTarget) async throws -> String {
-        let resolved = try resolve(target)
+        try press(try resolve(target))
+    }
+
+    @MainActor
+    func press(_ resolved: (frame: CGRect, element: AXUIElement?)) throws -> String {
         if let element = resolved.element, canPerformPress(element) {
             let error = AXUIElementPerformAction(element, kAXPressAction as CFString)
             guard error == .success else { throw accessibilityError(error) }
@@ -178,6 +182,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             postMouseEvent(.leftMouseDown, at: point)
             postMouseEvent(.leftMouseUp, at: point)
         }
+        DemoRecorder.shared.recordDispatchedInput(kind: "click", frame: resolved.frame)
         return Self.json(["action": "click", "frame": resolved.frame])
     }
 
@@ -195,6 +200,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
                 postUnicode(character)
             }
         }
+        await DemoRecorder.shared.recordDispatchedInput(kind: "type", frame: nil)
         return Self.json(["action": "type", "characters": text.count])
     }
 
@@ -228,6 +234,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             postMouseEvent(.mouseMoved, at: CGPoint(x: frame.midX, y: frame.midY))
         }
         postKeyEvent(keyCode, flags: flags)
+        await DemoRecorder.shared.recordDispatchedInput(kind: "type", frame: nil)
         return Self.json(["action": "key", "key": name])
     }
 
@@ -255,6 +262,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
         }
         postMouseEvent(.leftMouseUp, at: endPoint)
+        await DemoRecorder.shared.recordDispatchedInput(kind: "click", frame: end)
         return Self.json(["action": "drag", "from": start, "to": end])
     }
 
@@ -342,7 +350,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             let hash = CFHash(element)
             guard visited.insert(hash).inserted else { return }
             let role = Self.string(element, kAXRoleAttribute)
-            let title = Self.string(element, kAXTitleAttribute)
+            let title = Self.displayTitle(element)
             let subrole = Self.string(element, kAXSubroleAttribute)
             let value = subrole == (kAXSecureTextFieldSubrole as String) ? nil : Self.string(element, kAXValueAttribute)
             let rect = frame(for: element)
@@ -532,6 +540,65 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         let error = AXUIElementPerformAction(element, name as CFString)
         guard error == .success else { throw accessibilityError(error) }
         return Self.json(["action": "secondary_action", "element_index": elementIndex, "name": name])
+    }
+
+    // Chrome names tabs and tab groups through AXDescription when AXTitle is empty.
+    private static func displayTitle(_ element: AXUIElement) -> String? {
+        if let title = string(element, kAXTitleAttribute), !title.isEmpty { return title }
+        return string(element, kAXDescriptionAttribute)
+    }
+
+    /// Bring an app forward so that typed text and pointer events reach it.
+    @MainActor
+    func activate(appRef: String) async throws -> NSRunningApplication {
+        guard AXIsProcessTrusted() else {
+            throw DemoRecorderError.message("Neo needs macOS Accessibility permission")
+        }
+        guard let app = runningApplication(appRef) else {
+            throw DemoRecorderError.message("App not found: \(appRef)")
+        }
+        app.activate(options: [.activateIgnoringOtherApps])
+        for _ in 0..<20 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { return app }
+            try await NeoYSleep.sleep(for: .milliseconds(100))
+        }
+        throw DemoRecorderError.message("App did not come to the front: \(appRef)")
+    }
+
+    /// Find one native control (tab, tab group, toolbar button) by its title.
+    /// Web page content is skipped, so a page cannot impersonate a tab.
+    func findControl(in app: NSRunningApplication, label: String, role: String?) throws -> (frame: CGRect, element: AXUIElement?) {
+        var queue = [accessibilityRoot(for: app)]
+        var found: [(title: String, role: String?, frame: CGRect, element: AXUIElement)] = []
+        var next = 0
+        while next < queue.count, next < 2_000 {
+            let element = queue[next]
+            next += 1
+            let elementRole = Self.string(element, kAXRoleAttribute)
+            if elementRole == "AXWebArea" { continue }
+            if let title = Self.displayTitle(element), let rect = frame(for: element) {
+                found.append((title, elementRole, rect, element))
+            }
+            queue.append(contentsOf: Self.array(element, kAXChildrenAttribute) ?? [])
+        }
+        let index = try Self.uniqueMatch(found.map { ($0.title, $0.role) }, label: label, role: role)
+        return (found[index].frame, found[index].element)
+    }
+
+    /// An exact title wins over a partial one; anything but one match fails.
+    static func uniqueMatch(_ candidates: [(title: String, role: String?)], label: String, role: String?) throws -> Int {
+        let wanted = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !wanted.isEmpty else { throw DemoRecorderError.message("A non-empty label is required") }
+        let titles = candidates.enumerated().filter { role == nil || $0.element.role?.caseInsensitiveCompare(role!) == .orderedSame }
+            .map { (index: $0.offset, title: $0.element.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        var matches = titles.filter { $0.title == wanted }
+        if matches.isEmpty { matches = titles.filter { $0.title.contains(wanted) } }
+        guard matches.count == 1 else {
+            throw DemoRecorderError.message(matches.isEmpty
+                ? "No control matched '\(label)'"
+                : "\(matches.count) controls matched '\(label)'; add a role or a longer title")
+        }
+        return matches[0].index
     }
 
     private func runningApplication(_ ref: String) -> NSRunningApplication? {

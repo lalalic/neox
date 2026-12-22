@@ -160,7 +160,7 @@ final class DemoTimeline {
         return append(primitive, target: target, text: text, durationMS: durationMS, status: status)
     }
 
-    func recordObservedInput(kind: String, at: Date) throws -> DemoEvent {
+    func recordObservedInput(kind: String, at: Date, target: DemoTarget? = nil) throws -> DemoEvent {
         guard ["click", "type"].contains(kind) else {
             throw DemoRecorderError.message("Observed input must be click/type")
         }
@@ -169,7 +169,7 @@ final class DemoTimeline {
         }
         // A passive NSEvent listener supplies this timestamp. It never issues
         // key/mouse events and never receives/stores typed characters.
-        return append(.operation, status: "native_input_observed",
+        return append(.operation, target: target, status: "native_input_observed",
                       operation: kind, observedAt: at)
     }
 
