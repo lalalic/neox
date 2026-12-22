@@ -11,6 +11,7 @@ enum NeoReactScreen: String {
     case chat = "NeoChat"
     case review = "NeoReview"
     case connector = "NeoConnector"
+    case practice = "NeoPractice"
 }
 
 /// One runtime, one update controller, no replacement of the SwiftUI window.

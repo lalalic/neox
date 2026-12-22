@@ -11,7 +11,10 @@ import {ConnectorScreen} from './connector/ConnectorScreen';
 import {type ConnectorScreenProps} from './connector/model';
 import {usePersonalCode} from './connector/usePersonalCode';
 import type {RESTTransport} from './services/pairedREST';
-import {chatIntent,reviewIntent,connectorIntent} from './services/nativeIntents';
+import {chatIntent,reviewIntent,connectorIntent,practiceIntent} from './services/nativeIntents';
+import {PracticeScreen,type RecordingPhase} from './practice/PracticeScreen';
+import {parseHistory,parseMeasurement} from './practice/analysis';
+import {cleanPoints} from './practice/plan';
 
 type NativePayload = Record<string,string|number|boolean|null>;
 type NativeProps = Record<string,unknown>;
@@ -25,7 +28,7 @@ function rows(value:unknown): Record<string,unknown>[] {
 // The only native entry point is a narrow Obj-C module with per-tab session
 // validation. JS never receives Keychain tokens, file paths, or direct gateway
 // capabilities. Missing module => no fake success.
-function dispatch(session:unknown, area:'chat'|'review'|'connector', action:string, payload:NativePayload={}) {
+function dispatch(session:unknown, area:'chat'|'review'|'connector'|'practice', action:string, payload:NativePayload={}) {
   if (typeof session !== 'string'||!/^[0-9a-f-]{36}$/i.test(session))return;
   NativeModules.NeoMobileBridge?.dispatch?.(session,area,action,payload);
 }
@@ -201,4 +204,22 @@ export function ReactConnectorRoot(props:NativeProps) {
       title:str(tour.title),currentIndex:typeof tour.currentIndex==='number'?tour.currentIndex:0,
       shotCount:typeof tour.shotCount==='number'?tour.shotCount:0,
     }} onAction={onAction}/>;
+}
+
+export function ReactPracticeRoot(props:NativeProps) {
+  const obj=(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
+  const coach=obj(props.coach), rec=obj(props.recording), ai=obj(props.aiFeedback);
+  const phase=str(rec.phase,'idle');
+  return <PracticeScreen
+    coach={{available:coach.available===true,generating:coach.generating===true,topic:str(coach.topic),
+      script:str(coach.script).slice(0,4000),points:cleanPoints(coach.points),error:str(coach.error)}}
+    speaking={props.speaking===true}
+    recording={{phase:(['idle','recording','analyzing','done','error'].includes(phase)?phase:'idle') as RecordingPhase,error:str(rec.error)}}
+    measurement={parseMeasurement(props.measurement)}
+    aiFeedback={{available:ai.available===true,generating:ai.generating===true,attemptId:str(ai.attemptId),text:str(ai.text).slice(0,4000)}}
+    history={parseHistory(props.history)}
+    onAction={(action,payload={})=>{
+      const intent=practiceIntent(action,payload);
+      if(intent)dispatch(props.session,'practice',intent.action,intent.payload);
+    }}/>;
 }

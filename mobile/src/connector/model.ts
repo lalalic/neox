@@ -30,6 +30,7 @@ export type ConnectorAction =
   | 'openRemoteSetup'
   | 'createVlog'
   | 'getPersonalSignInCode'
+  | 'openPractice'
   | 'reauthorizePersonalCode'
   | 'clearTemp'
   | 'captureTourStart'
@@ -79,6 +80,7 @@ export function isConnectorActionAllowed(
       return props.preferredMaster !== null && !!props.preferredMaster.name &&
         payload?.masterName === props.preferredMaster.name;
     case 'createVlog':
+    case 'openPractice':
       return true;
     case 'getPersonalSignInCode':
       return props.personalSignInCode?.available === true && !props.personalSignInCode.busy;
