@@ -82,6 +82,9 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
     private let cacheLock = NSLock()
     private var elementsByPath: [String: AXUIElement] = [:]
     private var computerElementsByIndex: [String: AXUIElement] = [:]
+    /// Bounds at snapshot time. Chrome page elements stop reporting a frame
+    /// once its page tree is turned off again, so clicks fall back to these.
+    private var computerBoundsByIndex: [String: CGRect] = [:]
     private var currentComputerStateID: String?
     private var lastSnapshot: AccessibilityNodeSnapshot?
 
@@ -139,7 +142,8 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             guard let element = cachedComputerElement(index: elementIndex, stateID: target.stateID) else {
                 throw DemoRecorderError.message("Computer state is stale or element_index \(elementIndex) is unavailable; call computer.get_app_state again")
             }
-            guard let frame = frame(for: element) else {
+            let snapshotFrame = cacheLock.withLock { computerBoundsByIndex[elementIndex] }
+            guard let frame = frame(for: element) ?? snapshotFrame else {
                 throw DemoRecorderError.message("Computer element \(elementIndex) has no usable frame")
             }
             return (frame, element)
@@ -359,6 +363,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         var next = 0
         cacheLock.withLock {
             computerElementsByIndex.removeAll()
+            computerBoundsByIndex.removeAll()
             currentComputerStateID = stateID
         }
 
@@ -374,7 +379,10 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             let id = String(next)
             next += 1
             if let focusedHash, focusedHash == hash { focusedElementIndex = id }
-            cacheLock.withLock { computerElementsByIndex[id] = element }
+            cacheLock.withLock {
+                computerElementsByIndex[id] = element
+                computerBoundsByIndex[id] = rect
+            }
             var actions: CFArray?
             let actionNames: [String]
             if AXUIElementCopyActionNames(element, &actions) == .success, let names = actions as? [String] {
