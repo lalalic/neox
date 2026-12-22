@@ -383,6 +383,47 @@ final class NeoPersonalBrowserTests: XCTestCase {
     }
 
     @MainActor
+    func testDotsComposerWithAuthenticatedChrome() async throws {
+        let env = ProcessInfo.processInfo.environment
+        func setting(_ key: String) -> String? { env[key] ?? env["TEST_RUNNER_" + key] }
+        guard let qa = setting("NEO_DOTS_COMPOSER_QA"),
+              let executable = setting("NEO_DOTS_RUST_NATIVE"),
+              let importer = setting("NEO_DOTS_RUST_STORE") else {
+            throw XCTSkip("Optional signed Dots composer fixture")
+        }
+        let (root, otp) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
+        try mint("012345", now: clock.t, at: otp)
+        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[]}"#, at: root.appendingPathComponent("policy.json"))
+        let port = UInt16.random(in: 30000...49000)
+        let bridge = root.appendingPathComponent("dots-upstream.key")
+        try store(String(repeating: "e", count: 64), at: bridge)
+        let server = MCPServer(name: "Dots test", version: "1", port: port,
+                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true)
+        try server.start()
+        defer { server.stop() }
+        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds:20_000_000) }
+        XCTAssertTrue(server.isRunning)
+        let (status, report) = try await Task.detached {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+            p.arguments = [qa, String(port), bridge.path]
+            p.environment = env.merging(["NEO_DOTS_RUST_NATIVE": executable, "NEO_DOTS_RUST_STORE": importer],
+                                        uniquingKeysWith: { _, added in added })
+            p.standardOutput = out
+            p.standardError = out
+            try p.run()
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            return (p.terminationStatus, text)
+        }.value
+        XCTAssertEqual(status, 0, report)
+        XCTAssertTrue(report.contains("PASS: native signed Dots composer"), report)
+        print(report)
+    }
+
+    @MainActor
     func testSpriteStudioWithAuthenticatedChrome() async throws {
         let env = ProcessInfo.processInfo.environment
         func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }

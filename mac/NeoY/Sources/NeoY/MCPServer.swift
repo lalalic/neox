@@ -898,7 +898,7 @@ public final class MCPServer {
             } else {
                 let routes = ["/dots/api/state":"GET", "/dots/api/answer":"POST", "/dots/api/steer":"POST",
                              "/dots/api/delete-steer":"POST", "/dots/api/delete-archive":"POST",
-                             "/dots/api/close":"POST", "/dots/api/mode":"POST", "/dots/api/logout":"POST"]
+                             "/dots/api/close":"POST", "/dots/api/mode":"POST", "/dots/api/prompt":"POST", "/dots/api/logout":"POST"]
                 guard let expected = routes[path], headers["origin"] == "null" else {
                     sendHTTP(connection: connection, status: 403, body: nil, extraHeaders: noStore)
                     return
