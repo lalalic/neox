@@ -22,7 +22,7 @@
         <p>转头、眨眼或者笑一下，3D 角色会跟着你动。</p>
       </div>
       <div class="controls">
-        <button type="button" id="start" class="primary">开启摄像头</button>
+        <button type="button" id="start" class="primary" disabled>开启摄像头</button>
         <button type="button" id="stop" class="secondary" disabled>停止</button>
       </div>
     </div>
@@ -30,14 +30,14 @@
       <canvas id="avatar-preview" width="104" height="104" aria-label="卡通头预览"></canvas>
       <div class="avatar-picker">
         <label for="avatar-select">卡通头</label>
-        <select id="avatar-select">
+        <select id="avatar-select" disabled>
           <option value="pip">眼镜小子</option>
           <option value="orbit">薄荷宇航员</option>
           <option id="local-avatar" value="local" hidden disabled></option>
         </select>
       </div>
       <div class="avatar-import">
-        <button class="secondary" id="import-avatar" type="button" aria-describedby="avatar-help">导入本地 GLB</button>
+        <button class="secondary" id="import-avatar" type="button" disabled aria-describedby="avatar-help">导入本地 GLB</button>
         <input id="avatar-file" type="file" accept=".glb,model/gltf-binary" hidden>
         <details>
           <summary>模型格式</summary>

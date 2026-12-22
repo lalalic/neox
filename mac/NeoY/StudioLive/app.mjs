@@ -177,3 +177,6 @@ stop.addEventListener('click',()=>halt());
 window.addEventListener('pagehide',()=>halt());
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&live)halt();});
 overlay.addEventListener('webglcontextlost',event=>{event.preventDefault();if(live)halt('error','3D 渲染已暂停，请重试');});
+chooser.disabled=false;
+importBtn.disabled=false;
+set('idle','摄像头已关闭');

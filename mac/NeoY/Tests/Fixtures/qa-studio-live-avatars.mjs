@@ -99,7 +99,8 @@ try{
     return isSecureContext;
   })()`;
   assert.equal(await evaluate(`
-    await set_focus_emulation(true);await wait_for_element('#avatar-select');
+    await set_focus_emulation(true);await wait_for_element('#avatar-select:not([disabled])');
+    await wait_for_element('#start:not([disabled])');
     return await js(${JSON.stringify(instrument)});
   `),true);
   const initial=await evaluate(`await click('#start');${next};return await after('pip',18);`);
