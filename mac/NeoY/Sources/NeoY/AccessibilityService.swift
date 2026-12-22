@@ -325,7 +325,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         return Self.json(["apps": apps])
     }
 
-    func snapshot(appRef: String) async throws -> ComputerAppSnapshot {
+    func snapshot(appRef: String, page: Bool = false) async throws -> ComputerAppSnapshot {
         guard AXIsProcessTrusted() else {
             throw DemoRecorderError.message("Neo needs macOS Accessibility permission")
         }
@@ -334,6 +334,21 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         }
         let stateID = UUID().uuidString
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        // page: include web page content. Chrome builds that tree only for an
+        // assistive client, so turn it on, wait for a web area, read deeper,
+        // and turn it back off.
+        if page {
+            AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            for _ in 0..<20 where !Self.hasWebArea(accessibilityRoot(for: app)) {
+                try await NeoYSleep.sleep(for: .milliseconds(250))
+            }
+        }
+        defer {
+            if page { AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
+        }
+        let maxNodes = page ? 3_000 : 500
+        let maxDepth = page ? 48 : 14
         let root = accessibilityRoot(for: app)
         let focusedElement = Self.element(appElement, kAXFocusedUIElementAttribute)
         let focusedHash = focusedElement.map(CFHash)
@@ -348,7 +363,7 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         }
 
         func walk(_ element: AXUIElement, depth: Int) {
-            guard next < 500, depth <= 14 else { return }
+            guard next < maxNodes, depth <= maxDepth else { return }
             let hash = CFHash(element)
             guard visited.insert(hash).inserted else { return }
             let role = Self.string(element, kAXRoleAttribute)
@@ -382,11 +397,11 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
             lines.append("\(String(repeating: "\t", count: depth))\(id) \(role ?? "element") \(label)")
             for child in (Self.array(element, kAXChildrenAttribute) ?? []).prefix(160) {
                 walk(child, depth: depth + 1)
-                if next >= 500 { break }
+                if next >= maxNodes { break }
             }
         }
         walk(root, depth: 0)
-        if focusedElementIndex == nil, let focusedElement, next < 500 {
+        if focusedElementIndex == nil, let focusedElement, next < maxNodes {
             let id = String(next)
             next += 1
             let role = Self.string(focusedElement, kAXRoleAttribute)
@@ -436,8 +451,19 @@ final class NeoYAccessibilityController: NeoYAccessibilityService, @unchecked Se
         )
     }
 
-    func getAppState(_ appRef: String) async throws -> String {
-        let snapshot = try await snapshot(appRef: appRef)
+    static func hasWebArea(_ root: AXUIElement) -> Bool {
+        var queue = [root]
+        var next = 0
+        while next < queue.count, next < 3_000 {
+            if string(queue[next], kAXRoleAttribute) == "AXWebArea" { return true }
+            queue.append(contentsOf: array(queue[next], kAXChildrenAttribute) ?? [])
+            next += 1
+        }
+        return false
+    }
+
+    func getAppState(_ appRef: String, page: Bool = false) async throws -> String {
+        let snapshot = try await snapshot(appRef: appRef, page: page)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let snapshotObject = try JSONSerialization.jsonObject(with: encoder.encode(snapshot)) as! [String: Any]
@@ -821,10 +847,13 @@ enum AccessibilityTools {
             ToolDefinition(name: "computer.list_apps", description: "List running macOS apps.", parameters: schema([:] )) { _ in
                 NeoYAccessibilityController.shared.listApps()
             },
-            ToolDefinition(name: "computer.get_app_state", description: "Get app screenshot, accessibility state, element indexes, and element bounds.", parameters: schema([
+            ToolDefinition(name: "computer.get_app_state", description: "Get app screenshot, accessibility state, element indexes, and element bounds. page: true also reads web page content (up to 3000 elements).", parameters: schema([
                 "app": string("App name or bundle identifier"),
+                "page": .object(["type": .string("boolean"), "description": .string("Include web page content (Chrome builds it on request)")]),
             ], required: ["app"])) { args in
-                try await NeoYAccessibilityController.shared.getAppState(try requiredString(args, "app"))
+                var page = false
+                if case .object(let object) = args, case .bool(let value)? = object["page"] { page = value }
+                return try await NeoYAccessibilityController.shared.getAppState(try requiredString(args, "app"), page: page)
             },
             ToolDefinition(name: "computer.select_text", description: "Select text or place cursor in a cached text element from computer.get_app_state.", parameters: schema([
                 "app": string("App name or bundle identifier"),
