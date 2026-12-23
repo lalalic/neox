@@ -16,7 +16,14 @@ MediaPipe instance and pose smoothing are unchanged. The page keeps a single
 optional imported model for this open page only. Import, decode and preview
 are entirely local; refresh defaults to the first built-in.
 
-Prepare a **head-only** neutral pose facing **+Z**, **Y up**; in Blender export
+A whole `neo-live3d` character works too: its head, eyelids, lips and mouth are
+taken from the model with their real proportions, and the body is left out.
+It is sized from its own chin and crown, so hair and ears stay covered.
+Sprite Studio's **用到实时镜头** stores that character in same-origin IndexedDB, so
+it is offered here as **我的角色** after a refresh until **移除我的角色**.
+Ordinary imports still last for this open page only.
+
+For other models, prepare a **head-only** neutral pose facing **+Z**, **Y up**; in Blender export
 the object with Shape Keys enabled in binary GLTF (GLB). Use real POSITION
 morph targets whose names are supplied in `mesh.extras.targetNames`, such as
 `eyeBlinkLeft`, `eyeBlinkRight`, `jawOpen`, `mouthSmileLeft` and
@@ -28,8 +35,8 @@ error and leaves the previous model intact if the necessary rig is absent.
 The loader only accepts self-contained, uncompressed triangle geometry
 (12 MiB / 120k vertices maximum), opaque base-colour materials, optional
 embedded PNG/JPEG base-colour textures and UV0. It does not load URLs, external
-buffer or image files, sparse data, compression extensions, armature skins,
-or animation tracks. It does not reconstruct morphology in arbitrary
+buffer or image files, sparse data or compression extensions, and it ignores
+armatures and animation tracks except for `neo-live3d` characters. It does not reconstruct morphology in arbitrary
 unrigged GLBs. Resize texture images to no more than 2048 px per side. A mesh
 with gaps or transparency is not a privacy mask.
 

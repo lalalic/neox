@@ -4,7 +4,10 @@ Launch separately from Neo.app. The native gateway supplies only reverified
 PNG bytes of the owner-approved Step 2 concept. This broker sends that one PNG
 to Hyper3D Rodin (Gen-2.5 image-to-3D), downloads the textured GLB, and
 repacks it into a compact sprite asset: the original geometry plus a single
-base-colour JPEG texture. No browser session, path input or desktop mutation.
+base-colour JPEG texture. With ``--live3d`` it then runs the local neo-live3d
+engine, so the delivered GLB also has a skeleton, expressions and named clips.
+If that step fails the static model is still delivered and marked as such.
+No browser session, path input or desktop mutation.
 
 The Rodin API key is read per job from ``<root>/rodin.key`` (owner-only, 0600),
 never from the browser or the gateway.
@@ -23,6 +26,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 from threading import Event, Lock
 import time
@@ -52,13 +56,15 @@ RODIN_FIELDS = (
     ("mesh_mode", "Raw"),
     ("quality_override", "40000"),
     ("prompt", "One cute chibi character, full body, exactly as in the image: big head, short body, "
-               "standing upright facing forward with arms slightly away from the body and legs "
-               "slightly apart. Keep the exact face, colors, outfit and hairstyle; clean smooth "
+               "standing upright facing forward in a relaxed A-pose, both arms held clearly away from "
+               "the torso with open gaps under the armpits, legs slightly apart with a clear gap. "
+               "Closed mouth. Keep the exact face, colors, outfit and hairstyle; clean smooth "
                "surfaces; no base, pedestal, ground or props."),
 )
 FILE_HOST = re.compile(r"(?:[a-z0-9-]+\.)*hyper3d\.com\Z")
 TEXTURE_EDGE = 1024
 POLL_SECONDS = 4
+LIVE3D_SECONDS = 240
 
 
 def private_dir(root):
@@ -301,6 +307,39 @@ def repack(data, scratch):
     return glb, vertices, triangles
 
 
+# ---------------------------------------------------------------- living character
+
+def animate(engine, glb, scratch, stop):
+    """Static sprite GLB -> (living GLB, vertices, triangles, notes)."""
+    source, out = Path(scratch) / "static.glb", Path(scratch) / "living"
+    source.write_bytes(glb)
+    with open(Path(scratch) / "live3d.json", "w+b") as reply:
+        job = subprocess.Popen([sys.executable, "-B", str(engine), "build", str(source), "--out", str(out),
+                                "--no-preview"], stdin=subprocess.DEVNULL, stdout=reply, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+        end = time.monotonic() + LIVE3D_SECONDS
+        try:
+            while job.poll() is None:
+                if stop.wait(0.25) or time.monotonic() > end:
+                    raise Unavailable("animation stopped")
+        finally:
+            if job.poll() is None:      # Blender runs below the engine process
+                os.killpg(job.pid, signal.SIGKILL)
+                job.wait()
+        reply.seek(0)
+        answer = json.loads(reply.read(64 * 1024))
+    if job.returncode or answer.get("ok") is not True:
+        raise Unavailable("animation failed: " + str(answer.get("error"))[:120])
+    living = (out / "avatar.glb").read_bytes()
+    doc, _ = read_glb(living)
+    parts = [p for m in doc["meshes"] for p in m["primitives"]]
+    vertices = sum(doc["accessors"][p["attributes"]["POSITION"]]["count"] for p in parts)
+    triangles = sum(doc["accessors"][p["indices"]]["count"] for p in parts) // 3
+    if len(living) > MAX_MESH or len(doc["meshes"]) != 1 or not 0 < vertices <= 400_000 or not 0 < triangles <= 600_000:
+        raise Unavailable("living model outside sprite budget")
+    return living, vertices, triangles, [str(n)[:120] for n in answer.get("notes", [])][:4]
+
+
 # ---------------------------------------------------------------- jobs
 
 @dataclass
@@ -316,12 +355,15 @@ class Job:
     vertices: int = 0
     triangles: int = 0
     seconds: float | None = None
+    living: bool = False
+    notes: tuple = ()
     stop: Event | None = None
 
 
 class Fits:
-    def __init__(self, root, job_seconds=MAX_JOB_SECONDS):
+    def __init__(self, root, job_seconds=MAX_JOB_SECONDS, live3d=None):
         self.root = root
+        self.live3d = live3d
         self.job_seconds = job_seconds
         self.jobs = {}
         self.guard = Lock()
@@ -356,6 +398,7 @@ class Fits:
 
     def run(self, j, image):
         state, result, sha, counts = "failed", None, None, (0, 0)
+        living, notes = False, ()
         begin = time.monotonic()
         try:
             key = rodin_key(self.root)
@@ -381,6 +424,15 @@ class Fits:
             private_dir(cache)
             with tempfile.TemporaryDirectory(dir=cache) as scratch:
                 glb, v, t = repack(source, scratch)
+                if self.live3d and not j.stop.is_set():
+                    self._stage(j, "animating")
+                    try:
+                        glb, v, t, notes = animate(self.live3d, glb, scratch, j.stop)
+                        living = True
+                    except (Unavailable, OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                        print(f"living step skipped: {type(e).__name__}: {str(e)[:160]}", flush=True)
+                if j.stop.is_set():
+                    return
             state, result, sha, counts = "ready", glb, hashlib.sha256(glb).hexdigest(), (v, t)
         except (Unavailable, OSError, ValueError, KeyError, IndexError, TypeError,
                 subprocess.SubprocessError) as e:
@@ -390,6 +442,7 @@ class Fits:
                 if j.status == "running":
                     j.status, j.mesh, j.mesh_sha = state, result, sha
                     j.vertices, j.triangles = counts
+                    j.living, j.notes = living, tuple(notes)
                     j.seconds = round(time.monotonic() - begin, 1)
 
     def operation(self, op, key):
@@ -412,7 +465,8 @@ class Fits:
                 return 200, {"status": "ready", "sha256": j.digest, "meshSHA256": j.mesh_sha,
                              "responseId": j.selection[0], "artifactId": j.selection[1],
                              "model": MODEL, "format": "glb", "bytes": len(j.mesh),
-                             "vertices": j.vertices, "triangles": j.triangles, "seconds": j.seconds}
+                             "vertices": j.vertices, "triangles": j.triangles, "seconds": j.seconds,
+                             "living": j.living, "notes": list(j.notes)}
             if j.status == "running":
                 return 200, {"status": "running", "stage": j.stage}
             return 200, {"status": j.status}
@@ -481,12 +535,12 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(*self.server.fits.operation(self.path, body))
 
 
-def serve(root):
+def serve(root, live3d=None):
     os.umask(0o077)
     private_dir(root)
     rodin_key(root)  # fail fast when the operator has not provisioned the key
     ready = root / "endpoint.json"
-    fits = Fits(root)
+    fits = Fits(root, live3d=live3d)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.fits = fits
         port = server.server_address[1]
@@ -523,6 +577,7 @@ def main():
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--repack", nargs=2, type=Path, metavar=("SOURCE_GLB", "OUTPUT_GLB"),
                    help="offline check: repack a provider GLB and exit")
+    p.add_argument("--live3d", type=Path, help="absolute path of neo-live3d/live3d.py; omit for static models")
     a = p.parse_args()
     if not a.root.is_absolute():
         p.error("Provide an absolute --root path")
@@ -533,7 +588,9 @@ def main():
         print(json.dumps({"bytes": len(glb), "vertices": v, "triangles": t,
                           "sha256": hashlib.sha256(glb).hexdigest()}))
         return 0
-    serve(a.root)
+    if a.live3d and not (a.live3d.is_absolute() and a.live3d.is_file()):
+        p.error("--live3d must be the absolute path of live3d.py")
+    serve(a.root, a.live3d)
     return 0
 
 

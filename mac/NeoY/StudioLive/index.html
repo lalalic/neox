@@ -38,10 +38,11 @@
       </div>
       <div class="avatar-import">
         <button class="secondary" id="import-avatar" type="button" disabled aria-describedby="avatar-help">导入本地 GLB</button>
+        <button class="secondary" id="forget-avatar" type="button" hidden>移除我的角色</button>
         <input id="avatar-file" type="file" accept=".glb,model/gltf-binary" hidden>
         <details>
           <summary>模型格式</summary>
-          <p id="avatar-help">仅限 12 MiB 内、自包含的 GLB 2.0 头部模型。正面朝 +Z、Y 向上。请提供眨眼、张嘴和微笑的形变，例如 eyeBlinkLeft/Right、jawOpen、mouthSmileLeft/Right。不支持外部链接、骨骼或压缩扩展；不会上传。</p>
+          <p id="avatar-help">可以直接用 Sprite Studio 存下的整个角色，这里会自动取出头部。自己做的模型仅限 12 MiB 内、自包含的 GLB 2.0 头部。正面朝 +Z、Y 向上。请提供眨眼、张嘴和微笑的形变，例如 eyeBlinkLeft/Right、jawOpen、mouthSmileLeft/Right。不支持外部链接或压缩扩展；不会上传。</p>
         </details>
       </div>
       <p id="avatar-message" role="status" aria-live="polite" hidden></p>

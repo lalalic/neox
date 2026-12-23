@@ -28,6 +28,8 @@ struct NeoSpriteModelAsset: Equatable, Sendable {
         let texture: Data?
         let vertices: Int
         let triangles: Int
+        /// Present when the file is a whole neo-live3d character.
+        var living: NeoSpriteLivingModel? = nil
     }
 
     enum Failure: Error { case malformed }
@@ -53,6 +55,11 @@ struct NeoSpriteModelAsset: Equatable, Sendable {
         guard u32(binStart + 4) == 0x004E_4942, binStart + 8 + binLength <= data.count,
               (doc["extensionsRequired"] as? [Any] ?? []).isEmpty else { throw Failure.malformed }
         let bin = binStart + 8
+        if NeoSpriteLivingModel.isLiving(doc) {
+            let living = try NeoSpriteLivingModel(document: doc, bin: data.subdata(in: bin..<(bin + binLength)))
+            guard living.vertices <= Self.maxVertices, living.triangles <= Self.maxTriangles else { throw Failure.malformed }
+            return Model(parts: [], texture: nil, vertices: living.vertices, triangles: living.triangles, living: living)
+        }
         let views = doc["bufferViews"] as? [[String: Any]] ?? []
         let accessors = doc["accessors"] as? [[String: Any]] ?? []
         func int(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue }

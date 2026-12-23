@@ -23,6 +23,7 @@ final class NeoSpriteRenderer: SCNView {
     private var appliedHidden: [SCNNode] = []
     private var appliedJointRest: [(SCNNode, SCNVector3)] = []
     private var appliedMouth: SCNNode?
+    private(set) var livingBody: NeoSpriteLivingBody?
     private var appliedMouthRadii = SCNVector3(1, 1, 1)
     private var builtInBody: [SCNNode] = []
     private var builtInBodyBounds = (min: SCNVector3(-0.6, -1, -0.5), max: SCNVector3(0.6, 1, 0.5))
@@ -31,6 +32,7 @@ final class NeoSpriteRenderer: SCNView {
     private var mouth: SCNNode?
     private var chibiRig: NeoSpriteChibiRig?
     private var currentPose: NeoSpritePose = .idle
+    private var lastMood: NeoSpriteMood = .idle
     private var speakingOverlay = false
     private let leftEye = SCNNode()
     private let rightEye = SCNNode()
@@ -178,12 +180,30 @@ final class NeoSpriteRenderer: SCNView {
         for node in appliedExtras { node.removeFromParentNode() }
         appliedExtras = []
         appliedMouth = nil
+        let wasLiving = livingBody != nil
+        livingBody?.stop()
+        livingBody?.node.removeFromParentNode()
+        livingBody = nil
         for (node, position) in appliedJointRest { node.position = position }
         appliedJointRest = []
         for node in appliedHidden { node.isHidden = false }
         appliedHidden = []
         defer { updateMouthAnimation(); setNeedsDisplay(bounds) }
-        guard let rig else { return }
+        guard let rig else {
+            if wasLiving { restartPose() }
+            return
+        }
+        if let living = rig.living {
+            for node in builtInBody { if !node.isHidden { node.isHidden = true; appliedHidden.append(node) } }
+            let (lo, hi) = builtInBodyBounds
+            let body = NeoSpriteLivingBody(living, fittingMin: lo, max: hi)
+            character.addChildNode(body.node)
+            livingBody = body
+            restartPose()
+            body.start(reduceMotion: reduceMotion)
+            return
+        }
+        if wasLiving { restartPose() }
 
         let joints = [head] + arms + legs
         func hide(_ node: SCNNode) { if !node.isHidden { node.isHidden = true; appliedHidden.append(node) } }
@@ -365,7 +385,9 @@ final class NeoSpriteRenderer: SCNView {
         case .attention: glow = .systemOrange
         }
         setGlow(glow)
-        guard !reduceMotion else { return }
+        // A character with feet stands on them; only the robot hovers.
+        guard !reduceMotion, livingBody == nil else { return }
+        lastMood = mood
         let amplitude: CGFloat = mood == .working ? 0.13 : 0.08
         let duration: TimeInterval = mood == .working ? 0.65 : 1.8
         character.runAction(.repeatForever(.sequence([
@@ -381,9 +403,19 @@ final class NeoSpriteRenderer: SCNView {
         }
     }
 
+    /// Hand the current pose to a newly applied or restored body.
+    private func restartPose() {
+        let pose = currentPose
+        currentPose = pose == .idle ? .walk : .idle
+        character.removeAllActions()
+        if livingBody == nil { apply(lastMood) } else { character.position = restPosition }
+        setPose(pose)
+    }
+
     /// Apply a timed cue supplied by the preview/player, not by an assumed voice rhythm.
     func setChibiMouthShape(_ shape: NeoSpriteChibiRig.MouthShape) {
         chibiRig?.setMouthShape(shape)
+        livingBody?.setMouth(shape.expression)
         if let appliedMouth {
             appliedMouth.removeAction(forKey: "talk")
             appliedMouth.isHidden = shape == .rest || shape == .closed
@@ -405,6 +437,7 @@ final class NeoSpriteRenderer: SCNView {
     }
 
     private func updateMouthAnimation() {
+        livingBody?.setTalking(speakingOverlay || currentPose == .speaking)
         mouth?.removeAllActions()
         mouth?.scale = SCNVector3(1.5, 0.30, 0.22)
         if let appliedMouth {
@@ -452,6 +485,11 @@ final class NeoSpriteRenderer: SCNView {
         character.eulerAngles = SCNVector3Zero
         character.scale = SCNVector3(1, 1, 1)
         if pose != .jump { character.position = restPosition }
+        if let livingBody {
+            let (clip, speed, then) = pose.performance
+            livingBody.play(clip, speed: speed, then: then)
+            return
+        }
         if reduceMotion {
             // Static, nonanimated accessibility fallback still shows sitting.
             if pose == .sit {

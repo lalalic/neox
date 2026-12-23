@@ -69,6 +69,11 @@
     <div class="actions"><button class="primary" id="gnm-start" disabled>生成 3D 形象</button></div>
     <p class="meta">生成时，选定的设定图发给 Hyper3D Rodin（每次约 0.5 额度）。</p>
     <p id="gnm-status" class="status" role="status" aria-live="polite">先点「用这版」。</p>
+    <div id="gnm-clips" class="clips" role="group" aria-label="动作" hidden></div>
+    <div id="gnm-take" class="actions" hidden>
+      <button id="gnm-live" class="primary" type="button">用到实时镜头</button>
+      <button id="gnm-save" type="button">存下角色</button>
+    </div>
     <div class="actions appearance-buttons">
       <button id="gnm-apply" class="primary" type="button" hidden disabled>应用到桌面</button>
       <button id="gnm-revert" type="button" hidden disabled>撤回上一版</button>

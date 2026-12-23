@@ -37,5 +37,6 @@ export function measurements(result){
     gazeXR:score('eyeLookInRight')-score('eyeLookOutRight'),
     gazeYL:score('eyeLookUpLeft')-score('eyeLookDownLeft'),
     gazeYR:score('eyeLookUpRight')-score('eyeLookDownRight'),
-    pucker:score('mouthPucker'),funnel:score('mouthFunnel')};
+    pucker:score('mouthPucker'),funnel:score('mouthFunnel'),
+    frownL:score('mouthFrownLeft'),frownR:score('mouthFrownRight'),puff:score('cheekPuff')};
 }

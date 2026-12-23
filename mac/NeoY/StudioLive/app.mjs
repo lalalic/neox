@@ -37,9 +37,7 @@ chooser.addEventListener('change',()=>{
   catch{chooser.value=chosen.key;explain('无法切换，已保留当前卡通头。',true);}
 });
 importBtn.addEventListener('click',()=>fileInput.click());
-fileInput.addEventListener('change',async()=>{
-  const file=fileInput.files?.[0];fileInput.value='';
-  if(!file)return;
+async function adopt(file,success){
   const id=++selectionEpoch;
   explain('正在检查本地模型…');let next=null;
   try{
@@ -50,16 +48,46 @@ fileInput.addEventListener('change',async()=>{
     localModel=next;
     const option=$('local-avatar');
     option.textContent=next.name;option.hidden=false;option.disabled=false;chooser.value=next.key;
-    explain('已导入 '+next.name+'。文件仅在此页面使用。');
+    explain(success(next.name));return true;
   }catch(error){
     next?.dispose();
     if(selectionEpoch===id){
       chooser.value=chosen.key;
       explain('没有替换当前卡通头。'+(error instanceof AvatarImportError?error.message:'模型无效或不受支持。'),true);
     }
+    return false;
   }
+}
+fileInput.addEventListener('change',()=>{
+  const file=fileInput.files?.[0];fileInput.value='';
+  if(file)void adopt(file,name=>'已导入 '+name+'。文件仅在此页面使用。');
 });
 try{swap(chosen);}catch{explain('这个浏览器暂时无法预览 3D 模型。',true);}
+// The character sent from Sprite Studio stays in this browser until it is
+// replaced there or forgotten here.
+function handoff(mode,work){
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('neo-sprite',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('handoff');
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,t=db.transaction('handoff',mode),r=work(t.objectStore('handoff'));
+      t.oncomplete=()=>{db.close();resolve(r.result);};t.onerror=t.onabort=()=>{db.close();reject(t.error);};
+    };
+  });
+}
+const forget=$('forget-avatar');
+forget.addEventListener('click',async()=>{
+  try{await handoff('readwrite',s=>s.delete('character'));forget.hidden=true;explain('已从这个浏览器移除。刷新后不再出现。');}
+  catch{explain('暂时无法移除，请重试。',true);}
+});
+void (async()=>{
+  const before=selectionEpoch;let kept;
+  try{kept=await handoff('readonly',s=>s.get('character'));}catch{return;}
+  if(!(kept?.blob instanceof Blob)||selectionEpoch!==before)return;
+  forget.hidden=false;
+  await adopt(new File([kept.blob],String(kept.name||'我的角色').slice(0,52)+'.glb'),name=>name+'已就位，来自 Sprite Studio。只存在这个浏览器里。');
+})();
 
 const set=(state,label)=>{
   if(mode!==state||status.textContent!==label){mode=state;status.textContent=label;indicator.dataset.state=state;}

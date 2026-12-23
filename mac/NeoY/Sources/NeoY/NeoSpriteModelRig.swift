@@ -54,9 +54,14 @@ struct NeoSpriteModelRig {
     let lids: [Feature]
     let mouth: Feature?
     let texture: Data?
+    /// A character that brings its own skeleton needs no guessing.
+    var living: NeoSpriteLivingModel? = nil
 
     static func build(_ model: NeoSpriteModelAsset.Model, fittingMin lo: SIMD3<Float>,
                       max hi: SIMD3<Float>) -> NeoSpriteModelRig {
+        if let living = model.living {
+            return NeoSpriteModelRig(anatomy: analyze([]), meshes: [], lids: [], mouth: nil, texture: nil, living: living)
+        }
         let raw = model.parts.map { floats3($0.positions, $0.vertexCount) }
         var mlo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), mhi = -mlo
         for points in raw { for p in points { mlo = simd_min(mlo, p); mhi = simd_max(mhi, p) } }

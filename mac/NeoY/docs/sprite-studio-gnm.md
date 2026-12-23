@@ -27,6 +27,12 @@ signed gateway, CSP and release tooling stay unchanged.
    `{model: "Hyper3D Rodin Gen-2.5", format: "glb", meshSHA256, vertices, triangles}`
    when ready. `api/gnm/mesh` returns `model/gltf-binary` bytes (≤24 MiB,
    `glTF` magic checked by the gateway).
+   With `--live3d`, stage `animating` then runs the shared local
+   [`neo-live3d`](https://github.com/lalalic/neo/tree/main/skills/neo-live3d)
+   engine: skeleton, cut mouth, eyelids, ARKit-named morphs and thirteen clips,
+   delivered as the same `api/gnm/mesh` GLB with `living: true` in the status.
+   It takes under a minute, has a 240 s limit, stops with the job, and on any
+   failure delivers the static mesh with a note instead of losing a paid result.
 5. The browser verifies SHA-256 and topology, then renders the GLB with plain
    WebGL2 (`parseGLB` + `viewer` in `SpriteStudioGNM.mjs`): textured, drag or
    slider to rotate.
@@ -40,7 +46,15 @@ signed gateway, CSP and release tooling stay unchanged.
    A v1 appearance record (retired GNM head) migrates to the built-in Sprite
    with its revision preserved.
 
-## Animating the applied model (`NeoSpriteModelRig`)
+## Living characters (`NeoSpriteLivingModel`, `NeoSpriteLivingBody`)
+
+A `neo-live3d/1` GLB brings its own bones, face and clips. The browser preview
+plays the clips; the desktop plays them through the existing Sprite states and
+drives lips with the existing viseme cues. **用到实时镜头** hands the verified
+bytes to Studio Live through same-origin IndexedDB, never through a server.
+Older static models keep the rig below.
+
+## Animating a static applied model (`NeoSpriteModelRig`)
 
 Rodin returns a static mesh, so the native side rigs it on load instead of
 moving it as one rigid picture:
@@ -92,12 +106,14 @@ moving it as one rigid picture:
 # worker release: copy StudioGNM/worker.py to releases/<commit>/ and point the
 # com.neo.sprite-studio.gnm LaunchAgent at it:
 #   /opt/homebrew/bin/python3.12 -B <release>/worker.py --root ~/.neo/data/app/sprite-studio-gnm
+# add --live3d <neo checkout>/skills/neo-live3d/live3d.py for living characters
+# (run `live3d.py setup` once; without the option the worker stays static).
 # offline check of the repacker on any provider GLB:
 python3.12 -B StudioGNM/worker.py --root /tmp --repack provider.glb sprite.glb
 ```
 
-No Python dependencies or model weights are needed (standard library + macOS
-`sips`). The old GNM runtime directory (`runtime-gnm-v4`, ~4 GiB) is no longer
+The worker itself needs only the standard library and macOS `sips`; the engine
+keeps Blender helpers and its landmark model in its own private folder. The old GNM runtime directory (`runtime-gnm-v4`, ~4 GiB) is no longer
 used by the worker and can be removed by the owner.
 
 Web assets publish independently with `scripts/publish-studio-web.py`; the

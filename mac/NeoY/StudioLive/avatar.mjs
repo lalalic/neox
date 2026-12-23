@@ -327,7 +327,7 @@ export function faceRenderer(canvas,selected=builtins.pip,{preview=false}={}){
   const Euler=new T.Euler(0,0,0,'YXZ');
   const expressionKeys=['blinkL','blinkR','smile','smileL','smileR','jaw','browInner',
     'browOuterL','browOuterR','browDownL','browDownR','cheekL','cheekR','squintL','squintR',
-    'wideL','wideR','gazeXL','gazeXR','gazeYL','gazeYR','pucker','funnel'];
+    'wideL','wideR','gazeXL','gazeXR','gazeYL','gazeYR','pucker','funnel','frownL','frownR','puff'];
   let state=null, w=0,h=0, last=0;
   function draw(f,W,H,now){
     if(w!==W||h!==H){w=W;h=H;cam.right=W;cam.bottom=-H;cam.updateProjectionMatrix();render.setSize(w,h,false);state=null;}
@@ -362,7 +362,18 @@ export function faceRenderer(canvas,selected=builtins.pip,{preview=false}={}){
       qSmooth.slerp(pose,blend);
     }
     rig.position.set(state.x,-state.y,0);
-    rig.scale.set(state.szX,state.szY,Math.min(state.szX,state.szY));
+    if(active.halfWidth&&!preview){
+      // An imported character keeps its own proportions and must hide the whole
+      // real head: hair above the tracked face and both ears. Its chin sits just
+      // below the real chin, following the neck when the head tilts.
+      const tall=state.szY/.58,even=Math.max(tall*1.5/(active.crown-active.chin),state.szX*1.12/active.halfWidth);
+      const lift=-active.chin*even-tall*.58;
+      rig.scale.setScalar(even);
+      rig.position.x-=Math.sin(Euler.z)*lift;
+      rig.position.y+=Math.cos(Euler.z)*lift;
+    }else if(active.halfWidth){
+      rig.scale.setScalar(Math.max(state.szY,state.szX*.93/active.halfWidth));
+    }else rig.scale.set(state.szX,state.szY,Math.min(state.szX,state.szY));
     active.head.quaternion.copy(qSmooth);
     const rigState=active.apply(state);
     render.render(scene,cam);
@@ -390,8 +401,15 @@ const GLB_CHANNELS={
   browInner:['browinnerup'],browOuterL:['browouterupleft'],browOuterR:['browouterupright'],
   browDownL:['browdownleft'],browDownR:['browdownright'],
   cheekL:['cheeksquintleft'],cheekR:['cheeksquintright'],
-  pucker:['mouthpucker'],funnel:['mouthfunnel']
+  pucker:['mouthpucker'],funnel:['mouthfunnel'],
+  lookOutL:['eyelookoutleft'],lookInL:['eyelookinleft'],lookOutR:['eyelookoutright'],lookInR:['eyelookinright'],
+  lookUpL:['eyelookupleft'],lookDownL:['eyelookdownleft'],lookUpR:['eyelookupright'],lookDownR:['eyelookdownright'],
+  squintL:['eyesquintleft'],squintR:['eyesquintright'],wideL:['eyewideleft'],wideR:['eyewideright'],
+  frownL:['mouthfrownleft'],frownR:['mouthfrownright'],puff:['cheekpuff']
 };
+// Signed gaze from the tracker drives a pair of one-way shapes.
+const GAZE={lookOutL:v=>v.gazeXL,lookInL:v=>-v.gazeXL,lookInR:v=>v.gazeXR,lookOutR:v=>-v.gazeXR,
+  lookUpL:v=>v.gazeYL,lookDownL:v=>-v.gazeYL,lookUpR:v=>v.gazeYR,lookDownR:v=>-v.gazeYR};
 const alias=new Map(Object.entries(GLB_CHANNELS).flatMap(([k,words])=>words.map(w=>[w,k])));
 export class AvatarImportError extends Error {}
 const rigError=message=>new AvatarImportError(message);
@@ -400,7 +418,9 @@ const integer=(n,max,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const bounded=(v,n,max=1e6)=>Array.isArray(v)&&v.length===n&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<=max);
 const own=(o,k)=>Object.hasOwn(o,k);
 const channel=name=>typeof name==='string'?alias.get(name.toLowerCase().replace(/[^a-z0-9]/g,'')):undefined;
-const channelWeight=(key,v)=>key==='blink'?Math.max(v.blinkL,v.blinkR):v[key]??(key.startsWith('smile')?v.smile:0);
+const channelWeight=(key,v)=>GAZE[key]?GAZE[key](v)||0:key==='squintL'||key==='squintR'?
+  // A closed eye must not be squeezed twice.
+  (v[key]??0)*(1-norm(v[key==='squintL'?'blinkL':'blinkR'])):key==='blink'?Math.max(v.blinkL,v.blinkR):v[key]??(key.startsWith('smile')?v.smile:0);
 const strength=(key,value)=>clamp(value*(key.startsWith('blink')?1.3:1),0,1);
 function sourceShape(root){
   check(root&&typeof root==='object'&&!Array.isArray(root));
@@ -621,11 +641,23 @@ function localModel(source,materials){
   }
   try{
     source.trees.forEach(x=>group.add(build(x)));
-    const box=new T.Box3().setFromObject(group),size=box.getSize(new T.Vector3()),mid=box.getCenter(new T.Vector3());
+    const box=new T.Box3().setFromObject(group,true),size=box.getSize(new T.Vector3()),mid=box.getCenter(new T.Vector3());
     check(size.toArray().every(v=>Number.isFinite(v)&&v>1e-6&&v<=1e8)&&size.x/size.y>.36&&size.x/size.y<2.35,'模型尺寸不像独立头部');
-    group.scale.set(2.16/size.x,2.33/size.y,Math.min(2.16/size.x,2.33/size.y));
+    group.scale.setScalar(2.33/size.y);
     group.position.copy(mid.multiply(group.scale).multiplyScalar(-1));
-    return {head,apply(v){
+    // Chin and crown on the centre line; ears and fur may reach further.
+    group.updateMatrixWorld(true);head.updateMatrixWorld(true);
+    const toHead=head.matrixWorld.clone().invert(),point=new T.Vector3(),half=size.x/size.y*2.33/2;
+    let chin=1.165,crown=-1.165;
+    for(const {mesh} of meshes){
+      const at=mesh.geometry.attributes.position;
+      for(let i=0;i<at.count;i++){
+        point.fromBufferAttribute(at,i).applyMatrix4(mesh.matrixWorld).applyMatrix4(toHead);
+        if(Math.abs(point.x)<half*.16){chin=Math.min(chin,point.y);crown=Math.max(crown,point.y);}
+      }
+    }
+    if(crown-chin<1){chin=-1.165;crown=1.165;}
+    return {head,chin,crown,halfWidth:clamp(size.x/size.y*2.33/2,.7,2.2),apply(v){
       const applied={};
       for(const {mesh,morph} of meshes)for(let i=0;i<morph.length;i++){
         const k=morph[i].key,w=k?strength(k,channelWeight(k,v)):0;
@@ -637,9 +669,101 @@ function localModel(source,materials){
   }catch(error){drop();throw error;}
 }
 
+// A whole Neo character (skeleton, clips, sparse expressions) carries its head
+// inside. Cut that head out into the plain form above; the strict reader then
+// checks the result like any other import.
+const CHARACTER_LIMIT=24*1024*1024;
+function isCharacter(buffer){
+  if(buffer.byteLength<28)return null;
+  const d=new DataView(buffer),n=d.getUint32(12,true);
+  if(d.getUint32(0,true)!==0x46546c67||d.getUint32(8,true)!==buffer.byteLength||20+n+8>buffer.byteLength||n>4000000)return null;
+  let doc;try{doc=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,n)));}catch{return null;}
+  return doc?.skins?.length===1&&Array.isArray(doc.nodes)?{doc,at:28+n,size:d.getUint32(20+n,true)}:null;
+}
+function headOf(buffer,{doc,at,size}){
+  check(at+size<=buffer.byteLength,'角色文件不完整');
+  const kinds={SCALAR:1,VEC2:2,VEC3:3,VEC4:4},types={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
+  const bytes=(index)=>{
+    const v=doc.bufferViews?.[index];
+    check(v&&(v.buffer??0)===0&&!v.byteStride&&integer(v.byteOffset??0,size)&&integer(v.byteLength,size-(v.byteOffset??0),1),'角色文件损坏');
+    return [at+(v.byteOffset??0),v.byteLength];
+  };
+  const values=(view,offset,componentType,count)=>{
+    const T=types[componentType],[start,length]=bytes(view);
+    check(T&&integer(count,1000000,1)&&(start+offset)%T.BYTES_PER_ELEMENT===0&&offset+count*T.BYTES_PER_ELEMENT<=length,'角色文件损坏');
+    return new T(buffer,start+offset,count);
+  };
+  const read=(i,type)=>{
+    const a=doc.accessors?.[i];
+    check(a&&a.type===type&&integer(a.count,200000,1),'角色文件损坏');
+    const n=a.count*kinds[type];
+    const base=a.bufferView===undefined?new types[a.componentType](n):values(a.bufferView,a.byteOffset??0,a.componentType,n);
+    if(!a.sparse)return base;
+    const s=a.sparse,out=base.slice(),where=values(s.indices.bufferView,s.indices.byteOffset??0,s.indices.componentType,s.count);
+    const what=values(s.values.bufferView,s.values.byteOffset??0,a.componentType,s.count*kinds[type]);
+    where.forEach((q,k)=>{check(q<a.count,'角色文件损坏');for(let j=0;j<kinds[type];j++)out[q*kinds[type]+j]=what[k*kinds[type]+j];});
+    return out;
+  };
+  const head=doc.skins[0].joints.findIndex(j=>doc.nodes[j]?.name==='head');
+  check(head>=0&&doc.meshes?.length===1,'这个角色没有可用的头部');
+  const chunks=[];let total=0;
+  const out={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[],extras:doc.meshes[0].extras}],
+    accessors:[],bufferViews:[],buffers:[],materials:doc.materials,textures:doc.textures,samplers:doc.samplers,images:[]};
+  const store=data=>{
+    const pad=(-total)&3;if(pad){chunks.push(new Uint8Array(pad));total+=pad;}
+    out.bufferViews.push({buffer:0,byteOffset:total,byteLength:data.byteLength});
+    chunks.push(new Uint8Array(data.buffer,data.byteOffset,data.byteLength));total+=data.byteLength;
+    return out.bufferViews.length-1;
+  };
+  const accessor=(data,type)=>{
+    const a={bufferView:store(data),componentType:data instanceof Uint32Array?5125:5126,type,count:data.length/kinds[type]};
+    out.accessors.push(a);return out.accessors.length-1;
+  };
+  for(const p of doc.meshes[0].primitives){
+    const joints=read(p.attributes.JOINTS_0,'VEC4'),weights=read(p.attributes.WEIGHTS_0,'VEC4'),index=read(p.indices,'SCALAR');
+    const count=joints.length/4,mine=new Uint8Array(count);
+    for(let i=0;i<count;i++){let w=0;for(let k=0;k<4;k++)if(joints[i*4+k]===head)w+=weights[i*4+k];mine[i]=w>.5?1:0;}
+    const to=new Int32Array(count).fill(-1),keep=[],tri=[];
+    for(let i=0;i<index.length;i+=3){
+      const f=[index[i],index[i+1],index[i+2]];
+      if(!f.every(v=>v<count&&mine[v]))continue;
+      for(const v of f){if(to[v]<0){to[v]=keep.length;keep.push(v);}tri.push(to[v]);}
+    }
+    if(!tri.length)continue;
+    const pick=(i,type)=>{
+      const s=read(i,type),k=kinds[type],r=new Float32Array(keep.length*k);
+      check(s instanceof Float32Array&&s.length===count*k,'角色文件损坏');
+      keep.forEach((v,j)=>{for(let q=0;q<k;q++)r[j*k+q]=s[v*k+q];});return accessor(r,type);
+    };
+    const attributes={};
+    for(const [name,type] of [['POSITION','VEC3'],['NORMAL','VEC3'],['TEXCOORD_0','VEC2']])
+      if(own(p.attributes,name))attributes[name]=pick(p.attributes[name],type);
+    out.meshes[0].primitives.push({attributes,indices:accessor(Uint32Array.from(tri),'SCALAR'),material:p.material,
+      targets:(p.targets??[]).map(t=>({POSITION:pick(t.POSITION,'VEC3')}))});
+  }
+  check(out.meshes[0].primitives.length,'这个角色没有可用的头部');
+  for(const image of doc.images??[]){
+    const [start,length]=bytes(image.bufferView);
+    out.images.push({mimeType:image.mimeType,bufferView:store(new Uint8Array(buffer,start,length))});
+  }
+  const end=(-total)&3;if(end){chunks.push(new Uint8Array(end));total+=end;}
+  out.buffers=[{byteLength:total}];
+  let json=new TextEncoder().encode(JSON.stringify(out));
+  const padded=new Uint8Array(json.length+((-json.length)&3)).fill(32);padded.set(json);json=padded;
+  const file=new Uint8Array(28+json.length+total),d=new DataView(file.buffer);
+  [[0,0x46546c67],[4,2],[8,file.length],[12,json.length],[16,0x4e4f534a],[20+json.length,total],[24+json.length,0x004e4942]]
+    .forEach(([o,v])=>d.setUint32(o,v,true));
+  file.set(json,20);let cursor=28+json.length;
+  for(const c of chunks){file.set(c,cursor);cursor+=c.length;}
+  return file.buffer;
+}
+
 export async function loadLocalAvatar(file){
-  check(file&&typeof file.arrayBuffer==='function'&&/\.glb$/i.test(file.name)&&integer(file.size,GLB_LIMIT,28),'请选择 12 MiB 以内的 .glb 文件');
-  const {root,bin}=unpackGLB(await file.arrayBuffer());
+  check(file&&typeof file.arrayBuffer==='function'&&/\.glb$/i.test(file.name)&&integer(file.size,CHARACTER_LIMIT,28),'请选择 12 MiB 以内的 .glb 文件');
+  let buffer=await file.arrayBuffer();
+  const character=isCharacter(buffer);
+  if(character)buffer=headOf(buffer,character);
+  const {root,bin}=unpackGLB(buffer);
   const source=schema(root,bin),{out,decoded}=await importImages(source);
   const name=Array.from(file.name.replace(/\.glb$/i,'').replace(/[\p{Cc}\p{Cf}]/gu,'')).slice(0,52).join('').trim()||'本地 GLB';
   let closed=false;
