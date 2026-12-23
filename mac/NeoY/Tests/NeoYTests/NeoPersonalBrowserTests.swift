@@ -35,6 +35,13 @@ final class NeoPersonalBrowserTests: XCTestCase {
         func data(_ object:[String:Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
         XCTAssertEqual(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-agents",body:nil)?.route, "mobile-agents")
         XCTAssertNotNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-thread",body:try data(select)))
+        // Other Neos hosts use slot bands (muse.1 = 1001); out-of-range numbers stay rejected.
+        var muse = select; muse["slot"] = 1001
+        XCTAssertNotNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-thread",body:try data(muse)))
+        for bad in [0, -1, 100_000] {
+            var outOfRange = select; outOfRange["slot"] = bad
+            XCTAssertNil(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-thread",body:try data(outOfRange)))
+        }
         let call = try XCTUnwrap(NeoMobileDotsGateway.call(path:"/mobile/actions/dots-send",body:try data(answer)))
         XCTAssertEqual(call.route,"answer")
         let mapped = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(call.body)) as? [String:Any])

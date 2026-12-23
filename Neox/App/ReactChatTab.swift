@@ -29,6 +29,7 @@ struct ReactChatTab: View {
     @State private var dotsVoiceTurn: ChatVoiceTurn?
     @State private var dotsFiles: [String:[ChatLocalAttachment]] = [:]
     @State private var dotsAttachmentError = ""
+    @State private var dotsAgentsCache = ""
     private let dotsOutbox = ChatGatewayOutbox(file:FileManager.default
         .urls(for:.cachesDirectory,in:.userDomainMask)[0]
         .appendingPathComponent("neo-dots-drafts/outbox.json"))
@@ -157,6 +158,19 @@ struct ReactChatTab: View {
             if enabled { NeoMobileRESTSession.bind(sessionID.uuidString, master: master); syncDotsFiles() }
             else { NeoMobileRESTSession.unbind(sessionID.uuidString) }
         }
+        // The unified Chat stream does not need the MCP connection, so nothing
+        // verified the Master here until Connector ran. Paired REST (the Neos
+        // agent picker) needs it, so Chat connects the saved Master itself.
+        .task(id: "\(ownsRESTSession)|\(master.connected)|\(master.endpoint)") {
+            var delay: Double = 2
+            while ownsRESTSession, !master.connected, master.hasConfiguredAddress,
+                  master.hasCredential, !Task.isCancelled {
+                if !master.busy, await master.connect() { return }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 30)
+            }
+        }
+        .onChange(of: master.endpoint, initial: true) { _, _ in dotsAgentsCache = NeoDotsAgentCache.read(for: master.endpoint) }
         .onChange(of: master.endpoint) { _, _ in resetREST() }
         .onChange(of: master.selectedMasterName) { _, _ in resetREST() }
         .onChange(of: master.connected) { _, connected in if !connected { resetREST() } }
@@ -204,6 +218,7 @@ struct ReactChatTab: View {
             "dotsVoiceTurn": dotsVoiceTurn.map{["id":$0.id.uuidString,"text":$0.text]} ?? [:],
             "dotsAttachments": selectedDotsFiles.map{["id":$0.id,"name":$0.name]},
             "dotsAttachmentError": dotsAttachmentError,
+            "dotsAgentsCache": dotsAgentsCache,
             "accessibilityIdentifiers": [
                 "composer": "neoChatComposer",
                 "send": "neoChatSend",
@@ -265,6 +280,11 @@ struct ReactChatTab: View {
         case "stopChatAudio":
             guard payload.isEmpty else { return }
             stopAudio()
+        case "cacheDotsAgents":
+            guard payload.count == 1, let value = payload["agents"] as? String,
+                  master.canUseAuthenticatedMobileREST,
+                  NeoDotsAgentCache.write(value, for: master.endpoint) else { return }
+            dotsAgentsCache = value
         case "send":
             guard dotsTarget == nil, payload.isEmpty, store.draft.count <= 2000 else { return }
             dictation.stop()

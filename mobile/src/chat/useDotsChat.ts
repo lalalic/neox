@@ -1,28 +1,56 @@
 import {useEffect,useRef,useState} from 'react';
 import {pairedREST,PairedRESTError,type RESTTransport} from '../services/pairedREST';
-import {dotAgents,dotThread,dotTuple,sameDot,firstSpokenReply,type DotAgent,type DotThread} from './dots';
+import {cachedDotAgents,dotAgents,dotAgentsCacheValue,dotThread,dotTuple,sameDot,firstSpokenReply,type DotAgent,type DotThread} from './dots';
 
 const message=(e:unknown)=>e instanceof PairedRESTError&&e.status===403?'Pair again in Connector to use Dots.':
   e instanceof PairedRESTError&&e.status===409?'This agent changed. Select it again.':'Couldn’t reach Dots. Try again.';
 
 export function useDotsChat(transport:RESTTransport|undefined, session:string, enabled:boolean, scope:string,
- callbacks?:{voice:(id:string,text?:string)=>void;sentFiles:(ids:string[])=>void}){
+ callbacks?:{voice:(id:string,text?:string)=>void;sentFiles:(ids:string[])=>void;cacheAgents?:(value:string)=>void},
+ cachedAgents=''){
  const handlers=useRef(callbacks); handlers.current=callbacks;
  const pendingVoice=useRef<{id:string;baseline:Set<string>;text:string;started:number}|null>(null);
  const canUse=!!transport&&enabled;
  const api=useRef(transport);api.current=transport;
  const ep=useRef(0), seq=useRef(0), sendingRef=useRef(false);
  const retry=useRef<{key:string;id:string}|null>(null);
- const [agents,setAgents]=useState<DotAgent[]>([]),[selected,setSelected]=useState<DotAgent|null>(null);
+ // Start from the phone's last verified list; a fresh list replaces it in the background.
+ const [agents,setAgents]=useState<DotAgent[]>(()=>cachedDotAgents(cachedAgents));
+ const [selected,setSelected]=useState<DotAgent|null>(null);
+ const listTurn=useRef(0), saved=useRef(cachedAgents);
  const [thread,setThread]=useState<DotThread|null>(null),[error,setError]=useState('');
  const [picker,setPicker]=useState(false),[loading,setLoading]=useState(false),[sending,setSending]=useState(false);
  const [drafts,setDrafts]=useState<Record<string,string>>({});
  const draft=selected?drafts[selected.id]??'':'';
  useEffect(()=>{
   ep.current++;retry.current=null;sendingRef.current=false;pendingVoice.current=null;
-  setAgents([]);setSelected(null);setThread(null);setDrafts({});setError('');
-  setPicker(false);setLoading(false);setSending(false);
+  setSelected(null);setThread(null);setDrafts({});setError('');setLoading(false);setSending(false);
   return ()=>{ep.current++;};
+ },[canUse,session,scope]);
+ // A different Master (or its cache arriving late) replaces the list shown.
+ useEffect(()=>{
+  if(cachedAgents===saved.current)return;
+  saved.current=cachedAgents;
+  const cached=cachedDotAgents(cachedAgents);
+  setAgents(current=>cached.length||!cachedAgents?cached:current);
+ },[cachedAgents]);
+ const refreshAgents=async()=>{
+  if(!api.current||!canUse)return;
+  const turn=++listTurn.current, current=ep.current;
+  setLoading(true);
+  try{
+   const data=await pairedREST(api.current,session,{method:'GET',route:'/dots-agents'});
+   if(ep.current!==current||listTurn.current!==turn)return;
+   const fresh=dotAgents(data), value=dotAgentsCacheValue(fresh);
+   setAgents(fresh);setError('');
+   if(value!==saved.current){saved.current=value;handlers.current?.cacheAgents?.(value);}
+  }catch(e){if(ep.current===current&&listTurn.current===turn)setError(message(e));}
+  finally{if(ep.current===current&&listTurn.current===turn)setLoading(false);}
+ };
+ // Load the list as soon as the paired Master is usable, not only when the picker opens.
+ useEffect(()=>{
+  if(!canUse)return;
+  void refreshAgents();
  },[canUse,session,scope]);
  const load=async(agent:DotAgent,turn:number)=>{
   if(!api.current)return;
@@ -53,17 +81,12 @@ export function useDotsChat(transport:RESTTransport|undefined, session:string, e
   return ()=>{stopped=true;clearTimeout(timer);};
  },[selected,canUse,scope,session]);
  const openPicker=async()=>{
-  if(!api.current||!canUse||sendingRef.current)return;
-  setPicker(true);setAgents([]);setLoading(true);setError('');
-  const current=ep.current;
-  try{
-   const data=await pairedREST(api.current,session,{method:'GET',route:'/dots-agents'});
-   if(ep.current===current)setAgents(dotAgents(data));
-  }catch(e){if(ep.current===current)setError(message(e));}
-  finally{if(ep.current===current)setLoading(false);}
+  if(sendingRef.current)return;
+  setPicker(true);setError('');
+  await refreshAgents();
  };
  const select=(a:DotAgent|null)=>{
-  if(sendingRef.current)return;
+  if(sendingRef.current||(a&&!canUse))return;
   setPicker(false);
   if(a&&selected&&sameDot(a,selected))return;
   ep.current++;retry.current=null;pendingVoice.current=null;setLoading(false);setError('');setThread(null);setSelected(a);
