@@ -24,8 +24,8 @@ test('REST status is preserved without server error bodies or native credentials
 });
 
 test('Dots requires an exact selected slot and generation; one seat reply cannot populate another',()=>{
- const a={id:'a'.repeat(48),slot:1,generation:2,title:'Research',state:'waiting'};
- const b={id:'b'.repeat(48),slot:2,generation:3,title:'Review',state:'working'};
+ const a={id:'a'.repeat(48),slot:1,generation:2,title:'Research',state:'waiting',mode:'chat' as const};
+ const b={id:'b'.repeat(48),slot:2,generation:3,title:'Review',state:'working',mode:'chat' as const};
  assert.deepEqual(dotAgents({agents:[a,b,{id:'invalid'}]}),[a,b]);
  assert.deepEqual(dotTuple(b),{seatId:b.id,slot:2,generation:3});
  const record={agent:b,messages:[{id:'c'.repeat(48),role:'assistant',kind:'question',text:'Question?',at:'2026-12-18T15:00:00Z'}],
@@ -37,7 +37,7 @@ test('Dots requires an exact selected slot and generation; one seat reply cannot
 });
 
 test('Neos shows web-compatible state in the input placeholder',()=>{
- const a={id:'a'.repeat(48),slot:1,generation:1,title:'Research',state:'waiting'};
+ const a={id:'a'.repeat(48),slot:1,generation:1,title:'Research',state:'waiting',mode:'chat' as const};
  const base={agent:a,items:[],questionId:null,canSteer:false,status:''};
  assert.equal(dotComposerPlaceholder(null,false,''),'Loading conversation…');
  assert.equal(dotComposerPlaceholder({...base,questionId:'e'.repeat(48)},false,''),'Answer neo');

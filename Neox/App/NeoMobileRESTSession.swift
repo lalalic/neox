@@ -46,11 +46,13 @@ struct NeoMobileRESTRequest {
 }
 
 struct NeoDotsTarget: Equatable {
+    /// Neos seat numbers across host bands: Dot 1-40, muse.1 = 1001, and so on.
+    static let maxSlot = 99_999
     let seat: String, slot: Int, generation: Int
     var key: String { "\(seat):\(generation)" }
     init?(_ object: [String:Any]) {
         guard let seat=object["seatId"] as? String, seat.range(of:#"^[a-f0-9]{48}\z"#,options:.regularExpression) != nil,
-              let slot=object["slot"] as? Int, (1...5).contains(slot),
+              let slot=object["slot"] as? Int, (1...Self.maxSlot).contains(slot),
               let generation=object["generation"] as? Int, generation > 0 else { return nil }
         self.seat=seat;self.slot=slot;self.generation=generation
     }
@@ -111,6 +113,45 @@ final class NeoMobileRESTSession: NSObject {
             } catch {
                 completion(502, nil)
             }
+        }
+    }
+}
+
+/// Last verified Neos agent list per paired Master, so the Chat picker can show
+/// it at once after launch. Holds display data only (seat ID, number, title,
+/// state, mode) and never a credential, URL or message.
+enum NeoDotsAgentCache {
+    private static let key = "neo.dots.agentCache.v1"
+    private static let fields: Set<String> = ["id", "slot", "generation", "title", "state", "mode"]
+
+    static func read(for endpoint: String, defaults: UserDefaults = .standard) -> String {
+        guard !endpoint.isEmpty, let all = defaults.dictionary(forKey: key) as? [String: String],
+              let value = all[endpoint], valid(value) else { return "" }
+        return value
+    }
+
+    @discardableResult
+    static func write(_ value: String, for endpoint: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !endpoint.isEmpty, valid(value) else { return false }
+        var all = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        all = all.filter { $0.key == endpoint || all.count < 8 }
+        all[endpoint] = value
+        defaults.set(all, forKey: key)
+        return true
+    }
+
+    static func valid(_ value: String) -> Bool {
+        guard value.utf8.count <= 32_768, let data = value.data(using: .utf8),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              rows.count <= 100 else { return false }
+        return rows.allSatisfy { row in
+            Set(row.keys).isSubset(of: fields)
+                && (row["id"] as? String)?.range(of: #"^[a-f0-9]{48}\z"#, options: .regularExpression) != nil
+                && (row["slot"] as? Int).map { (1...NeoDotsTarget.maxSlot).contains($0) } == true
+                && ((row["generation"] as? Int) ?? 0) > 0
+                && ((row["title"] as? String)?.count ?? 999) <= 80
+                && ((row["state"] as? String)?.count ?? 999) <= 24
+                && ["chat", "api"].contains(row["mode"] as? String ?? "")
         }
     }
 }

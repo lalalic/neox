@@ -19,7 +19,7 @@ enum NeoMobileDotsGateway {
         guard let body, body.count <= (path == "/mobile/actions/dots-send" ? 14 * 1024 * 1024 : 16_384),
               let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let seat = fields["seatId"] as? String, validID(seat),
-              let slot = fields["slot"] as? Int, (1...5).contains(slot),
+              let slot = fields["slot"] as? Int, (1...99_999).contains(slot), // Neos host bands: muse.1 = 1001
               let generation = fields["generation"] as? Int, generation > 0 else { return nil }
         let tuple: [String: Any] = ["seatId": seat, "slot": slot, "generation": generation]
         if path == "/mobile/actions/dots-thread" && Set(fields.keys) == Set(tuple.keys) {

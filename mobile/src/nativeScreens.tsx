@@ -66,7 +66,8 @@ export function ReactChatRoot(props:NativeProps) {
   const dots=useDotsChat(rest,str(props.session),paired?.enabled===true,str(paired?.revision),{
     voice:(id,text)=>sendNative(text?'dotsVoiceReply':'dotsVoiceFailure',text?{id,text}:{id}),
     sentFiles:ids=>{if(dots.selected)sendNative('discardDotsFiles',{...dotTuple(dots.selected),ids:JSON.stringify(ids)});},
-  });
+    cacheAgents:value=>sendNative('cacheDotsAgents',{agents:value}),
+  },str(props.dotsAgentsCache));
   const selected=dots.selected;
   const nativeSelected=!!selected&&(!nativeControls||props.dotsSelection===`${selected.id}:${selected.generation}`);
   const voiceEvent=props.dotsVoiceTurn as {id?:unknown;text?:unknown}|undefined;
@@ -91,7 +92,8 @@ export function ReactChatRoot(props:NativeProps) {
   },[nativeSelected,props.dotsDictationText]);
   const dotFiles=nativeSelected?rows(props.dotsAttachments).map(item=>({id:str(item.id),name:str(item.name)})):[];
   const dotItems=dots.thread?.items??[];
-  const destination=dots.canUse?{label:selected?.title??'Neo Chat',choose:()=>void dots.openPicker()}:undefined;
+  // Show the selector as soon as a saved agent list exists, before the Master connects.
+  const destination=dots.canUse||dots.agents.length?{label:selected?.title??'Neo Chat',choose:()=>void dots.openPicker()}:undefined;
   return <>
     {selected ? <ChatScreen key={selected.id+':'+selected.generation} items={dotItems} attachments={dotFiles} draft={dots.draft}
       voiceState={nativeSelected?voiceState:{phase:'idle'}} dictationState={nativeSelected?dictationState:{phase:'idle'}}
@@ -119,6 +121,7 @@ export function ReactChatRoot(props:NativeProps) {
       }}/> : <ChatScreen key="neo-chat" items={items} attachments={attachments} draft={str(props.draft)}
       voiceState={voiceState} dictationState={dictationState} onAction={onAction} destination={destination}/>}
     <DotsDestinationPicker visible={dots.picker} agents={dots.agents} error={dots.error} loading={dots.loading}
+      connecting={!dots.canUse}
       onClose={dots.closePicker} onChoose={agent=>{if(agent)onAction('destination.dots');dots.select(agent);}}/>
   </>;
 }
