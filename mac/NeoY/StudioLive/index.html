@@ -13,13 +13,13 @@
   <main class="studio">
     <header class="mast">
       <a href="/sprite-studio/">‹ Sprite Studio</a>
-      <span class="edition">LIVE LAB / 01</span>
+      <span class="edition">LIVE LAB / 02</span>
     </header>
     <div class="heading">
       <div>
         <div class="eyebrow">NEO / CAMERA EFFECT</div>
         <h1>实时卡通头</h1>
-        <p>转头、眨眼或者笑一下，3D 角色会跟着你动。</p>
+        <p>转头、眨眼、抬眉或笑一下，看看 3D 角色怎么回应。</p>
       </div>
       <div class="controls">
         <button type="button" id="start" class="primary" disabled>开启摄像头</button>
@@ -31,8 +31,8 @@
       <div class="avatar-picker">
         <label for="avatar-select">卡通头</label>
         <select id="avatar-select" disabled>
-          <option value="pip">眼镜小子</option>
-          <option value="orbit">薄荷宇航员</option>
+          <option value="pip">栗子少年</option>
+          <option value="orbit">薄荷旅人</option>
           <option id="local-avatar" value="local" hidden disabled></option>
         </select>
       </div>
@@ -61,9 +61,10 @@
         <div id="placeholder" class="placeholder">
           <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
             <circle cx="40" cy="40" r="30" fill="#43335f"/>
-            <path d="M20 45V38c0-13 9-20 20-20s20 7 20 20v7c0 11-9 18-20 18s-20-7-20-18Z" fill="#efb583"/>
-            <path d="M19 35c0-15 14-21 25-19 10 1 16 6 16 17-6 2-13-3-16-7-6 8-13 11-25 9Z" fill="#392343"/>
-            <path d="M31 44v2m18-2v2m-15 7c4 4 8 4 12 0" stroke="#332040" fill="none" stroke-width="3" stroke-linecap="round"/>
+            <g fill="none" stroke="#e2caee" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 34v-9h9m16 0h9v9M23 46v9h9m16 0h9v-9"/>
+              <path d="M34 38h.4m11.2 0h.4m-12 8q6 6 12 0"/>
+            </g>
           </svg>
           <strong>看镜头，然后做个表情</strong>
         </div>

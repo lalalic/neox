@@ -9,7 +9,7 @@ blank. It is not an anonymization product and does not mask bystanders.
 
 ## Replaceable head
 
-Choose **眼镜小子** or **薄荷宇航员**, or import a local **GLB 2.0**. The
+Choose **栗子少年** or **薄荷旅人**, or import a local **GLB 2.0**. The
 thumbnail previews the current shape without requesting camera access. A
 successful switch replaces only the geometry and materials; the camera track,
 MediaPipe instance and pose smoothing are unchanged. The page keeps a single
@@ -61,8 +61,17 @@ Master using a fictional PNG: setup **3.27 s**; warm fits **3.24–3.96 s/frame*
 architecture variants. The prototype instead uses Google MediaPipe Face
 Landmarker to derive a 3D model matrix and facial blendshapes, and renders a
 procedurally modeled Three.js head with pose, eyelids, open mouth and smile.
-The cartoon is generic and does not mimic the owner's identity. No GNM or
-Rodin weights are loaded by this page.
+The Live Lab 02 built-ins are original 3D characters. A continuous sculpted
+head, articulated eyelids, rounded hair silhouettes, and curved lips replace
+the old stacked primitives. The rig follows independent lid, eye direction,
+brow and cheek signals plus left/right smile, jaw, pucker and funnel. Imported
+GLBs can provide optional brow, cheek, pucker or funnel shapes; the original
+required blink/smile/jaw contract is unchanged.
+[Memoji](https://support.apple.com/en-us/111115) is an expressiveness reference,
+not an implemented Apple feature or asset source. These are two generic
+characters, not custom likenesses, and they use an ordinary browser camera
+and MediaPipe rather than Apple's native pipeline. No GNM or Rodin weights are
+loaded by this page.
 
 The MediaPipe JavaScript and both SIMD variants of the accompanying WebAssembly
 are pinned to [@mediapipe/tasks-vision 0.10.14](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.14)
@@ -113,3 +122,11 @@ rig states were checked separately. Stop ended every video track, lost
 tracking hid the raw preview, and no media or third-party requests occurred.
 The narrow layout was exercised at 390 px; no physical phone, portrait or
 owner webcam was used.
+
+For paired expression and timing captures, use
+`qa-studio-live-character.mjs native-port|live clip.webm OUTPUT [before|candidate|after]`.
+It checks opaque head coverage, asymmetric changes in the rendered mesh, the
+lost-tracking shutter and actual track release with the same public fixture.
+The paired figures measure the same browser test, not camera-to-screen
+latency or Apple hardware. The script creates redacted three-pose evidence
+boards without a camera image, and it never uses the physical camera.

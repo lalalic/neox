@@ -23,7 +23,19 @@ export function measurements(result){
   if(width<.035||height<.06||width>.9||height>.95)return null;
   const scores=Object.fromEntries((result.faceBlendshapes?.[0]?.categories??[]).map(c=>[c.categoryName,c.score]));
   const score=k=>limit(Number(scores[k])||0,0,1);
+  const smileL=score('mouthSmileLeft'),smileR=score('mouthSmileRight');
   return {x:(xmin+xmax)/2,y:(ymin+ymax)/2-height*.025,width,height,matrix:m.data,
     blinkL:score('eyeBlinkLeft'),blinkR:score('eyeBlinkRight'),jaw:score('jawOpen'),
-    smile:(score('mouthSmileLeft')+score('mouthSmileRight'))/2};
+    smile:(smileL+smileR)/2,smileL,smileR,
+    browInner:score('browInnerUp'),browOuterL:score('browOuterUpLeft'),browOuterR:score('browOuterUpRight'),
+    browDownL:score('browDownLeft'),browDownR:score('browDownRight'),
+    squintL:score('eyeSquintLeft'),squintR:score('eyeSquintRight'),
+    wideL:score('eyeWideLeft'),wideR:score('eyeWideRight'),
+    cheekL:Math.max(score('cheekSquintLeft'),.54*score('cheekPuff')),
+    cheekR:Math.max(score('cheekSquintRight'),.54*score('cheekPuff')),
+    gazeXL:score('eyeLookOutLeft')-score('eyeLookInLeft'),
+    gazeXR:score('eyeLookInRight')-score('eyeLookOutRight'),
+    gazeYL:score('eyeLookUpLeft')-score('eyeLookDownLeft'),
+    gazeYR:score('eyeLookUpRight')-score('eyeLookDownRight'),
+    pucker:score('mouthPucker'),funnel:score('mouthFunnel')};
 }
