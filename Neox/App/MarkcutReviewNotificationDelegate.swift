@@ -9,6 +9,7 @@ extension Notification.Name {
 final class MarkcutReviewNotificationDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        ReactKeyWindowFallback.install(on: application)
         UNUserNotificationCenter.current().delegate = self
         Task { @MainActor in
             // The request authorization controls banners; device registration

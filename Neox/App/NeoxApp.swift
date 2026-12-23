@@ -103,6 +103,7 @@ struct NeoxApp: App {
                     case .background:
                         enteredBackground = true
                     case .active:
+                        ReactKeyWindowFallback.install()
                         bridge.ensureRunning()
                         Task {
                             await ReviewPushCoordinator.shared.retryRegistration()
