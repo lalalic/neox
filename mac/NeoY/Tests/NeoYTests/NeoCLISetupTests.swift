@@ -226,6 +226,29 @@ final class NeoCLISetupTests: XCTestCase {
         XCTAssertTrue(NeoRequiredSkillServices.eventsBusRuntimeReady(at: root))
     }
 
+    func testEventsRuntimeIsRestoredAfterASkillUpdateRemovesDependencies() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var installs = 0
+        let install: (URL) throws -> Void = { directory in
+            installs += 1
+            let dependency = directory.appendingPathComponent("node_modules/@nats-io/transport-node")
+            try FileManager.default.createDirectory(at: dependency, withIntermediateDirectories: true)
+            try "{}".write(to: dependency.appendingPathComponent("package.json"),
+                           atomically: true, encoding: .utf8)
+        }
+        // Never install without the lockfile, or accept an install that did nothing.
+        XCTAssertThrowsError(try NeoRequiredSkillServices.ensureEventsBusRuntime(at: root, install: install))
+        XCTAssertEqual(installs, 0)
+        try "{}".write(to: root.appendingPathComponent("package-lock.json"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try NeoRequiredSkillServices.ensureEventsBusRuntime(at: root, install: { _ in }))
+        try NeoRequiredSkillServices.ensureEventsBusRuntime(at: root, install: install)
+        try NeoRequiredSkillServices.ensureEventsBusRuntime(at: root, install: install)
+        XCTAssertEqual(installs, 1)
+    }
+
     func testLegacyEventsHistoryMigrationOnlyAcceptsOwnedExecutable() {
         XCTAssertTrue(NeoRequiredSkillServices.isLegacyEventsHistory(
             "/Users/test/.agents/skills/events-bus/api/server.mjs"))

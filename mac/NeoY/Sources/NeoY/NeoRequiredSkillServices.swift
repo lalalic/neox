@@ -174,23 +174,28 @@ enum NeoRequiredSkillServices {
                                 "Installed events-bus Skill lacks namespaced service setup"])
             }
         }
-        // A global Skill installer copies source, not npm node_modules.
-        // Install locked runtime dependencies before starting its MCP provider
-        // or migrating the existing history service.
-        if !eventsBusRuntimeReady(at: skillRoot) {
-            guard FileManager.default.fileExists(atPath: skillRoot
-                .appendingPathComponent("package-lock.json").path) else {
-                throw NSError(domain: "NeoSkillServices", code: 7,
-                              userInfo: [NSLocalizedDescriptionKey:
-                                "Events Bus has no dependency lockfile"])
-            }
+        try ensureEventsBusRuntime(at: skillRoot)
+    }
+
+    /// A global Skill install or update copies source, not npm node_modules.
+    /// Install locked runtime dependencies before starting its MCP provider
+    /// or migrating the existing history service.
+    static func ensureEventsBusRuntime(at skillRoot: URL, install: ((URL) throws -> Void)? = nil) throws {
+        guard !eventsBusRuntimeReady(at: skillRoot) else { return }
+        guard FileManager.default.fileExists(atPath: skillRoot
+            .appendingPathComponent("package-lock.json").path) else {
+            throw NSError(domain: "NeoSkillServices", code: 7,
+                          userInfo: [NSLocalizedDescriptionKey:
+                            "Events Bus has no dependency lockfile"])
+        }
+        if let install { try install(skillRoot) } else {
             _ = try run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"],
                         directory: skillRoot, timeout: 120)
-            guard eventsBusRuntimeReady(at: skillRoot) else {
-                throw NSError(domain: "NeoSkillServices", code: 8,
-                              userInfo: [NSLocalizedDescriptionKey:
-                                "Events Bus npm dependencies missing after setup"])
-            }
+        }
+        guard eventsBusRuntimeReady(at: skillRoot) else {
+            throw NSError(domain: "NeoSkillServices", code: 8,
+                          userInfo: [NSLocalizedDescriptionKey:
+                            "Events Bus npm dependencies missing after setup"])
         }
     }
 
@@ -318,6 +323,17 @@ enum NeoRequiredSkillServices {
         let selected = owners(optionalEnabled: optionalEnabled)
         var inventory = try states()
         var installedService = false
+        // A Skill update can remove dependencies while the already loaded
+        // services stay online, so check them on every pass. Otherwise the
+        // MCP provider and the next history restart fail indefinitely.
+        if let events = selected.first(where: { $0.name == "events-bus" }),
+           let script = try? scriptPath(for: events) {
+            do {
+                try ensureEventsBusRuntime(at: script.deletingLastPathComponent().deletingLastPathComponent())
+            } catch {
+                NSLog("Neo Skill events-bus runtime repair: %@", error.localizedDescription)
+            }
+        }
         for owner in selected where !missingServices(for: owner, states: inventory).isEmpty {
             do {
                 if owner.name == "events-bus", inventory["events-bus-service"] != nil,
