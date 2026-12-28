@@ -42,7 +42,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private let services = NeoYServiceRegistry.shared
     private let store = CaptureTourStore.shared
-    private lazy var recordingPlans = RecordingPlanController(store: CaptureTourStore.shared)
+    private var recordingPlans: RecordingPlanController { RecordingPlanController.shared }
     private var server: MCPServer?
     private var window: NSWindow?
     private var setupWindow: NSWindow?

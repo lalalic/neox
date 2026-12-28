@@ -9,6 +9,7 @@ import SwiftUI
 /// feedback; the prompt panel is left out of screen recordings.
 @MainActor
 final class RecordingPlanController: NSObject, NSWindowDelegate {
+    static let shared = RecordingPlanController(store: .shared)
     let store: CaptureTourStore
     let recorder: PlanTakeRecorder
     private var window: NSWindow?
@@ -19,7 +20,15 @@ final class RecordingPlanController: NSObject, NSWindowDelegate {
         recorder = PlanTakeRecorder(store: store)
     }
 
+    /// The plan lives on the owner's Neo site (the workshop); Neo.app keeps
+    /// the native recording. Opens it in the default browser.
     func showPlan() {
+        NSWorkspace.shared.open(RecordingPlanSite.pageURL)
+    }
+
+    /// The older native plan window. The site page replaced it; kept for
+    /// development when the personal site is switched off.
+    func showNativePlan() {
         guard #available(macOS 14.0, *) else { return }
         if window == nil {
             let root = RecordingPlanView(controller: self, store: store, recorder: recorder)
@@ -84,10 +93,11 @@ final class RecordingPlanController: NSObject, NSWindowDelegate {
         record(shot.id)
     }
 
+    /// Close the prompt panel; the site page shows the result.
     func backToPlan() {
         recorder.reset()
         panel?.orderOut(nil)
-        showPlan()
+        if window?.isVisible == false, window != nil { window?.makeKeyAndOrderFront(nil) }
     }
 
     private func showPanel() {

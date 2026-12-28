@@ -24,6 +24,12 @@ targets:
         buildPhase: resources
       - path: Resources/SpriteStudio.html
         buildPhase: resources
+      - path: Resources/RecordingPlan.html
+        buildPhase: resources
+      - path: Resources/RecordingPlanStyle.css
+        buildPhase: resources
+      - path: Resources/RecordingPlanApp.mjs
+        buildPhase: resources
       - path: Resources/SpriteStudioStyle.css
         buildPhase: resources
       - path: Resources/SpriteStudioApp.mjs

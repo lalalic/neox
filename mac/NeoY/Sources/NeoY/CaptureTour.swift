@@ -414,7 +414,7 @@ final class CaptureTourStore: ObservableObject {
         let usingExisting = value.decisions.values.filter { $0.status == "existing" }.count
         return Self.json([
             "state": value.state, "session_id": value.sessionID, "tour_id": plan.tourID, "title": plan.title,
-            "plan_path": planURL(plan.tourID).path, "folder": dir.path,
+            "plan_path": planURL(plan.tourID).path, "folder": dir.path, "page_url": RecordingPlanSite.pageURL.absoluteString,
             "current_shot": value.currentShotID ?? NSNull(),
             "shot_count": plan.shots.count, "kept": kept, "skipped": skipped, "using_existing": usingExisting,
             "remaining": max(0, plan.shots.count - kept - skipped - usingExisting),
@@ -434,7 +434,7 @@ enum CaptureTourTools {
         let commands: [ToolDefinition] = [
             ToolDefinition(
                 name: "tour.start",
-                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes. A plan_path named plan.json keeps its folder, so takes are saved next to it (for example a product's .market/recording next to .market/capture). A shot's existing list links footage that already exists (an automatic capture's preview, picture video and Markcut MD); the owner watches it in the panel and either uses it (status existing) or records a take.",
+                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. It opens the plan workshop page on the owner's Neo site (page_url, https://my.neo.qili2.com/recording-plan/), which shows the plan, existing footage, takes and evaluation and registers WebMCP tools (recording_plan_*) for an agent in WebHelm Design Mode; Neo.app records natively with a floating prompt panel left out of screen recordings. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes. A plan_path named plan.json keeps its folder, so takes are saved next to it (for example a product's .market/recording next to .market/capture). A shot's existing list links footage that already exists (an automatic capture's preview, picture video and Markcut MD); the owner watches it in the panel and either uses it (status existing) or records a take.",
                 parameters: schema([
                     "plan_path": stringProp("Absolute path to a plan.json file on this Mac"),
                     "manifest": stringProp("JSON-encoded plan"),

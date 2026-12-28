@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>录制计划 · Neo</title>
+<link rel="stylesheet" href="/recording-plan/style.css">
+<script type="module" src="/recording-plan/app.mjs"></script>
+</head>
+<body>
+<header id="top">
+  <input id="title" aria-label="计划名称" spellcheck="false">
+  <select id="plans" aria-label="切换计划"></select>
+  <button id="next" class="record">录下一条</button>
+  <div id="progress"><div id="bar"></div></div>
+  <p id="summary"></p>
+  <p id="live" hidden></p>
+</header>
+<main>
+  <nav id="shots" aria-label="镜头列表"></nav>
+  <section id="detail" aria-live="polite">
+    <p class="muted">正在打开录制计划…</p>
+  </section>
+</main>
+<footer id="toast" role="status" hidden></footer>
+</body>
+</html>

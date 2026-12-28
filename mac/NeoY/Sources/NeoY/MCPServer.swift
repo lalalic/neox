@@ -709,6 +709,53 @@ public final class MCPServer {
                      contentType: page.type, extraHeaders: page.headers)
             return
         }
+        if personalHost && RecordingPlanSite.owns(path) {
+            guard personalPolicy != nil, let route = RecordingPlanSite.route(path) else {
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
+                return
+            }
+            if route == .page {
+                let page = RecordingPlanSite.page(method: method, path: path, headers: headers) { refresh in
+                    personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
+                }
+                sendHTTP(connection: connection, status: page.status, body: page.body,
+                         contentType: page.contentType, extraHeaders: page.headers)
+                return
+            }
+            if let failure = RecordingPlanSite.rejection(route, method: method, headers: headers, body: body, authenticated: {
+                personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
+            }) {
+                sendHTTP(connection: connection, status: failure.status, body: failure.body,
+                         contentType: failure.contentType, extraHeaders: failure.headers)
+                return
+            }
+            let requestBody = body
+            let range = rangeHeader
+            let task = Task { @MainActor in
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                switch route {
+                case .status:
+                    let reply = RecordingPlanSite.json(RecordingPlanSite.statusObject())
+                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                                  contentType: reply.contentType, extraHeaders: reply.headers)
+                case .command:
+                    let reply = await RecordingPlanSite.perform(requestBody ?? Data())
+                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                                  contentType: reply.contentType, extraHeaders: reply.headers)
+                case .media(let id):
+                    guard let url = RecordingPlanSite.mediaURL(id), !url.lastPathComponent.hasPrefix(".") else {
+                        self.sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
+                        return
+                    }
+                    self.serveStaticFile(relativePath: url.lastPathComponent, root: url.deletingLastPathComponent(),
+                                         rangeHeader: range, headOnly: method == "HEAD", connection: connection)
+                case .page:
+                    break
+                }
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
+        }
         if personalHost && NeoSpriteStudioWeb.owns(path) {
             if let styleAction = NeoSpriteStudioAppearance.action(path) {
                 if let failure = NeoSpriteStudioAppearance.rejection(styleAction, method: method, target: requestTarget,

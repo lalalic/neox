@@ -11,6 +11,41 @@ while recording, judges every take on the spot (keep or retake, with reasons)
 and files the takes in one fixed folder so an agent can pick the kept takes
 and assemble the video (Markcut).
 
+## Site page and native support
+
+Neo.app gives native support; the page is the workshop. The plan workshop is
+a site app on the owner's Neo site, next to Sprite Studio:
+`https://my.neo.qili2.com/recording-plan/` (same personal sign-in, strict CSP,
+same-origin API). It shows the plan, plays the existing automatic footage and
+every owner take side by side, shows each take's verdict, score, issues and
+transcript, and edits titles, script lines, on-screen steps, setup, kind and
+target length. **录这一条** asks Neo.app to record: the native floating prompt
+panel opens (left out of screen recordings) and the page follows progress.
+
+- `GET /recording-plan/api/status` (header `x-neo-recording-plan: v1`) and
+  `POST /recording-plan/api/command` `{command, args}` with `select`,
+  `update_title`, `update_shot`, `add_shot`, `delete_shot`, `move_shot`,
+  `use_existing`, `keep`, `skip`, `reopen`, `record`, `reevaluate`, `reveal`,
+  `open_plan`.
+- `GET /recording-plan/media/e/<shot>/<i>/preview|video` and
+  `/media/t/<shot>/<take>/<file>` serve only files the open plan references,
+  with Range support.
+
+Every page app provides WebMCP so the owner and an agent use the same page.
+The page registers `recording_plan_get_context`, `_list_shots`,
+`_select_shot`, `_show_media`, `_seek`, `_play`, `_pause`, `_update_shot`,
+`_use_existing`, `_keep_take`, `_skip_shot`, `_reopen_shot`, `_record_shot`
+and `_reevaluate_take`; browsers without native WebMCP get the same calls on
+`window.neoRecordingPlan` (WebHelm JS). For Design Mode, start a WebHelm
+Session on the page and pair it with the owner's agent tab:
+
+```sh
+webhelm session start --url https://my.neo.qili2.com/recording-plan/
+webhelm session exec SESSION_ID <<'JS'
+await helpers.design_mode.enter()
+JS
+```
+
 ## Starting a plan
 
 - **Agent:** Neo.app MCP `tour` facade, `tour.start {plan_path | manifest | tour_id}`.
@@ -18,7 +53,8 @@ and assemble the video (Markcut).
   `kept`, `skipped`, `existing`), its linked existing footage, take files, verdict, score, summary and feedback.
   `tour.update {manifest}` replaces the shots (add, edit, reorder, remove) and
   keeps recorded takes; `tour.plans` lists saved plans; `tour.cancel` closes.
-- **Owner:** menu bar → **录制计划…** opens the panel and its saved plans.
+- **Owner:** menu bar → **录制计划…** opens the site page in the browser.
+  `tour.start` opens it too and returns `page_url`.
 
 Starting a plan with the same `tour_id` again resumes it and keeps its takes.
 A `plan_path` named `plan.json` keeps its folder: the plan, progress and takes
