@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数字人 Playground · Neo</title>
+<link rel="stylesheet" href="/digital-human/style.css">
+<script type="module" src="/digital-human/app.mjs"></script>
+</head>
+<body>
+<header id="top">
+  <h1>数字人 Playground</h1>
+  <p id="summary" class="muted">正在打开…</p>
+</header>
+<main>
+  <aside id="side">
+    <section class="card" id="run-form">
+      <h3>开一次</h3>
+      <label for="pick-video">视频（你的几秒自拍）</label>
+      <select id="pick-video" class="field"></select>
+      <label for="pick-voice">声音</label>
+      <select id="pick-voice" class="field"></select>
+      <label for="pick-method">方案</label>
+      <select id="pick-method" class="field"></select>
+      <div id="prompt-box" hidden>
+        <label for="prompt">画面描述（用 video1 指你的视频，Audio 1 指声音）</label>
+        <textarea id="prompt"></textarea>
+      </div>
+      <p id="estimate" class="note"></p>
+      <button id="start" class="primary">开跑</button>
+    </section>
+    <section class="card" id="methods-card">
+      <h3>方案对比</h3>
+      <div id="methods"></div>
+    </section>
+    <section class="card" id="sources-card">
+      <h3>素材</h3>
+      <div id="sources"></div>
+      <label for="source-path">加素材：这台 Mac 上的文件路径</label>
+      <div class="row"><input id="source-path" class="field grow" placeholder="/Users/…/selfie.mov"><button id="add-source">加入</button></div>
+    </section>
+    <section class="card" id="import-card">
+      <h3>导入外部结果</h3>
+      <p class="note">HeyGen、可灵、Seedance、Muse 等做好的 mp4，放进来一起打分。</p>
+      <label for="import-path">文件路径</label>
+      <input id="import-path" class="field" placeholder="/Users/…/heygen.mp4">
+      <label for="import-method">来自</label>
+      <select id="import-method" class="field"></select>
+      <div class="row">
+        <span class="grow"><label for="import-cost">花费 USD</label><input id="import-cost" class="field" inputmode="decimal"></span>
+        <span class="grow"><label for="import-wall">用时（分钟）</label><input id="import-wall" class="field" inputmode="decimal"></span>
+      </div>
+      <label for="import-notes">备注</label>
+      <input id="import-notes" class="field">
+      <button id="import">导入</button>
+    </section>
+  </aside>
+  <section id="board">
+    <div class="row" id="board-bar">
+      <h2 class="grow">结果</h2>
+      <label class="inline"><input type="checkbox" id="only-done"> 只看做好的</label>
+      <button id="compare" disabled>并排同步播放</button>
+    </div>
+    <div id="compare-view" hidden></div>
+    <div id="runs"></div>
+  </section>
+</main>
+<dialog id="log-dialog"><pre id="log-text"></pre><button id="log-close">关闭</button></dialog>
+<footer id="toast" role="status" hidden></footer>
+</body>
+</html>

@@ -30,6 +30,18 @@ targets:
         buildPhase: resources
       - path: Resources/RecordingPlanApp.mjs
         buildPhase: resources
+      - path: Resources/DigitalHuman.html
+        buildPhase: resources
+      - path: Resources/DigitalHumanStyle.css
+        buildPhase: resources
+      - path: Resources/DigitalHumanApp.mjs
+        buildPhase: resources
+      - path: Resources/DigitalHumanMethods.json
+        buildPhase: resources
+      - path: Resources/Scripts/neo-dh-run.sh
+        buildPhase: resources
+      - path: Resources/Scripts/neo-dh-infinitetalk-kernel.py
+        buildPhase: resources
       - path: Resources/SpriteStudioStyle.css
         buildPhase: resources
       - path: Resources/SpriteStudioApp.mjs

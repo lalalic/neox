@@ -61,6 +61,7 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         if value == "/dashboard/" || value == "/dashboard/index.html" { return "/dashboard/" }
         if value == NeoSpriteStudioLive.entry || value == NeoSpriteStudioLive.alias { return NeoSpriteStudioLive.entry }
         if value == RecordingPlanSite.entry || value == RecordingPlanSite.alias { return RecordingPlanSite.entry }
+        if value == DigitalHumanSite.entry || value == DigitalHumanSite.alias { return DigitalHumanSite.entry }
         if value == NeoSpriteStudioWeb.entry || value == NeoSpriteStudioWeb.entryWithoutSlash {
             return NeoSpriteStudioWeb.entry
         }

@@ -344,9 +344,11 @@ enum RecordingPlanSite {
 enum RecordingPlanDesignMode {
     private static let sessionKey = "NeoRecordingPlanWebHelmSession"
 
-    static func open(_ url: URL) {
+    /// `key` keeps one WebHelm Session per Neo 小程序 (the recording plan's by default).
+    static func open(_ url: URL, sessionKey key: String? = nil) {
+        let key = key ?? sessionKey
         Task.detached(priority: .userInitiated) {
-            let entered = enter(url)
+            let entered = enter(url, sessionKey: key)
             if !entered { await MainActor.run { _ = NSWorkspace.shared.open(url) } }
         }
     }
@@ -392,7 +394,8 @@ enum RecordingPlanDesignMode {
         return result["ok"] as? Bool == true && result["error"] == nil
     }
 
-    static func enter(_ url: URL) -> Bool {
+    static func enter(_ url: URL, sessionKey key: String? = nil) -> Bool {
+        let key = key ?? sessionKey
         guard let cli = webhelm() else { return false }
         let target = url.absoluteString
         let code = """
@@ -401,10 +404,10 @@ enum RecordingPlanDesignMode {
         await helpers.design_mode.enter();
         console.log('design-mode');
         """
-        if let saved = UserDefaults.standard.string(forKey: sessionKey), exec(cli, session: saved, code: code) { return true }
+        if let saved = UserDefaults.standard.string(forKey: key), exec(cli, session: saved, code: code) { return true }
         guard let started = run(cli, ["session", "start", "--url", target]),
               let session = started["session_id"] as? String else { return false }
-        UserDefaults.standard.set(session, forKey: sessionKey)
+        UserDefaults.standard.set(session, forKey: key)
         Thread.sleep(forTimeInterval: 1.5)
         return exec(cli, session: session, code: code)
     }

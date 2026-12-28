@@ -1,0 +1,131 @@
+import XCTest
+@testable import NeoY
+
+@MainActor
+final class DigitalHumanSiteTests: XCTestCase {
+    private let origin = NeoPersonalBrowser.origin
+
+    private func tempLab(methods: [DigitalHumanMethod] = []) throws -> (DigitalHumanLab, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return (DigitalHumanLab(directory: root.appendingPathComponent("lab"), methods: methods), root)
+    }
+
+    private func method(_ id: String, free: Bool = false, perSecond: Double = 0.01, argv: [String]? = ["true"]) -> DigitalHumanMethod {
+        DigitalHumanMethod(id: id, name: id, family: "lip_sync", provider: "test", runsOn: "test", free: free,
+                           usdPerOutputSecond: perSecond, usdPerInputVideoSecond: nil, inputVideoBilledMaxS: nil,
+                           estWallSPerOutputS: nil, estWallFixedS: nil, maxVoiceS: 10, keepsBackground: true,
+                           needs: ["video", "voice"], pros: [], cons: [], argv: argv, note: nil)
+    }
+
+    func testRoutes() {
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/"), .page)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human"), .page)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/app.mjs"), .page)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/style.css"), .page)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/api/status"), .status)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/api/command"), .command)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/media/r/x"), .media("r/x"))
+        XCTAssertNil(DigitalHumanSite.route("/digital-human/other.js"))
+        XCTAssertTrue(DigitalHumanSite.owns("/digital-human/x"))
+        XCTAssertFalse(DigitalHumanSite.owns("/recording-plan/"))
+    }
+
+    func testAPIRequiresSameOriginIntentAndSignIn() {
+        let good = ["sec-fetch-site": "same-origin", "x-neo-digital-human": "v1", "origin": origin, "content-type": "application/json"]
+        let body = Data("{\"command\":\"read_log\"}".utf8)
+        XCTAssertNil(DigitalHumanSite.rejection(.status, method: "GET", headers: good, body: nil) { true })
+        XCTAssertNil(DigitalHumanSite.rejection(.command, method: "POST", headers: good, body: body) { true })
+        XCTAssertEqual(DigitalHumanSite.rejection(.command, method: "POST", headers: good, body: body) { false }?.status, 401)
+        var cross = good; cross["sec-fetch-site"] = "cross-site"
+        XCTAssertEqual(DigitalHumanSite.rejection(.command, method: "POST", headers: cross, body: body) { true }?.status, 403)
+        var noIntent = good; noIntent["x-neo-digital-human"] = nil
+        XCTAssertEqual(DigitalHumanSite.rejection(.status, method: "GET", headers: noIntent, body: nil) { true }?.status, 403)
+        var otherIntent = good; otherIntent["x-neo-digital-human"] = nil; otherIntent["x-neo-recording-plan"] = "v1"
+        XCTAssertEqual(DigitalHumanSite.rejection(.command, method: "POST", headers: otherIntent, body: body) { true }?.status, 403)
+        var otherOrigin = good; otherOrigin["origin"] = "https://evil.example"
+        XCTAssertEqual(DigitalHumanSite.rejection(.command, method: "POST", headers: otherOrigin, body: body) { true }?.status, 403)
+        XCTAssertEqual(DigitalHumanSite.rejection(.command, method: "GET", headers: good, body: nil) { true }?.status, 405)
+        let media = ["sec-fetch-site": "same-origin", "sec-fetch-dest": "video"]
+        XCTAssertNil(DigitalHumanSite.rejection(.media("s/x"), method: "GET", headers: media, body: nil) { true })
+        XCTAssertEqual(DigitalHumanSite.rejection(.media("s/x"), method: "GET", headers: ["sec-fetch-dest": "video"], body: nil) { true }?.status, 403)
+        XCTAssertEqual(DigitalHumanSite.rejection(.media("s/x"), method: "GET", headers: ["sec-fetch-site": "same-origin", "sec-fetch-dest": "document"], body: nil) { true }?.status, 403)
+    }
+
+    func testBundledMethodsDecodeAndOnlyRemoteRunnersAreRunnable() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/DigitalHumanMethods.json")
+        let methods = DigitalHumanLab.decodeMethods(try Data(contentsOf: url))
+        XCTAssertGreaterThanOrEqual(methods.count, 6)
+        XCTAssertEqual(Set(methods.map(\.id)).count, methods.count)
+        for m in methods where m.runnable {
+            XCTAssertEqual(Array(m.argv!.prefix(2)), ["zsh", "{scripts}/neo-dh-run.sh"], m.id)
+            XCTAssertEqual(m.argv![2], m.id)
+            XCTAssertFalse(m.pros.isEmpty || m.cons.isEmpty, m.id)
+        }
+        XCTAssertTrue(methods.contains { $0.id == "infinitetalk-kaggle" && $0.free })
+        let wan = try XCTUnwrap(methods.first { $0.id == "happywan-r2v" })
+        XCTAssertEqual(wan.estimate(voiceS: 10, videoS: 8), 0.084 * 15, accuracy: 0.001)
+    }
+
+    func testSourcesMediaAndPaidRunNeedsConfirmedCost() async throws {
+        let (lab, root) = try tempLab(methods: [method("paid"), method("free", free: true, perSecond: 0)])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = root.appendingPathComponent("me.mp4"), voice = root.appendingPathComponent("me.wav"), text = root.appendingPathComponent("x.txt")
+        for f in [video, voice, text] { try Data("x".utf8).write(to: f) }
+        let v = try await lab.addSource(path: video.path, kind: nil, label: "自拍")
+        let a = try await lab.addSource(path: voice.path, kind: "voice", label: nil)
+        XCTAssertEqual(v.kind, "video"); XCTAssertEqual(a.kind, "voice"); XCTAssertEqual(a.label, "me.wav")
+        let again = try await lab.addSource(path: video.path, kind: nil, label: nil)
+        XCTAssertEqual(again.id, v.id)
+        do { _ = try await lab.addSource(path: text.path, kind: nil, label: nil); XCTFail("text accepted") } catch {}
+        do { _ = try await lab.addSource(path: voice.path + ".missing.wav", kind: nil, label: nil); XCTFail("missing accepted") } catch {}
+        do { _ = try await lab.addSource(path: video.path, kind: "voice", label: nil); XCTFail("wrong kind accepted") } catch {}
+        XCTAssertEqual(lab.mediaURL("s/\(v.id)")?.path, video.resolvingSymlinksInPath().path)
+        XCTAssertNil(lab.mediaURL("s/../x"))
+        XCTAssertNil(lab.mediaURL("r/nothing"))
+        XCTAssertNil(lab.mediaURL("s/\(v.id)/extra"))
+
+        // Stub files have no duration, so a paid estimate is 0 and needs no confirmation.
+        XCTAssertEqual(lab.estimate(method: method("paid"), video: v.id, voice: a.id), 0)
+        XCTAssertEqual(method("paid").estimate(voiceS: 5, videoS: nil), 0.05, accuracy: 0.0001)
+        do { _ = try lab.start(method: "external-none", video: v.id, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("unknown method") } catch {}
+        do { _ = try lab.start(method: "free", video: nil, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("missing video") } catch {}
+    }
+
+    func testRatingsSummaryAndImport() async throws {
+        let (lab, root) = try tempLab(methods: [method("paid")])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a.mp4"), b = root.appendingPathComponent("b.mp4")
+        for f in [a, b] { try Data("x".utf8).write(to: f) }
+        let cheap = try await lab.importResult(path: a.path, method: "paid", label: nil, video: nil, voice: nil, costUSD: 0.1, wallS: 60, notes: nil)
+        let dear = try await lab.importResult(path: b.path, method: nil, label: "HeyGen", video: nil, voice: nil, costUSD: 2, wallS: nil, notes: "n")
+        XCTAssertEqual(dear.methodName, "HeyGen"); XCTAssertEqual(dear.method, "external"); XCTAssertEqual(cheap.methodName, "paid")
+        XCTAssertEqual(lab.mediaURL("r/\(cheap.id)")?.path, a.resolvingSymlinksInPath().path)
+        try lab.rate(cheap.id, ratings: ["lip_sync": 4, "realism": 4], notes: "ok")
+        try lab.rate(dear.id, ratings: ["overall": 5], notes: nil)
+        XCTAssertThrowsError(try lab.rate(dear.id, ratings: ["overall": 6], notes: nil))
+        XCTAssertEqual(lab.run(cheap.id)?.ratings.mean, 4)
+        XCTAssertEqual(lab.summary()["best_quality"] as? String, dear.id)
+        // No duration on these stub files, so no cost per minute and no best value.
+        XCTAssertNil(lab.summary()["best_value"])
+        try lab.rate(dear.id, ratings: ["overall": nil], notes: nil)
+        XCTAssertNil(lab.run(dear.id)?.ratings.mean)
+        // Saved and read back.
+        let again = DigitalHumanLab(directory: lab.directory, methods: lab.methods)
+        XCTAssertEqual(again.lab.runs.count, 2)
+        XCTAssertEqual(again.run(cheap.id)?.notes, "ok")
+        try again.deleteRun(dear.id)
+        XCTAssertNil(again.run(dear.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: b.path), "an imported file is never deleted")
+    }
+
+    func testStatusObjectShape() throws {
+        let (lab, root) = try tempLab(methods: [method("paid")])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let status = DigitalHumanSite.statusObject(lab: lab)
+        XCTAssertEqual(status["page_url"] as? String, DigitalHumanSite.pageURL.absoluteString)
+        XCTAssertEqual((status["methods"] as? [[String: Any]])?.first?["runnable"] as? Bool, true)
+        XCTAssertEqual((status["runs"] as? [Any])?.count, 0)
+    }
+}
