@@ -106,20 +106,25 @@ public struct CaptureShot: Codable, Sendable, Equatable, Identifiable {
     public var framing: CaptureFraming?
     public var quality: CaptureQuality?
     public var notes: [String: String]?
+    /// Footage that already exists for this shot, such as an automatic
+    /// capture from the product's material library, so the owner can watch
+    /// it and decide whether the shot still needs a human take.
+    public var existing: [ExistingCapture]?
 
     public init(id: String, title: String, kind: String = "screen", instruction: String? = nil, script: String? = nil,
                 actions: [String]? = nil, setup: String? = nil, priority: String? = nil, targetDurationS: Double? = nil,
                 camera: String = "front", orientation: String = "landscape", lens: String = "default",
-                framing: CaptureFraming? = nil, quality: CaptureQuality? = nil, notes: [String: String]? = nil) {
+                framing: CaptureFraming? = nil, quality: CaptureQuality? = nil, notes: [String: String]? = nil,
+                existing: [ExistingCapture]? = nil) {
         self.id = id; self.title = title; self.kind = kind; self.instruction = instruction; self.script = script
         self.actions = actions; self.setup = setup; self.priority = priority; self.targetDurationS = targetDurationS
         self.camera = camera; self.orientation = orientation; self.lens = lens; self.framing = framing
-        self.quality = quality; self.notes = notes
+        self.quality = quality; self.notes = notes; self.existing = existing
     }
 
     enum CodingKeys: String, CodingKey {
         case id, title, kind, instruction, script, actions, setup, priority, targetDurationS = "target_duration_s"
-        case camera, orientation, lens, framing, quality, notes
+        case camera, orientation, lens, framing, quality, notes, existing
     }
 
     public init(from decoder: Decoder) throws {
@@ -144,6 +149,7 @@ public struct CaptureShot: Codable, Sendable, Equatable, Identifiable {
         framing = try c.decodeIfPresent(CaptureFraming.self, forKey: .framing)
         quality = try c.decodeIfPresent(CaptureQuality.self, forKey: .quality)
         notes = try c.decodeIfPresent([String: String].self, forKey: .notes)
+        existing = try c.decodeIfPresent([ExistingCapture].self, forKey: .existing)
     }
 
     /// camera for the version 1 alias, otherwise the kind as written.
@@ -157,6 +163,59 @@ public struct CaptureShot: Codable, Sendable, Equatable, Identifiable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
     }
+}
+
+/// A finished or partial recording made outside the plan (for example by an
+/// automatic capture run). Paths are relative to the plan folder unless
+/// absolute. `preview` is the edited cut with narration when one exists;
+/// `video` is the raw picture.
+public struct ExistingCapture: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { captureID ?? video ?? preview ?? title ?? "existing" }
+    public var source: String
+    public var captureID: String?
+    public var title: String?
+    /// VERIFIED, PARTIAL, PLANNED or another library status.
+    public var status: String?
+    public var statusLabel: String?
+    public var producedOn: String?
+    public var video: String?
+    public var preview: String?
+    public var markcut: String?
+    public var images: [String]?
+    public var durationS: Double?
+    public var note: String?
+
+    public init(source: String = "auto_capture", captureID: String? = nil, title: String? = nil, status: String? = nil,
+                statusLabel: String? = nil, producedOn: String? = nil, video: String? = nil, preview: String? = nil,
+                markcut: String? = nil, images: [String]? = nil, durationS: Double? = nil, note: String? = nil) {
+        self.source = source; self.captureID = captureID; self.title = title; self.status = status
+        self.statusLabel = statusLabel; self.producedOn = producedOn; self.video = video; self.preview = preview
+        self.markcut = markcut; self.images = images; self.durationS = durationS; self.note = note
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case source, captureID = "capture_id", title, status, statusLabel = "status_label", producedOn = "produced_on"
+        case video, preview, markcut, images, durationS = "duration_s", note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "auto_capture"
+        captureID = try c.decodeIfPresent(String.self, forKey: .captureID)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        statusLabel = try c.decodeIfPresent(String.self, forKey: .statusLabel)
+        producedOn = try c.decodeIfPresent(String.self, forKey: .producedOn)
+        video = try c.decodeIfPresent(String.self, forKey: .video)
+        preview = try c.decodeIfPresent(String.self, forKey: .preview)
+        markcut = try c.decodeIfPresent(String.self, forKey: .markcut)
+        images = try c.decodeIfPresent([String].self, forKey: .images)
+        durationS = try c.decodeIfPresent(Double.self, forKey: .durationS)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+    }
+
+    /// True when there is something to watch.
+    public var hasFootage: Bool { video != nil || preview != nil }
 }
 
 public struct CaptureFraming: Codable, Sendable, Equatable {

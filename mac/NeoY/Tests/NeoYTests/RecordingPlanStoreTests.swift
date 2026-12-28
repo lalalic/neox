@@ -67,6 +67,40 @@ final class RecordingPlanStoreTests: XCTestCase {
         XCTAssertEqual(reopened.listPlans().first?.id, "demo-plan")
     }
 
+    func testPlanInLibraryFolderWithExistingFootage() throws {
+        // A plan.json in a product library keeps its folder; existing
+        // footage resolves relative to it and can stand in for a take.
+        let library = root.appendingPathComponent("library/.market", isDirectory: true)
+        let folder = library.appendingPathComponent("recording", isDirectory: true)
+        try FileManager.default.createDirectory(at: library.appendingPathComponent("capture"), withIntermediateDirectories: true)
+        try Data("v".utf8).write(to: library.appendingPathComponent("capture/a.mp4"))
+        let auto = ExistingCapture(captureID: "a", status: "VERIFIED", video: "../capture/a.mp4", markcut: "../capture/a.md")
+        let a = CaptureShot(id: "a", title: "A", kind: "screen", existing: [auto])
+        let b = CaptureShot(id: "b", title: "B", kind: "screen")
+        let store = CaptureTourStore(root: root.appendingPathComponent("neo"), defaults: defaults)
+        try store.start(plan([a, b]), folder: folder)
+        XCTAssertEqual(store.directory("demo-plan").standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("plan.json").path))
+        XCTAssertEqual(store.existingURL(auto.video)?.path, library.appendingPathComponent("capture/a.mp4").standardizedFileURL.path)
+        XCTAssertTrue(try store.nextTakeFiles(for: b).main.path.hasPrefix(folder.standardizedFileURL.path))
+
+        store.useExisting(shotID: "a", capture: "a", advance: true)
+        XCTAssertEqual(store.status(of: "a"), "existing")
+        XCTAssertEqual(store.session?.currentShotID, "b")
+        let status = try JSONSerialization.jsonObject(with: Data(store.statusJSON().utf8)) as? [String: Any]
+        XCTAssertEqual(status?["using_existing"] as? Int, 1)
+        XCTAssertEqual(status?["remaining"] as? Int, 1)
+        let first = (status?["shots"] as? [[String: Any]])?.first
+        XCTAssertEqual(first?["uses_existing"] as? Bool, true)
+        XCTAssertNotNil(((first?["existing"] as? [[String: Any]])?.first)?["video"] as? String)
+
+        // A new store finds the linked plan again.
+        let reopened = CaptureTourStore(root: root.appendingPathComponent("neo"), defaults: defaults)
+        XCTAssertEqual(reopened.plan?.shots.first?.existing?.first?.captureID, "a")
+        XCTAssertEqual(reopened.listPlans().map(\.id), ["demo-plan"])
+        XCTAssertEqual(reopened.status(of: "a"), "existing")
+    }
+
     func testStartingTheSamePlanAgainKeepsTakes() throws {
         let store = CaptureTourStore(root: root, defaults: defaults)
         let a = CaptureShot(id: "a", title: "A")

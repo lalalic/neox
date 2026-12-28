@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import AppKit
 import RecordingPlanKit
 import SwiftUI
@@ -128,6 +129,17 @@ final class RecordingPlanController: NSObject, NSWindowDelegate {
         NSWorkspace.shared.open(url)
     }
 
+    func openExisting(_ path: String?) {
+        guard let url = store.existingURL(path), FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func revealExisting(_ item: ExistingCapture) {
+        let urls = [item.preview, item.video, item.markcut].compactMap { store.existingURL($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
     func reveal(_ take: PlanTake) {
         let urls = take.files.compactMap { store.url(forRelative: $0) }
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
@@ -135,6 +147,7 @@ final class RecordingPlanController: NSObject, NSWindowDelegate {
 }
 
 enum PlanText {
+    static let footage = Color(red: 0.10, green: 0.58, blue: 0.60)
     static func kind(_ kind: String) -> String {
         switch kind {
         case "screen": "录屏"
@@ -155,9 +168,19 @@ enum PlanText {
         switch status {
         case "kept": ("已过", "checkmark.circle.fill", .green)
         case "skipped": ("跳过", "forward.circle", .secondary)
+        case "existing": ("用已有", "film.circle.fill", footage)
         case "review": ("待确认", "hand.thumbsup.circle", .blue)
         case "retake": ("要重录", "arrow.counterclockwise.circle", .orange)
         default: ("待录", "circle", .secondary)
+        }
+    }
+    static func capture(_ item: ExistingCapture) -> String {
+        if let label = item.statusLabel { return label }
+        switch item.status {
+        case "VERIFIED": return "已验证"
+        case "PARTIAL": return "部分完成"
+        case "PLANNED": return "只有计划"
+        default: return item.status ?? "已有"
         }
     }
     static func clock(_ seconds: Double) -> String {
@@ -228,6 +251,8 @@ struct RecordingPlanView: View {
     private func header(_ plan: CaptureTourManifest, _ session: CaptureTourSession) -> some View {
         let kept = session.decisions.values.filter { $0.status == "kept" }.count
         let skipped = session.decisions.values.filter { $0.status == "skipped" }.count
+        let existing = session.decisions.values.filter { $0.status == "existing" }.count
+        let withFootage = plan.shots.filter { $0.existing?.contains(where: \.hasFootage) == true }.count
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 TextField("计划名称", text: Binding(get: { plan.title }, set: { store.updateTitle($0) }))
@@ -248,10 +273,10 @@ struct RecordingPlanView: View {
                         .disabled(recorder.isBusy)
                 }
             }
-            ProgressView(value: Double(kept + skipped), total: Double(max(1, plan.shots.count)))
+            ProgressView(value: Double(kept + skipped + existing), total: Double(max(1, plan.shots.count)))
             Text(session.state == "completed"
-                 ? "全部录完了：过了 \(kept) 条，跳过 \(skipped) 条。素材在素材文件夹里，可以拿去拼片。"
-                 : "已过 \(kept) / \(plan.shots.count)，跳过 \(skipped)。下一条：\(store.currentShot?.title ?? "")")
+                 ? "全部定了：我录的 \(kept) 条，用已有的 \(existing) 条，跳过 \(skipped) 条。素材在素材文件夹里，可以拿去拼片。"
+                 : "已过 \(kept)，用已有 \(existing)，跳过 \(skipped)，共 \(plan.shots.count) 条（\(withFootage) 条有自动录好的视频）。下一条：\(store.currentShot?.title ?? "")")
                 .font(.callout).foregroundStyle(.secondary)
         }
         .padding(16)
@@ -294,6 +319,9 @@ struct RecordingPlanView: View {
                     Label(PlanText.kind(shot.captureKind), systemImage: PlanText.kindSymbol(shot.captureKind))
                     if let p = shot.priority { Text(p) }
                     Text(status.0)
+                    if let item = shot.existing?.first(where: \.hasFootage) {
+                        Label(PlanText.capture(item), systemImage: "film").foregroundStyle(PlanText.footage)
+                    }
                     if !takes.isEmpty { Text("\(takes.count) 遍") }
                     if let score = takes.first?.evaluation?.score { Text("\(score) 分") }
                 }
@@ -335,6 +363,7 @@ struct ShotDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let items = shot.existing, !items.isEmpty { existingSection(items) }
                 editor
                 HStack {
                     Button { controller.record(shot.id) } label: { Label("录这一条", systemImage: "record.circle") }
@@ -349,6 +378,23 @@ struct ShotDetailView: View {
                 takes
             }
             .padding(18)
+        }
+    }
+
+    private func existingSection(_ items: [ExistingCapture]) -> some View {
+        let decision = store.session?.decisions[shot.id]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("已经有的录制").font(.headline)
+            ForEach(items) { item in
+                ExistingCaptureCard(item: item,
+                                    url: store.existingURL(item.preview) ?? store.existingURL(item.video),
+                                    rawURL: item.preview != nil ? store.existingURL(item.video) : nil,
+                                    chosen: decision?.status == "existing" && (decision?.capture == nil || decision?.capture == item.captureID),
+                                    onUse: { store.useExisting(shotID: shot.id, capture: item.captureID) },
+                                    onRecord: { store.reopen(shotID: shot.id); controller.record(shot.id) },
+                                    onOpenMarkcut: { controller.openExisting(item.markcut) },
+                                    onReveal: { controller.revealExisting(item) })
+            }
         }
     }
 
@@ -443,6 +489,76 @@ struct TakeCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.07)))
+    }
+}
+
+/// One piece of footage that already exists for a shot, with a player, so
+/// the owner can judge whether the shot still needs a human take.
+@available(macOS 14.0, *)
+struct ExistingCaptureCard: View {
+    let item: ExistingCapture
+    let url: URL?
+    let rawURL: URL?
+    let chosen: Bool
+    let onUse: () -> Void
+    let onRecord: () -> Void
+    let onOpenMarkcut: () -> Void
+    let onReveal: () -> Void
+    @State private var player: AVPlayer?
+    @State private var showingRaw = false
+
+    private var available: Bool { url.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "film").foregroundStyle(PlanText.footage)
+                Text(item.source == "auto_capture" ? "自动录制" : item.source).font(.subheadline.bold())
+                Text(PlanText.capture(item)).font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill((item.status == "VERIFIED" ? Color.green : Color.orange).opacity(0.2)))
+                if let day = item.producedOn { Text(day).font(.caption).foregroundStyle(.secondary) }
+                if let d = item.durationS { Text(PlanText.clock(d)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                if chosen { Label("已选用，不用录", systemImage: "checkmark.seal.fill").font(.caption).foregroundStyle(PlanText.footage) }
+                Spacer()
+            }
+            if available, let player {
+                VideoPlayer(player: player).frame(minHeight: 220, idealHeight: 280).clipShape(RoundedRectangle(cornerRadius: 8))
+                if rawURL != nil {
+                    Picker("", selection: $showingRaw) {
+                        Text("成片预览（带旁白）").tag(false)
+                        Text("原始画面").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+                    .onChange(of: showingRaw) { _, raw in load(raw ? rawURL : url) }
+                }
+            } else if !item.hasFootage {
+                Text("这条还没有自动录好的视频，只有录制说明。").font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("视频文件不在了：\(url?.path ?? "")").font(.callout).foregroundStyle(.orange)
+            }
+            if let note = item.note, !note.isEmpty {
+                Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled)
+            }
+            HStack {
+                if item.hasFootage && !chosen {
+                    Button { onUse() } label: { Label("用这个，不用我录", systemImage: "checkmark.circle") }
+                        .buttonStyle(.borderedProminent).tint(PlanText.footage)
+                }
+                Button { onRecord() } label: { Label(item.hasFootage ? "还是我来录" : "我来录", systemImage: "record.circle") }
+                if item.markcut != nil { Button("打开录制说明", action: onOpenMarkcut).buttonStyle(.link) }
+                if item.hasFootage { Button("在 Finder 显示", action: onReveal).buttonStyle(.link) }
+                Spacer()
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(PlanText.footage.opacity(0.06)))
+        .onAppear { if available, player == nil { load(url) } }
+        .onDisappear { player?.pause() }
+    }
+
+    private func load(_ target: URL?) {
+        player?.pause()
+        player = target.map { AVPlayer(url: $0) }
     }
 }
 

@@ -19,6 +19,21 @@ final class RecordingPlanKitTests: XCTestCase {
         XCTAssertEqual(plan.speechLanguage, "zh")
     }
 
+    func testExistingCapturesRoundTrip() throws {
+        let raw = #"""
+        {"version":2,"tour_id":"p","title":"P","shots":[{"id":"a","title":"A","kind":"screen",
+          "existing":[{"capture_id":"a","status":"VERIFIED","status_label":"已验证","video":"../capture/a.mp4",
+                       "preview":"../../run/evidence/preview.mp4","duration_s":30.5}]}]}
+        """#
+        let plan = try JSONDecoder().decode(CaptureTourManifest.self, from: Data(raw.utf8)).validated()
+        let item = try XCTUnwrap(plan.shots[0].existing?.first)
+        XCTAssertEqual(item.source, "auto_capture")
+        XCTAssertTrue(item.hasFootage)
+        XCTAssertEqual(item.durationS, 30.5)
+        let again = try JSONDecoder().decode(CaptureTourManifest.self, from: JSONEncoder().encode(plan))
+        XCTAssertEqual(again, plan)
+    }
+
     func testRejectsUnsafeIDsAndKinds() {
         let bad = CaptureTourManifest(tourID: "../x", title: "T", shots: [CaptureShot(id: "a", title: "A")])
         XCTAssertThrowsError(try bad.validated())

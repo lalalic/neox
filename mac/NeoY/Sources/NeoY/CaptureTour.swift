@@ -19,10 +19,12 @@ struct PlanTake: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// The owner's decision on a shot: kept (with the take used) or skipped.
+/// The owner's decision on a shot: kept (with the take used), skipped, or
+/// existing (an automatic capture already covers it, so no human take).
 struct PlanShotDecision: Codable, Sendable, Equatable {
     var status: String
     var take: Int?
+    var capture: String?
 }
 
 /// Progress for one plan, saved next to plan.json as progress.json.
@@ -42,9 +44,11 @@ struct CaptureTourSession: Codable, Sendable, Equatable {
     }
 }
 
-/// Recording plans (录制计划) live in one fixed folder so agents can find
-/// every take: `<Neo data>/recording-plans/<tour_id>/plan.json`,
+/// Recording plans (录制计划): each plan folder holds `plan.json`,
 /// `progress.json` and `takes/<shot_id>/take-<n>.mov` with `take-<n>.json`.
+/// A plan folder is `<Neo data>/recording-plans/<tour_id>/` unless the plan
+/// was opened from a plan.json somewhere else, such as a product's material
+/// library next to its automatic captures; `links.json` remembers where.
 @MainActor
 final class CaptureTourStore: ObservableObject {
     static let shared = CaptureTourStore()
@@ -56,6 +60,9 @@ final class CaptureTourStore: ObservableObject {
     private let decoder: JSONDecoder
     private static let activeKey = "NeoRecordingPlanActiveTour"
     private let defaults: UserDefaults
+    /// tour_id -> plan folder outside `root`.
+    private var links: [String: String] = [:]
+    private var linksURL: URL { root.appendingPathComponent("links.json") }
 
     init(root: URL = NeoYPaths.supportDirectory.appendingPathComponent("recording-plans", isDirectory: true),
          defaults: UserDefaults = .standard) {
@@ -67,12 +74,31 @@ final class CaptureTourStore: ObservableObject {
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        links = (try? Data(contentsOf: linksURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         if let active = defaults.string(forKey: Self.activeKey) { try? open(tourID: active, notify: false) }
     }
 
     // MARK: locations
 
-    func directory(_ tourID: String) -> URL { root.appendingPathComponent(tourID, isDirectory: true) }
+    func directory(_ tourID: String) -> URL {
+        if let path = links[tourID] { return URL(fileURLWithPath: path, isDirectory: true) }
+        return root.appendingPathComponent(tourID, isDirectory: true)
+    }
+
+    private func setLink(_ tourID: String, folder: URL?) {
+        let standard = folder?.standardizedFileURL.path
+        let defaultPath = root.appendingPathComponent(tourID, isDirectory: true).standardizedFileURL.path
+        links[tourID] = (standard == nil || standard == defaultPath) ? nil : standard
+        if let data = try? encoder.encode(links) { try? data.write(to: linksURL, options: .atomic) }
+    }
+
+    /// A path from a shot's `existing` footage: absolute, or relative to the
+    /// plan folder (it may point to sibling folders with `..`).
+    func existingURL(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty, let plan else { return nil }
+        if path.hasPrefix("/") || path.hasPrefix("~") { return URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
+        return directory(plan.tourID).appendingPathComponent(path).standardizedFileURL
+    }
     func planURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("plan.json") }
     private func progressURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("progress.json") }
     func url(forRelative path: String) -> URL? {
@@ -96,9 +122,12 @@ final class CaptureTourStore: ObservableObject {
 
     /// Save and open a plan. Takes and decisions recorded for the same
     /// tour_id are kept, so starting an edited plan again resumes it.
+    /// `folder` keeps the plan where its plan.json already is (for example in
+    /// a product's material library) instead of the default Neo folder.
     @discardableResult
-    func start(_ manifest: CaptureTourManifest) throws -> CaptureTourSession {
+    func start(_ manifest: CaptureTourManifest, folder: URL? = nil) throws -> CaptureTourSession {
         let valid = try manifest.validated()
+        if let folder { setLink(valid.tourID, folder: folder) }
         try FileManager.default.createDirectory(at: directory(valid.tourID), withIntermediateDirectories: true)
         try write(valid, to: planURL(valid.tourID))
         try open(tourID: valid.tourID, notify: false)
@@ -144,8 +173,8 @@ final class CaptureTourStore: ObservableObject {
 
     func listPlans() -> [PlanSummary] {
         let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return items.compactMap { dir -> PlanSummary? in
-            let id = dir.lastPathComponent
+        let ids = Array(Set(items.map(\.lastPathComponent) + links.keys))
+        return ids.compactMap { id -> PlanSummary? in
             guard CaptureTourManifest.isSafeID(id), let data = try? Data(contentsOf: planURL(id)),
                   let manifest = try? decoder.decode(CaptureTourManifest.self, from: data) else { return nil }
             let progress = (try? Data(contentsOf: progressURL(id))).flatMap { try? decoder.decode(CaptureTourSession.self, from: $0) }
@@ -250,6 +279,12 @@ final class CaptureTourStore: ObservableObject {
 
     func skip(shotID: String) { decide(shotID, PlanShotDecision(status: "skipped", take: nil), advance: true) }
 
+    /// The owner watched the existing footage and it is good enough: no
+    /// human take is needed for this shot.
+    func useExisting(shotID: String, capture: String?, advance: Bool = false) {
+        decide(shotID, PlanShotDecision(status: "existing", take: nil, capture: capture), advance: advance)
+    }
+
     func reopen(shotID: String) {
         guard var value = session else { return }
         value.decisions[shotID] = nil
@@ -322,21 +357,34 @@ final class CaptureTourStore: ObservableObject {
                 }
                 return object
             }
+            let existing: [[String: Any]] = (shot.existing ?? []).map { item in
+                var object: [String: Any] = ["source": item.source]
+                if let v = item.captureID { object["capture_id"] = v }
+                if let v = item.status { object["status"] = v }
+                if let v = item.producedOn { object["produced_on"] = v }
+                if let v = item.durationS { object["duration_s"] = v }
+                if let v = existingURL(item.video)?.path { object["video"] = v }
+                if let v = existingURL(item.preview)?.path { object["preview"] = v }
+                if let v = existingURL(item.markcut)?.path { object["markcut"] = v }
+                return object
+            }
             return [
                 "index": index + 1, "id": shot.id, "title": shot.title, "kind": shot.captureKind,
                 "status": status(of: shot.id), "take_count": takes.count,
+                "existing": existing, "uses_existing": decision?.status == "existing", "existing_capture": decision?.capture ?? NSNull(),
                 "kept_take": kept.map(takeObject) ?? NSNull(),
                 "latest_take": takes.first.map(takeObject) ?? NSNull(),
             ]
         }
         let kept = value.decisions.values.filter { $0.status == "kept" }.count
         let skipped = value.decisions.values.filter { $0.status == "skipped" }.count
+        let usingExisting = value.decisions.values.filter { $0.status == "existing" }.count
         return Self.json([
             "state": value.state, "session_id": value.sessionID, "tour_id": plan.tourID, "title": plan.title,
             "plan_path": planURL(plan.tourID).path, "folder": dir.path,
             "current_shot": value.currentShotID ?? NSNull(),
-            "shot_count": plan.shots.count, "kept": kept, "skipped": skipped,
-            "remaining": max(0, plan.shots.count - kept - skipped),
+            "shot_count": plan.shots.count, "kept": kept, "skipped": skipped, "using_existing": usingExisting,
+            "remaining": max(0, plan.shots.count - kept - skipped - usingExisting),
             "shots": shots,
         ])
     }
@@ -353,7 +401,7 @@ enum CaptureTourTools {
         let commands: [ToolDefinition] = [
             ToolDefinition(
                 name: "tour.start",
-                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes.",
+                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes. A plan_path named plan.json keeps its folder, so takes are saved next to it (for example a product's .market/recording next to .market/capture). A shot's existing list links footage that already exists (an automatic capture's preview, picture video and Markcut MD); the owner watches it in the panel and either uses it (status existing) or records a take.",
                 parameters: schema([
                     "plan_path": stringProp("Absolute path to a plan.json file on this Mac"),
                     "manifest": stringProp("JSON-encoded plan"),
@@ -367,14 +415,17 @@ enum CaptureTourTools {
                         return await MainActor.run { CaptureTourStore.shared.statusJSON() }
                     }
                     let data: Data
+                    var folder: URL?
                     if case .string(let raw)? = object["manifest"] { data = Data(raw.utf8) }
                     else if case .string(let path)? = object["plan_path"] {
                         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
                         guard url.pathExtension == "json" else { return "Error: plan_path must be a .json file" }
                         data = try Data(contentsOf: url)
+                        // A plan.json keeps its folder: takes go beside it.
+                        if url.lastPathComponent == "plan.json" { folder = url.deletingLastPathComponent() }
                     } else { return "Error: pass plan_path, manifest or tour_id" }
                     let manifest = try JSONDecoder().decode(CaptureTourManifest.self, from: data)
-                    _ = try await MainActor.run { try CaptureTourStore.shared.start(manifest) }
+                    _ = try await MainActor.run { [folder] in try CaptureTourStore.shared.start(manifest, folder: folder) }
                     return await MainActor.run { CaptureTourStore.shared.statusJSON() }
                 } catch {
                     return "Error: \(error.localizedDescription)"
@@ -382,7 +433,7 @@ enum CaptureTourTools {
             },
             ToolDefinition(
                 name: "tour.status",
-                description: "Progress of the open recording plan: every shot with its status (pending, review, retake, kept, skipped), take count, kept and latest take files, verdict, score, summary and feedback.",
+                description: "Progress of the open recording plan: every shot with its status (pending, review, retake, kept, skipped, existing), linked existing footage, take count, kept and latest take files, verdict, score, summary and feedback.",
                 parameters: schema([:])
             ) { _ in await MainActor.run { CaptureTourStore.shared.statusJSON() } },
             ToolDefinition(
@@ -410,7 +461,8 @@ enum CaptureTourTools {
                         "folder": store.root.path,
                         "open": store.plan?.tourID ?? NSNull(),
                         "plans": store.listPlans().map { ["tour_id": $0.id, "title": $0.title, "shots": $0.shots, "kept": $0.kept,
-                                                         "plan_path": store.planURL($0.id).path] },
+                                                         "plan_path": store.planURL($0.id).path,
+                                                         "folder": store.directory($0.id).path] },
                     ])
                 }
             },

@@ -15,12 +15,37 @@ and assemble the video (Markcut).
 
 - **Agent:** Neo.app MCP `tour` facade, `tour.start {plan_path | manifest | tour_id}`.
   `tour.status` returns every shot's status (`pending`, `review`, `retake`,
-  `kept`, `skipped`), take files, verdict, score, summary and feedback.
+  `kept`, `skipped`, `existing`), its linked existing footage, take files, verdict, score, summary and feedback.
   `tour.update {manifest}` replaces the shots (add, edit, reorder, remove) and
   keeps recorded takes; `tour.plans` lists saved plans; `tour.cancel` closes.
 - **Owner:** menu bar → **录制计划…** opens the panel and its saved plans.
 
 Starting a plan with the same `tour_id` again resumes it and keeps its takes.
+A `plan_path` named `plan.json` keeps its folder: the plan, progress and takes
+stay next to it (for WebHelm, `market/runs/webhelm/.market/recording/`, beside
+the automatic captures in `.market/capture/`). Neo remembers the folder in
+`~/.neo/data/app/recording-plans/links.json`, so later `tour.start
+{tour_id}` and the panel's plan menu find it.
+
+## Existing footage
+
+A shot may list `existing` footage, for example an automatic capture of the
+same Capture ID:
+
+```json
+"existing": [{"source": "auto_capture", "capture_id": "non-intrusive-capture-01",
+  "status": "VERIFIED", "status_label": "已验证", "produced_on": "2026-12-21",
+  "preview": "../../2026-12-28-non-intrusive-capture-01-d3fd3f4c/evidence/preview.mp4",
+  "video": "../capture/nonintrusive-v2-picture.mp4",
+  "markcut": "../capture/non-intrusive-capture-01.md", "duration_s": 30.6,
+  "note": "limitations from the Capture MD"}]
+```
+
+Paths are relative to the plan folder (or absolute). The panel plays the
+`preview` (edited cut with narration) or the raw `video`, shows the status and
+note, and offers **用这个，不用我录** (decision `existing`; the shot needs no
+take and 录下一条 moves past it) or **还是我来录**. The market generator
+refreshes `existing` from the Capture MDs on every run.
 
 ## Plan format (version 2)
 
@@ -50,9 +75,9 @@ The WebHelm plan is generated from the market Capture List by
 ## Where takes go
 
 ```
-~/.neo/data/app/recording-plans/<tour_id>/
+<plan folder>/          ~/.neo/data/app/recording-plans/<tour_id>/ or the folder of the opened plan.json
   plan.json            the plan, edited in place by the panel and tour.update
-  progress.json        current shot, every take, kept/skipped decisions
+  progress.json        current shot, every take, kept/skipped/existing decisions
   takes/<shot_id>/take-<n>.mov          screen or camera recording with the microphone
   takes/<shot_id>/take-<n>-camera.mov   camera track of a screen_camera shot
   takes/<shot_id>/take-<n>.json         shot, measurement (transcript, segments,
