@@ -9,6 +9,8 @@ options:
 packages:
   DuplexVoiceKit:
     path: ../../Packages/DuplexVoiceKit
+  RecordingPlanKit:
+    path: ../../Packages/RecordingPlanKit
 
 targets:
   NeoY:
@@ -54,6 +56,8 @@ targets:
         product: DuplexVoiceApple
       - package: DuplexVoiceKit
         product: DuplexVoiceAVFoundation
+      - package: RecordingPlanKit
+        product: RecordingPlanKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.neox.neoy
@@ -76,6 +80,8 @@ targets:
       - Tests/NeoYTests
     dependencies:
       - target: NeoY
+      - package: RecordingPlanKit
+        product: RecordingPlanKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.neox.neoy.tests

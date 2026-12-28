@@ -1,209 +1,350 @@
-import AVFoundation
 import AppKit
 import Combine
 import Foundation
-import SwiftUI
+import RecordingPlanKit
 
-struct CaptureTourManifest: Codable, Sendable, Equatable {
-    var version: Int = 1
-    var tourID: String
-    var title: String
-    var shots: [CaptureShot]
-
-    enum CodingKeys: String, CodingKey { case version, tourID = "tour_id", title, shots }
-
-    func validated() throws -> CaptureTourManifest {
-        guard version == 1 else { throw TourError.invalid("version must be 1") }
-        guard !tourID.isEmpty, !title.isEmpty, !shots.isEmpty else {
-            throw TourError.invalid("tour_id, title, and at least one shot are required")
-        }
-        var ids = Set<String>()
-        for shot in shots {
-            guard !shot.id.isEmpty, ids.insert(shot.id).inserted else {
-                throw TourError.invalid("shot ids must be non-empty and unique")
-            }
-            if let duration = shot.targetDurationS, duration < 0 {
-                throw TourError.invalid("target_duration_s cannot be negative")
-            }
-        }
-        return self
-    }
-}
-
-struct CaptureShot: Codable, Sendable, Equatable, Identifiable {
-    var id: String
-    var title: String
-    var kind: String = "talking_head"
-    var instruction: String?
-    var script: String?
-    var targetDurationS: Double?
-    var camera: String = "front"
-    var orientation: String = "portrait"
-    var lens: String = "default"
-    var framing: CaptureFraming?
-    var quality: CaptureQuality?
-    var notes: [String: String]?
-
-    enum CodingKeys: String, CodingKey {
-        case id, title, kind, instruction, script, targetDurationS = "target_duration_s"
-        case camera, orientation, lens, framing, quality, notes
-    }
-}
-
-struct CaptureFraming: Codable, Sendable, Equatable {
-    var subject: String?
-    var guide: String?
-    var position: String?
-}
-
-struct CaptureQuality: Codable, Sendable, Equatable {
-    var faceRequired: Bool?
-    var warnIfTooNear: Bool?
-    var warnIfTooFar: Bool?
-    var warnIfDark: Bool?
-    var warnIfSoft: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case faceRequired = "face_required"
-        case warnIfTooNear = "warn_if_too_near"
-        case warnIfTooFar = "warn_if_too_far"
-        case warnIfDark = "warn_if_dark"
-        case warnIfSoft = "warn_if_soft"
-    }
-}
-
-struct CaptureResult: Codable, Sendable, Equatable, Identifiable {
-    var id: String { shotID }
+/// One recorded take of one shot. File paths are relative to the plan folder.
+struct PlanTake: Codable, Sendable, Equatable, Identifiable {
+    var id: String { "\(shotID)#\(number)" }
     let shotID: String
+    let number: Int
+    let createdAt: Date
+    var durationS: Double
+    var files: [String]
+    var evaluation: TakeEvaluation?
+    var transcript: String?
+
+    enum CodingKeys: String, CodingKey {
+        case shotID = "shot_id", number, createdAt = "created_at", durationS = "duration_s", files, evaluation, transcript
+    }
+}
+
+/// The owner's decision on a shot: kept (with the take used) or skipped.
+struct PlanShotDecision: Codable, Sendable, Equatable {
     var status: String
-    var takeCount: Int
-    var actualDurationS: Double
-    var createdAt: Date
-    var mediaReference: String?
-    var qualityWarnings: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case shotID = "shot_id", status, takeCount = "take_count", actualDurationS = "actual_duration_s"
-        case createdAt = "created_at", mediaReference = "media_reference", qualityWarnings = "quality_warnings"
-    }
+    var take: Int?
 }
 
+/// Progress for one plan, saved next to plan.json as progress.json.
 struct CaptureTourSession: Codable, Sendable, Equatable {
-    let sessionID: String
-    let manifest: CaptureTourManifest
+    var sessionID: String
+    var tourID: String
     var state: String
-    var currentIndex: Int
-    var results: [CaptureResult]
+    var currentShotID: String?
+    var takes: [PlanTake]
+    var decisions: [String: PlanShotDecision]
     var startedAt: Date
+    var updatedAt: Date
 
     enum CodingKeys: String, CodingKey {
-        case sessionID = "session_id", manifest, state, currentIndex = "current_index", results, startedAt = "started_at"
+        case sessionID = "session_id", tourID = "tour_id", state, currentShotID = "current_shot_id", takes, decisions
+        case startedAt = "started_at", updatedAt = "updated_at"
     }
 }
 
-enum TourError: LocalizedError {
-    case invalid(String)
-    var errorDescription: String? { if case .invalid(let message) = self { message } else { nil } }
-}
-
+/// Recording plans (录制计划) live in one fixed folder so agents can find
+/// every take: `<Neo data>/recording-plans/<tour_id>/plan.json`,
+/// `progress.json` and `takes/<shot_id>/take-<n>.mov` with `take-<n>.json`.
 @MainActor
 final class CaptureTourStore: ObservableObject {
     static let shared = CaptureTourStore()
+    @Published private(set) var plan: CaptureTourManifest?
     @Published private(set) var session: CaptureTourSession?
 
-    private let fileURL: URL
+    let root: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private static let activeKey = "NeoRecordingPlanActiveTour"
+    private let defaults: UserDefaults
 
-    init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NeoY", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("capture-tour.json")
+    init(root: URL = NeoYPaths.supportDirectory.appendingPathComponent("recording-plans", isDirectory: true),
+         defaults: UserDefaults = .standard) {
+        self.root = root
+        self.defaults = defaults
         encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: fileURL),
-           let saved = try? decoder.decode(CaptureTourSession.self, from: data) {
-            session = saved
-        }
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let active = defaults.string(forKey: Self.activeKey) { try? open(tourID: active, notify: false) }
     }
 
+    // MARK: locations
+
+    func directory(_ tourID: String) -> URL { root.appendingPathComponent(tourID, isDirectory: true) }
+    func planURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("plan.json") }
+    private func progressURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("progress.json") }
+    func url(forRelative path: String) -> URL? {
+        guard let plan, !path.contains(".."), !path.hasPrefix("/") else { return nil }
+        return directory(plan.tourID).appendingPathComponent(path)
+    }
+
+    /// Where the next take of `shot` goes. The folder is created on demand.
+    func nextTakeFiles(for shot: CaptureShot) throws -> (number: Int, main: URL, camera: URL?, relative: [String]) {
+        guard let plan else { throw RecordingPlanError.invalid("No recording plan is open") }
+        let number = (session?.takes.filter { $0.shotID == shot.id }.map(\.number).max() ?? 0) + 1
+        let folder = directory(plan.tourID).appendingPathComponent("takes/\(shot.id)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let main = "takes/\(shot.id)/take-\(number).mov"
+        let camera = shot.captureKind == "screen_camera" ? "takes/\(shot.id)/take-\(number)-camera.mov" : nil
+        let dir = directory(plan.tourID)
+        return (number, dir.appendingPathComponent(main), camera.map { dir.appendingPathComponent($0) }, [main] + (camera.map { [$0] } ?? []))
+    }
+
+    // MARK: lifecycle
+
+    /// Save and open a plan. Takes and decisions recorded for the same
+    /// tour_id are kept, so starting an edited plan again resumes it.
+    @discardableResult
     func start(_ manifest: CaptureTourManifest) throws -> CaptureTourSession {
         let valid = try manifest.validated()
-        let value = CaptureTourSession(
-            sessionID: UUID().uuidString,
-            manifest: valid,
-            state: "ready",
-            currentIndex: 0,
-            results: [],
-            startedAt: Date()
-        )
-        session = value
-        persist()
+        try FileManager.default.createDirectory(at: directory(valid.tourID), withIntermediateDirectories: true)
+        try write(valid, to: planURL(valid.tourID))
+        try open(tourID: valid.tourID, notify: false)
+        guard var value = session else { throw RecordingPlanError.invalid("Could not open the plan") }
+        value.state = nextUndecided(after: nil, in: valid, value) == nil ? "completed" : "ready"
+        if value.currentShotID == nil || !valid.shots.contains(where: { $0.id == value.currentShotID }) {
+            value.currentShotID = nextUndecided(after: nil, in: valid, value) ?? valid.shots.first?.id
+        }
+        commit(value)
         NotificationCenter.default.post(name: .captureTourStarted, object: nil, userInfo: ["session_id": value.sessionID])
         return value
     }
 
-    func begin() {
-        guard var value = session else { return }
-        value.state = "ready"
-        session = value
-        persist()
+    func open(tourID: String, notify: Bool = true) throws {
+        guard CaptureTourManifest.isSafeID(tourID) else { throw RecordingPlanError.invalid("Invalid tour_id") }
+        let data = try Data(contentsOf: planURL(tourID))
+        let manifest = try decoder.decode(CaptureTourManifest.self, from: data).validated()
+        var progress = (try? Data(contentsOf: progressURL(tourID))).flatMap { try? decoder.decode(CaptureTourSession.self, from: $0) }
+            ?? CaptureTourSession(sessionID: UUID().uuidString, tourID: tourID, state: "ready", currentShotID: manifest.shots.first?.id,
+                                  takes: [], decisions: [:], startedAt: Date(), updatedAt: Date())
+        progress.tourID = tourID
+        plan = manifest
+        session = progress
+        defaults.set(tourID, forKey: Self.activeKey)
+        if notify { NotificationCenter.default.post(name: .captureTourStarted, object: nil, userInfo: ["session_id": progress.sessionID]) }
     }
 
+    /// Close the open plan. Nothing on disk is deleted.
     func cancel() {
+        plan = nil
         session = nil
-        try? FileManager.default.removeItem(at: fileURL)
+        defaults.removeObject(forKey: Self.activeKey)
         NotificationCenter.default.post(name: .captureTourCancelled, object: nil)
     }
 
-    func update(_ value: CaptureTourSession) {
-        session = value
-        persist()
+    struct PlanSummary: Identifiable, Equatable {
+        var id: String
+        var title: String
+        var shots: Int
+        var kept: Int
+        var updatedAt: Date?
     }
 
+    func listPlans() -> [PlanSummary] {
+        let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return items.compactMap { dir -> PlanSummary? in
+            let id = dir.lastPathComponent
+            guard CaptureTourManifest.isSafeID(id), let data = try? Data(contentsOf: planURL(id)),
+                  let manifest = try? decoder.decode(CaptureTourManifest.self, from: data) else { return nil }
+            let progress = (try? Data(contentsOf: progressURL(id))).flatMap { try? decoder.decode(CaptureTourSession.self, from: $0) }
+            return PlanSummary(id: id, title: manifest.title, shots: manifest.shots.count,
+                               kept: progress?.decisions.values.filter { $0.status == "kept" }.count ?? 0,
+                               updatedAt: progress?.updatedAt)
+        }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+    }
+
+    // MARK: editing
+
+    func replacePlan(_ manifest: CaptureTourManifest) throws {
+        guard let current = plan, manifest.tourID == current.tourID else { throw RecordingPlanError.invalid("tour_id must match the open plan") }
+        let valid = try manifest.validated()
+        try write(valid, to: planURL(valid.tourID))
+        plan = valid
+        guard var value = session else { return }
+        let ids = Set(valid.shots.map(\.id))
+        value.decisions = value.decisions.filter { ids.contains($0.key) }
+        if let current = value.currentShotID, !ids.contains(current) { value.currentShotID = nextUndecided(after: nil, in: valid, value) }
+        value.state = nextUndecided(after: nil, in: valid, value) == nil ? "completed" : (value.state == "completed" ? "ready" : value.state)
+        commit(value)
+    }
+
+    func updateShot(_ shot: CaptureShot) {
+        guard var manifest = plan, let index = manifest.shots.firstIndex(where: { $0.id == shot.id }) else { return }
+        manifest.shots[index] = shot
+        try? replacePlan(manifest)
+    }
+
+    func updateTitle(_ title: String) {
+        guard var manifest = plan, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        manifest.title = title
+        try? replacePlan(manifest)
+    }
+
+    @discardableResult
+    func addShot(after id: String?) -> String? {
+        guard var manifest = plan else { return nil }
+        var n = manifest.shots.count + 1
+        while manifest.shots.contains(where: { $0.id == "shot-\(n)" }) { n += 1 }
+        let shot = CaptureShot(id: "shot-\(n)", title: "新的一条", kind: "screen", targetDurationS: 30)
+        let index = id.flatMap { target in manifest.shots.firstIndex { $0.id == target } }.map { $0 + 1 } ?? manifest.shots.count
+        manifest.shots.insert(shot, at: index)
+        try? replacePlan(manifest)
+        return shot.id
+    }
+
+    func deleteShot(_ id: String) {
+        guard var manifest = plan, manifest.shots.count > 1 else { return }
+        manifest.shots.removeAll { $0.id == id }
+        try? replacePlan(manifest)
+    }
+
+    func moveShots(from source: IndexSet, to destination: Int) {
+        guard var manifest = plan else { return }
+        manifest.shots.move(fromOffsets: source, toOffset: destination)
+        try? replacePlan(manifest)
+    }
+
+    // MARK: takes and decisions
+
+    func select(_ shotID: String) {
+        guard var value = session, plan?.shots.contains(where: { $0.id == shotID }) == true else { return }
+        value.currentShotID = shotID
+        commit(value)
+    }
+
+    func setRecording(_ recording: Bool) {
+        guard var value = session else { return }
+        value.state = recording ? "recording" : (value.state == "completed" ? "completed" : "ready")
+        commit(value)
+    }
+
+    @discardableResult
+    func addTake(shot: CaptureShot, number: Int, files: [String], measurement: TakeMeasurement, evaluation: TakeEvaluation) -> PlanTake? {
+        guard let plan, var value = session else { return nil }
+        let take = PlanTake(shotID: shot.id, number: number, createdAt: Date(), durationS: measurement.durationS,
+                            files: files, evaluation: evaluation, transcript: measurement.transcript)
+        value.takes.append(take)
+        value.currentShotID = shot.id
+        value.state = "ready"
+        commit(value)
+        // A self-contained record beside the media for agents and editors.
+        let record: [String: Any] = [
+            "tour_id": plan.tourID, "shot_id": shot.id, "take": number,
+            "created_at": ISO8601DateFormatter().string(from: take.createdAt),
+            "files": files,
+            "shot": (try? JSONSerialization.jsonObject(with: encoder.encode(shot))) ?? [:],
+            "measurement": (try? JSONSerialization.jsonObject(with: encoder.encode(measurement))) ?? [:],
+            "evaluation": (try? JSONSerialization.jsonObject(with: encoder.encode(evaluation))) ?? [:],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: directory(plan.tourID).appendingPathComponent("takes/\(shot.id)/take-\(number).json"), options: .atomic)
+        }
+        return take
+    }
+
+    func keep(shotID: String, take number: Int, advance: Bool = true) {
+        decide(shotID, PlanShotDecision(status: "kept", take: number), advance: advance)
+    }
+
+    func skip(shotID: String) { decide(shotID, PlanShotDecision(status: "skipped", take: nil), advance: true) }
+
+    func reopen(shotID: String) {
+        guard var value = session else { return }
+        value.decisions[shotID] = nil
+        value.currentShotID = shotID
+        if value.state == "completed" { value.state = "ready" }
+        commit(value)
+    }
+
+    private func decide(_ shotID: String, _ decision: PlanShotDecision, advance: Bool) {
+        guard let plan, var value = session else { return }
+        value.decisions[shotID] = decision
+        if advance { value.currentShotID = nextUndecided(after: shotID, in: plan, value) ?? value.currentShotID }
+        let done = nextUndecided(after: nil, in: plan, value) == nil
+        value.state = done ? "completed" : "ready"
+        commit(value)
+        if done { NotificationCenter.default.post(name: .captureTourCompleted, object: nil, userInfo: ["session_id": value.sessionID]) }
+    }
+
+    func takes(for shotID: String) -> [PlanTake] { session?.takes.filter { $0.shotID == shotID }.sorted { $0.number > $1.number } ?? [] }
+
+    var currentShot: CaptureShot? {
+        guard let plan else { return nil }
+        return plan.shots.first { $0.id == session?.currentShotID } ?? plan.shots.first
+    }
+
+    func status(of shotID: String) -> String {
+        if let decision = session?.decisions[shotID] { return decision.status }
+        guard let latest = takes(for: shotID).first else { return "pending" }
+        return latest.evaluation?.keep == true ? "review" : "retake"
+    }
+
+    private func nextUndecided(after shotID: String?, in plan: CaptureTourManifest, _ value: CaptureTourSession) -> String? {
+        let shots = plan.shots
+        let start = shotID.flatMap { id in shots.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        let order = Array(shots[min(start, shots.count)...]) + Array(shots[..<min(start, shots.count)])
+        return order.first { value.decisions[$0.id] == nil }?.id
+    }
+
+    private func commit(_ value: CaptureTourSession) {
+        var value = value
+        value.updatedAt = Date()
+        session = value
+        try? write(value, to: progressURL(value.tourID))
+    }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) throws {
+        try encoder.encode(value).write(to: url, options: .atomic)
+    }
+
+    // MARK: status for agents
+
     func statusJSON() -> String {
-        guard let value = session else { return "{\"state\":\"idle\"}" }
-        let accepted = value.results.filter { $0.status == "accepted" }.count
-        let skipped = value.results.filter { $0.status == "skipped" }.count
-        let results: [[String: Any]] = value.results.map {
-            [
-                "shot_id": $0.shotID,
-                "status": $0.status,
-                "take_count": $0.takeCount,
-                "actual_duration_s": $0.actualDurationS,
-                "created_at": ISO8601DateFormatter().string(from: $0.createdAt),
-                "media_reference": $0.mediaReference ?? NSNull(),
-                "quality_warnings": $0.qualityWarnings,
+        guard let plan, let value = session else { return "{\"state\":\"idle\"}" }
+        let dir = directory(plan.tourID)
+        let shots: [[String: Any]] = plan.shots.enumerated().map { index, shot in
+            let takes = self.takes(for: shot.id)
+            let decision = value.decisions[shot.id]
+            let kept = decision?.take.flatMap { n in takes.first { $0.number == n } }
+            func takeObject(_ take: PlanTake) -> [String: Any] {
+                var object: [String: Any] = [
+                    "take": take.number, "duration_s": (take.durationS * 10).rounded() / 10,
+                    "files": take.files.map { dir.appendingPathComponent($0).path },
+                    "record": dir.appendingPathComponent("takes/\(shot.id)/take-\(take.number).json").path,
+                ]
+                if let e = take.evaluation {
+                    object["verdict"] = e.verdict
+                    object["score"] = e.score
+                    object["summary"] = e.summary
+                    object["issues"] = e.issues.map { ["severity": $0.severity, "text": $0.text, "fix": $0.fix] }
+                }
+                return object
+            }
+            return [
+                "index": index + 1, "id": shot.id, "title": shot.title, "kind": shot.captureKind,
+                "status": status(of: shot.id), "take_count": takes.count,
+                "kept_take": kept.map(takeObject) ?? NSNull(),
+                "latest_take": takes.first.map(takeObject) ?? NSNull(),
             ]
         }
+        let kept = value.decisions.values.filter { $0.status == "kept" }.count
+        let skipped = value.decisions.values.filter { $0.status == "skipped" }.count
         return Self.json([
-            "state": value.state,
-            "session_id": value.sessionID,
-            "tour_id": value.manifest.tourID,
-            "title": value.manifest.title,
-            "current_shot": value.currentIndex < value.manifest.shots.count ? value.manifest.shots[value.currentIndex].id : NSNull(),
-            "shot_index": value.currentIndex,
-            "shot_count": value.manifest.shots.count,
-            "accepted": accepted,
-            "skipped": skipped,
-            "remaining": max(0, value.manifest.shots.count - value.results.count),
-            "results": results,
+            "state": value.state, "session_id": value.sessionID, "tour_id": plan.tourID, "title": plan.title,
+            "plan_path": planURL(plan.tourID).path, "folder": dir.path,
+            "current_shot": value.currentShotID ?? NSNull(),
+            "shot_count": plan.shots.count, "kept": kept, "skipped": skipped,
+            "remaining": max(0, plan.shots.count - kept - skipped),
+            "shots": shots,
         ])
     }
 
     nonisolated static func json(_ object: Any) -> String {
         guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "{}" }
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return "{}" }
         return String(data: data, encoding: .utf8) ?? "{}"
-    }
-
-    private func persist() {
-        guard let session, let data = try? encoder.encode(session) else { return }
-        try? data.write(to: fileURL, options: .atomic)
     }
 }
 
@@ -212,36 +353,70 @@ enum CaptureTourTools {
         let commands: [ToolDefinition] = [
             ToolDefinition(
                 name: "tour.start",
-                description: "Validate and start a generic ordered Capture Tour manifest on this Mac.",
+                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes.",
                 parameters: schema([
-                    "manifest": stringProp("JSON-encoded Capture Tour manifest")
-                ], required: ["manifest"])
+                    "plan_path": stringProp("Absolute path to a plan.json file on this Mac"),
+                    "manifest": stringProp("JSON-encoded plan"),
+                    "tour_id": stringProp("ID of a plan saved earlier"),
+                ])
             ) { args in
-                guard case .object(let object) = args,
-                      case .string(let raw)? = object["manifest"] else {
-                    return "Error: 'manifest' must be a JSON string"
-                }
+                guard case .object(let object) = args else { return "Error: arguments must be an object" }
                 do {
-                    let manifest = try JSONDecoder().decode(CaptureTourManifest.self, from: Data(raw.utf8))
-                    let value = try await MainActor.run { try CaptureTourStore.shared.start(manifest) }
-                    return CaptureTourStore.json([
-                        "state": value.state,
-                        "session_id": value.sessionID,
-                        "tour_id": value.manifest.tourID,
-                        "shot_count": value.manifest.shots.count,
-                    ])
+                    if case .string(let id)? = object["tour_id"], object["manifest"] == nil, object["plan_path"] == nil {
+                        try await MainActor.run { try CaptureTourStore.shared.open(tourID: id) }
+                        return await MainActor.run { CaptureTourStore.shared.statusJSON() }
+                    }
+                    let data: Data
+                    if case .string(let raw)? = object["manifest"] { data = Data(raw.utf8) }
+                    else if case .string(let path)? = object["plan_path"] {
+                        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+                        guard url.pathExtension == "json" else { return "Error: plan_path must be a .json file" }
+                        data = try Data(contentsOf: url)
+                    } else { return "Error: pass plan_path, manifest or tour_id" }
+                    let manifest = try JSONDecoder().decode(CaptureTourManifest.self, from: data)
+                    _ = try await MainActor.run { try CaptureTourStore.shared.start(manifest) }
+                    return await MainActor.run { CaptureTourStore.shared.statusJSON() }
                 } catch {
                     return "Error: \(error.localizedDescription)"
                 }
             },
             ToolDefinition(
                 name: "tour.status",
-                description: "Return Capture Tour progress and accepted shot-to-file references.",
+                description: "Progress of the open recording plan: every shot with its status (pending, review, retake, kept, skipped), take count, kept and latest take files, verdict, score, summary and feedback.",
                 parameters: schema([:])
             ) { _ in await MainActor.run { CaptureTourStore.shared.statusJSON() } },
             ToolDefinition(
+                name: "tour.update",
+                description: "Replace the open plan's shots (add, edit, reorder, remove) with a full JSON-encoded plan that has the same tour_id. Takes already recorded are kept.",
+                parameters: schema(["manifest": stringProp("JSON-encoded plan with the open tour_id")], required: ["manifest"])
+            ) { args in
+                guard case .object(let object) = args, case .string(let raw)? = object["manifest"] else {
+                    return "Error: 'manifest' must be a JSON string"
+                }
+                do {
+                    let manifest = try JSONDecoder().decode(CaptureTourManifest.self, from: Data(raw.utf8))
+                    try await MainActor.run { try CaptureTourStore.shared.replacePlan(manifest) }
+                    return await MainActor.run { CaptureTourStore.shared.statusJSON() }
+                } catch { return "Error: \(error.localizedDescription)" }
+            },
+            ToolDefinition(
+                name: "tour.plans",
+                description: "List recording plans saved on this Mac with shot and kept counts.",
+                parameters: schema([:])
+            ) { _ in
+                await MainActor.run {
+                    let store = CaptureTourStore.shared
+                    return CaptureTourStore.json([
+                        "folder": store.root.path,
+                        "open": store.plan?.tourID ?? NSNull(),
+                        "plans": store.listPlans().map { ["tour_id": $0.id, "title": $0.title, "shots": $0.shots, "kept": $0.kept,
+                                                         "plan_path": store.planURL($0.id).path] },
+                    ])
+                }
+            },
+            ToolDefinition(
                 name: "tour.cancel",
-                description: "Cancel the active Capture Tour without deleting accepted media files.",
+                description: "Close the open recording plan. Plans and takes stay on disk.",
                 parameters: schema([:])
             ) { _ in
                 await MainActor.run { CaptureTourStore.shared.cancel() }
@@ -250,7 +425,7 @@ enum CaptureTourTools {
         ]
         return [CommandTool.facade(
             name: "tour",
-            description: "Start, inspect, and cancel Capture Tours.",
+            description: "Recording plans (录制计划): open a plan of shots for the owner to record in Neo.app, follow progress, evaluation and feedback, edit the plan, list plans, close.",
             commands: commands,
             commandName: CommandTool.stripPrefix("tour.")
         )]

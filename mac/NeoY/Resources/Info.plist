@@ -38,6 +38,6 @@
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>NeoY records the screen on demand to create agent-driven product demos.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>NeoY uses speech recognition only during an explicitly started Listen &amp; Talk turn.</string>
+	<string>NeoY uses speech recognition only during an explicitly started Listen &amp; Talk turn or recording-plan take, to show live prompts and check the script.</string>
 </dict>
 </plist>
