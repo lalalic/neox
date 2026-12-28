@@ -192,7 +192,8 @@ enum DigitalHumanSite {
                 guard let id = string("run_id") else { return fail("run_id is required") }
                 var ratings: [String: Int?] = [:]
                 for key in ["lip_sync", "realism", "identity", "background", "overall"] where args.keys.contains(key) {
-                    ratings[key] = (args[key] as? NSNumber)?.intValue
+                    // .some keeps a JSON null as "clear this score" (a bare nil would drop the key).
+                    ratings[key] = .some((args[key] as? NSNumber)?.intValue)
                 }
                 try lab.rate(id, ratings: ratings, notes: args.keys.contains("notes") ? (args["notes"] as? String ?? "") : nil)
             case "delete_run":

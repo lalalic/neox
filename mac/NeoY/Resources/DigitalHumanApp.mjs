@@ -26,7 +26,7 @@ function h(tag, attrs = {}, ...children) {
     else if (k === 'value') el.value = v;
     else el.setAttribute(k, v === true ? '' : String(v));
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
 const usd = v => v === undefined || v === null ? '—' : v === 0 ? '免费' : `$${v < 0.1 ? v.toFixed(3) : v.toFixed(2)}`;
@@ -99,7 +99,8 @@ function renderForm(first) {
   fill($('pick-video'), videos, s => `${s.label}${s.duration_s ? ` · ${secs(s.duration_s)}` : ''}`);
   fill($('pick-voice'), voices, s => `${s.label}${s.duration_s ? ` · ${secs(s.duration_s)}` : ''}`);
   fill($('pick-method'), state.methods.filter(m => m.runnable), m => m.name);
-  fill($('import-method'), state.methods, m => m.name);
+  const external = [...state.methods.filter(m => !m.runnable), ...state.methods.filter(m => m.runnable)];
+  fill($('import-method'), external, m => m.name, first ? external[0]?.id : undefined);
   if (first && !$('prompt').value) $('prompt').value = DEFAULT_PROMPT;
   updateEstimate();
 }
@@ -120,26 +121,43 @@ function updateEstimate() {
 }
 
 function renderMethods() {
-  const videoID = $('pick-video').value, voiceID = $('pick-voice').value;
-  $('methods').replaceChildren(...state.methods.map(m => {
+  const videoID = $('pick-video').value, voiceID = $('pick-voice').value, current = $('pick-method').value;
+  const head = h('tr', {}, ['方案', '做法', '在哪跑', '价格', '这次估算', '背景', '优点', '缺点', ''].map(t => h('th', { text: t })));
+  const rows = state.methods.map(m => {
     const e = estimate(m, videoID, voiceID);
     const price = m.free ? '免费' : `每分钟约 $${(m.usd_per_output_second * 60).toFixed(2)}${m.runnable ? '' : '（参考价）'}`;
-    return h('div', { class: 'method' },
-      h('div', { class: 'row' }, h('span', { class: 'name grow', text: m.name }), h('span', { class: `badge ${m.family}`, text: FAMILY[m.family] || m.family })),
-      h('div', { class: 'note', text: `${price}${m.runnable && e ? ` · 这次约 ${usd(e.cost_usd)}` : ''} · ${m.keeps_background ? '保留原背景' : '背景会重画'}` }),
-      h('ul', {}, m.pros.map(p => h('li', { class: 'pro', text: p })), m.cons.map(c => h('li', { class: 'con', text: c }))),
-      m.runnable ? h('button', { onclick: () => { $('pick-method').value = m.id; updateEstimate(); $('run-form').scrollIntoView({ behavior: 'smooth' }); }, text: '选这个' })
-        : h('button', { onclick: () => { $('import-method').value = m.id; $('import-card').scrollIntoView({ behavior: 'smooth' }); }, text: '导入它的结果' }));
-  }));
+    const thisRun = m.runnable && e ? `${usd(e.cost_usd)}${e.wall_s ? ` · 约 ${mins(e.wall_s)}` : ''}${e.over_limit ? ' · 声音超长' : ''}` : '—';
+    return h('tr', { class: m.id === current ? 'picked' : '' },
+      h('td', { class: 'name', text: m.name }),
+      h('td', {}, h('span', { class: `badge ${m.family}`, text: FAMILY[m.family] || m.family })),
+      h('td', { text: m.runs_on }),
+      h('td', { class: 'num', text: price }),
+      h('td', { class: 'num', text: thisRun }),
+      h('td', { class: 'num', text: m.keeps_background ? '保留原背景' : '会重画' }),
+      h('td', {}, h('ul', { class: 'pros' }, m.pros.map(t => h('li', { text: t })))),
+      h('td', {}, h('ul', { class: 'cons' }, m.cons.map(t => h('li', { text: t })))),
+      h('td', {}, m.runnable
+        ? h('button', { onclick: () => { $('pick-method').value = m.id; updateEstimate(); renderMethods(); toast(`顶部已选「${m.name}」`); }, text: '选这个' })
+        : h('button', { onclick: () => { $('import-method').value = m.id; showTab('import'); }, text: '导入结果' })));
+  });
+  $('methods').replaceChildren(h('thead', {}, head), h('tbody', {}, rows));
 }
 
 function renderSources() {
+  const key = JSON.stringify(state.sources);
+  if ($('sources').dataset.key === key) return;
+  $('sources').dataset.key = key;
   $('sources').replaceChildren(...(state.sources.length ? state.sources.map(s => h('div', { class: 'source' },
-    h('span', {}, h('b', { text: s.label }), ' ', h('span', { class: 'muted', text: `${s.kind === 'voice' ? '声音' : s.kind === 'image' ? '照片' : '视频'} ${secs(s.duration_s)}` })),
-    h('button', { class: 'danger', title: '从 playground 拿掉（文件不动）', onclick: () => act(() => api.remove_source({ source_id: s.id })), text: '拿掉' }),
+    h('div', { class: 'head' }, h('b', { text: s.label }),
+      h('span', { class: 'badge', text: `${s.kind === 'voice' ? '声音' : s.kind === 'image' ? '照片' : '视频'}${s.duration_s ? ' ' + secs(s.duration_s) : ''}` })),
     s.kind === 'voice' ? h('audio', { controls: true, preload: 'none', src: s.media_url })
       : s.kind === 'image' ? h('img', { src: s.media_url, alt: s.label })
       : h('video', { controls: true, preload: 'metadata', playsinline: true, src: s.media_url }),
+    s.note ? h('div', { class: 'note', text: s.note }) : null,
+    h('div', { class: 'path', text: s.path }),
+    h('div', { class: 'row' },
+      h('button', { onclick: () => act(() => command('reveal', { source_id: s.id })), text: '在 Finder 显示' }),
+      h('button', { class: 'danger', title: '从 Playground 拿掉（文件不动）', onclick: () => act(() => api.remove_source({ source_id: s.id })), text: '拿掉' })),
   )) : [h('p', { class: 'muted', text: '还没有素材。' })]));
 }
 
@@ -167,57 +185,70 @@ function runCard(run) {
   const notes = h('input', { class: 'field', placeholder: '备注：哪里好、哪里假', value: run.notes || '' });
   notes.addEventListener('change', () => act(() => api.rate_run({ run_id: run.id, notes: notes.value })));
   return h('article', { class: `run${best ? ' best' : ''}`, 'data-run': run.id },
-    h('div', { class: 'row' },
+    h('div', { class: 'head' },
       h('label', { class: 'inline', title: '勾上几个一起并排播放' },
         h('input', { type: 'checkbox', checked: picked.has(run.id), disabled: run.status !== 'done', onchange: e => { e.target.checked ? picked.add(run.id) : picked.delete(run.id); $('compare').disabled = picked.size < 2; } })),
-      h('span', { class: 'title grow', text: run.method_name }),
-      best ? h('span', { class: 'badge ok', text: '效果最好' }) : null,
-      value ? h('span', { class: 'badge ok', text: '最划算' }) : null,
-      h('span', { class: `badge ${tone}`, text: label })),
+      h('span', { class: 'title', text: run.method_name }),
+      h('span', { class: 'badges' },
+        best ? h('span', { class: 'badge ok', text: '效果最好' }) : null,
+        value ? h('span', { class: 'badge ok', text: '最划算' }) : null,
+        h('span', { class: `badge ${tone}`, text: label }))),
     run.media_url ? h('video', { controls: true, preload: 'metadata', playsinline: true, src: run.media_url }) : null,
     run.error ? h('div', { class: 'error', text: run.error }) : null,
-    h('dl', { class: 'facts' }, facts.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+    h('dl', { class: 'facts' }, facts.map(([k, v]) => h('div', { class: k === '素材' ? 'wide' : '' }, h('dt', { text: k }), h('dd', { text: v })))),
     run.status === 'done' ? stars(run) : null,
     run.status === 'done' ? notes : null,
-    h('div', { class: 'row' },
+    h('div', { class: 'actions' },
       run.status === 'running' ? h('button', { class: 'danger', onclick: () => act(() => api.cancel_run({ run_id: run.id })), text: '停止' }) : null,
       run.imported ? null : h('button', { onclick: () => showLog(run.id), text: '日志' }),
       h('button', { onclick: () => act(() => command('reveal', { run_id: run.id })), text: '在 Finder 显示' }),
       run.status !== 'running' ? h('button', { class: 'danger', onclick: () => { if (confirm(`删掉「${run.method_name}」这次运行？它的运行文件夹会移到废纸篓，导入的文件不动。`)) act(() => api.delete_run({ run_id: run.id })); }, text: '删除' }) : null));
 }
 
-function renderRuns() {
+function renderRuns(force) {
   for (const id of [...picked]) if (runOf(id)?.status !== 'done') picked.delete(id);
   $('compare').disabled = picked.size < 2;
-  const list = state.runs.filter(r => !$('only-done').checked || r.status === 'done');
+  const list = comparing.length ? comparing.map(runOf).filter(Boolean) : state.runs.filter(r => !$('only-done').checked || r.status === 'done');
   // Keep players that are playing: replace only the cards that changed.
   const box = $('runs');
   const playing = new Set([...box.querySelectorAll('video')].filter(v => !v.paused).map(v => v.closest('[data-run]')?.dataset.run));
   const old = new Map([...box.children].map(el => [el.dataset.run, el]));
   const cards = list.map(run => {
-    const key = JSON.stringify(run) + (state.summary?.best_quality === run.id) + (state.summary?.best_value === run.id) + picked.has(run.id);
+    const key = JSON.stringify(run) + (state.summary?.best_quality === run.id) + (state.summary?.best_value === run.id);
     const el = old.get(run.id);
-    if (el && (el.dataset.key === key || (playing.has(run.id) && run.status === 'done'))) return el;
+    if (el && ((!force && el.dataset.key === key) || (playing.has(run.id) && run.status === 'done') || (force && el.dataset.key === key))) return el;
     const card = runCard(run); card.dataset.key = key; return card;
   });
   box.replaceChildren(...(cards.length ? cards : [h('p', { class: 'muted', text: '还没有运行。选好视频、声音和方案，点开跑。' })]));
 }
 
+// Side by side reuses the result cards' own players (no extra streams): the
+// board shows only the compared cards, and one bar plays them in sync.
+let comparing = [];
+const compareVideos = () => comparing.map(id => document.querySelector(`#runs [data-run="${id}"] video`)).filter(Boolean);
+async function playCompare() {
+  const vs = compareVideos(); if (vs.length < 2) throw Error('Nothing is being compared');
+  vs.forEach((v, i) => { v.pause(); v.muted = i > 0; v.currentTime = 0; });
+  vs.forEach(v => { const p = v.play(); if (p?.catch) p.catch(() => {}); });
+  return { playing: vs.length };
+}
+function closeCompare() {
+  comparing = []; $('compare-view').hidden = true; $('compare-view').replaceChildren();
+  $('runs').classList.remove('comparing'); renderRuns(true);
+}
 function openCompare(ids) {
   const runs = ids.map(runOf).filter(r => r?.status === 'done');
   if (runs.length < 2) throw Error('要至少两个做好的结果');
-  const view = $('compare-view');
-  const videos = runs.map(r => h('video', { preload: 'auto', playsinline: true, muted: runs.indexOf(r) > 0, src: r.media_url }));
-  const bar = h('div', { class: 'row cmp-bar' },
-    h('button', { class: 'primary', onclick: async () => { for (const v of videos) v.currentTime = 0; await Promise.all(videos.map(v => v.play().catch(() => {}))); }, text: '从头一起播' }),
-    h('button', { onclick: () => videos.forEach(v => v.pause()), text: '暂停' }),
-    h('span', { class: 'note grow', text: '只有第一个出声，其它静音。' }),
-    h('button', { onclick: () => { view.hidden = true; view.replaceChildren(); }, text: '关掉' }));
-  view.replaceChildren(bar, ...runs.map((r, i) => h('figure', {}, videos[i], h('figcaption', { text: `${r.method_name} · ${usd(r.cost_usd)} · ${mins(r.wall_s)}${r.score ? ` · ${r.score.toFixed(1)} 分` : ''}` }))));
-  videos[0].muted = false;
-  view.hidden = false;
-  view.scrollIntoView({ behavior: 'smooth' });
-  return { comparing: runs.map(r => r.id) };
+  comparing = runs.map(r => r.id);
+  $('runs').classList.add('comparing');
+  renderRuns(true);
+  $('compare-view').replaceChildren(h('div', { class: 'row cmp-bar' },
+    h('button', { class: 'primary', onclick: () => act(playCompare), text: '从头一起播' }),
+    h('button', { onclick: () => compareVideos().forEach(v => v.pause()), text: '暂停' }),
+    h('span', { class: 'note grow', text: `正在并排看 ${runs.length} 个结果，只有第一个出声。` }),
+    h('button', { onclick: closeCompare, text: '看全部结果' })));
+  $('compare-view').hidden = false;
+  return { comparing };
 }
 
 async function showLog(id) {
@@ -242,7 +273,7 @@ const api = Object.freeze({
     sources: state.sources.map(s => ({ id: s.id, kind: s.kind, label: s.label, path: s.path, duration_s: s.duration_s ?? null })),
     runs: state.runs.map(brief),
     form: { video: $('pick-video').value, voice: $('pick-voice').value, method: $('pick-method').value },
-    comparing: $('compare-view').hidden ? [] : [...$('compare-view').querySelectorAll('video')].map(v => ({ src: v.src, time_s: v.currentTime, playing: !v.paused })),
+    comparing: compareVideos().map((v, i) => ({ run_id: comparing[i], time_s: v.currentTime, playing: !v.paused, muted: v.muted })),
   }),
   list_methods: async args => state.methods.map(m => ({ ...m, estimate: estimate(m, args?.video ?? $('pick-video').value, args?.voice ?? $('pick-voice').value) })),
   add_source: async args => { const b = await command('add_source', { path: need(args, 'path'), kind: args.kind, label: args.label, note: args.note }); return sourceOf(b.source); },
@@ -266,10 +297,22 @@ const api = Object.freeze({
   },
   delete_run: async args => { await command('delete_run', { run_id: need(args, 'run_id') }); return { deleted: args.run_id }; },
   read_log: async args => (await command('read_log', { run_id: need(args, 'run_id') })).log,
-  compare: async args => { const ids = need(args, 'run_ids'); picked.clear(); ids.forEach(i => picked.add(i)); renderRuns(); return openCompare(ids); },
-  play_compare: async () => { const vs = [...$('compare-view').querySelectorAll('video')]; if (!vs.length) throw Error('Nothing is being compared'); vs.forEach(v => (v.currentTime = 0)); await Promise.all(vs.map(v => v.play().catch(() => {}))); return { playing: vs.length }; },
+  show_tab: async args => showTab(need(args, 'tab')),
+  compare: async args => { const ids = need(args, 'run_ids'); showTab('results'); picked.clear(); ids.forEach(i => picked.add(i)); renderRuns(); return openCompare(ids); },
+  play_compare: async () => playCompare(),
 });
 window.neoDigitalHuman = api;
+
+// MARK: tabs
+
+const TABS = ['results', 'methods', 'sources', 'import'];
+function showTab(name) {
+  if (!TABS.includes(name)) throw Error(`tab is one of ${TABS.join(', ')}`);
+  for (const t of TABS) $('tab-' + t).hidden = t !== name;
+  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+  return { tab: name };
+}
+for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
 // MARK: page events
 
@@ -280,9 +323,10 @@ $('log-close').addEventListener('click', () => $('log-dialog').close());
 $('add-source').addEventListener('click', () => act(async () => { await api.add_source({ path: $('source-path').value.trim() }); $('source-path').value = ''; toast('加好了'); }));
 $('import').addEventListener('click', () => act(async () => {
   const cost = $('import-cost').value.trim(), wall = $('import-wall').value.trim();
-  await api.import_result({ path: $('import-path').value.trim(), method: $('import-method').value, video: $('pick-video').value, voice: $('pick-voice').value,
+  await api.import_result({ path: $('import-path').value.trim(), method: $('import-method').value, label: $('import-label').value.trim() || undefined, video: $('pick-video').value, voice: $('pick-voice').value,
     cost_usd: cost ? Number(cost) : undefined, wall_s: wall ? Number(wall) * 60 : undefined, notes: $('import-notes').value.trim() || undefined });
-  for (const id of ['import-path', 'import-cost', 'import-wall', 'import-notes']) $(id).value = '';
+  for (const id of ['import-path', 'import-label', 'import-cost', 'import-wall', 'import-notes']) $(id).value = '';
+  showTab('results');
   toast('导入好了，可以打分');
 }));
 $('start').addEventListener('click', () => act(async () => {
@@ -290,7 +334,8 @@ $('start').addEventListener('click', () => act(async () => {
   if (e.cost_usd > 0 && !confirm(`用「${m.name}」跑一次，估计花 ${usd(e.cost_usd)}，在 ${m.runs_on} 上跑。素材会传到那里。开始吗？`)) return;
   if (m.id === 'infinitetalk-kaggle' && !confirm('自拍和声音会传成你 Kaggle 里的私有数据集。开始吗？')) return;
   await api.start_run({ method: m.id, video: $('pick-video').value, voice: $('pick-voice').value, prompt: $('prompt').value, confirm_cost_usd: e.cost_usd });
-  toast('开始了，结果会出现在右边');
+  showTab('results');
+  toast('开始了，结果会出现在结果里');
 }));
 
 // MARK: WebMCP
@@ -313,6 +358,7 @@ const TOOLS = [
   ['rate_run', 'Rate a finished run 1-5 (null clears) on lip_sync, realism, identity, background, overall, and set notes.', obj({ run_id: str('Run id'), lip_sync: score('口型'), realism: score('自然度'), identity: score('像不像本人'), background: score('背景'), overall: score('总体'), notes: str('Notes') }, ['run_id']), act_],
   ['delete_run', 'Delete a run from the playground; its run folder goes to the Trash (an imported file stays).', obj({ run_id: str('Run id') }, ['run_id']), big],
   ['read_log', 'Read the last part of a run\'s log.', obj({ run_id: str('Run id') }, ['run_id']), read],
+  ['show_tab', 'Show a tab of the page: results, methods (comparison table), sources or import.', obj({ tab: { type: 'string', enum: ['results', 'methods', 'sources', 'import'] } }, ['tab']), act_],
   ['compare', 'Show two or more finished runs side by side in the page.', obj({ run_ids: { type: 'array', items: { type: 'string' }, minItems: 2 } }, ['run_ids']), act_],
   ['play_compare', 'Play the side-by-side view from the start, in sync.', obj(), act_],
 ];

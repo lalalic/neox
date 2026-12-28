@@ -9,60 +9,66 @@
 </head>
 <body>
 <header id="top">
-  <h1>数字人 Playground</h1>
-  <p id="summary" class="muted">正在打开…</p>
+  <div id="titlebar">
+    <h1>数字人 Playground</h1>
+    <p id="summary" class="muted">正在打开…</p>
+  </div>
+  <section id="run-form" aria-label="开一次">
+    <label class="pick">视频<select id="pick-video"></select></label>
+    <label class="pick">声音<select id="pick-voice"></select></label>
+    <label class="pick wide">方案<select id="pick-method"></select></label>
+    <button id="start" class="primary">开跑</button>
+    <p id="estimate" class="note"></p>
+    <div id="prompt-box" hidden>
+      <label for="prompt" class="small">画面描述（video1 是你的视频，Audio 1 是声音）</label>
+      <textarea id="prompt"></textarea>
+    </div>
+  </section>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="results" class="on">结果</button>
+    <button role="tab" data-tab="methods">方案对比</button>
+    <button role="tab" data-tab="sources">素材</button>
+    <button role="tab" data-tab="import">导入外部结果</button>
+  </nav>
 </header>
 <main>
-  <aside id="side">
-    <section class="card" id="run-form">
-      <h3>开一次</h3>
-      <label for="pick-video">视频（你的几秒自拍）</label>
-      <select id="pick-video" class="field"></select>
-      <label for="pick-voice">声音</label>
-      <select id="pick-voice" class="field"></select>
-      <label for="pick-method">方案</label>
-      <select id="pick-method" class="field"></select>
-      <div id="prompt-box" hidden>
-        <label for="prompt">画面描述（用 video1 指你的视频，Audio 1 指声音）</label>
-        <textarea id="prompt"></textarea>
-      </div>
-      <p id="estimate" class="note"></p>
-      <button id="start" class="primary">开跑</button>
-    </section>
-    <section class="card" id="methods-card">
-      <h3>方案对比</h3>
-      <div id="methods"></div>
-    </section>
-    <section class="card" id="sources-card">
-      <h3>素材</h3>
-      <div id="sources"></div>
-      <label for="source-path">加素材：这台 Mac 上的文件路径</label>
-      <div class="row"><input id="source-path" class="field grow" placeholder="/Users/…/selfie.mov"><button id="add-source">加入</button></div>
-    </section>
-    <section class="card" id="import-card">
-      <h3>导入外部结果</h3>
-      <p class="note">HeyGen、可灵、Seedance、Muse 等做好的 mp4，放进来一起打分。</p>
-      <label for="import-path">文件路径</label>
-      <input id="import-path" class="field" placeholder="/Users/…/heygen.mp4">
-      <label for="import-method">来自</label>
-      <select id="import-method" class="field"></select>
-      <div class="row">
-        <span class="grow"><label for="import-cost">花费 USD</label><input id="import-cost" class="field" inputmode="decimal"></span>
-        <span class="grow"><label for="import-wall">用时（分钟）</label><input id="import-wall" class="field" inputmode="decimal"></span>
-      </div>
-      <label for="import-notes">备注</label>
-      <input id="import-notes" class="field">
-      <button id="import">导入</button>
-    </section>
-  </aside>
-  <section id="board">
+  <section id="tab-results" class="tab">
     <div class="row" id="board-bar">
-      <h2 class="grow">结果</h2>
       <label class="inline"><input type="checkbox" id="only-done"> 只看做好的</label>
+      <span class="note grow">勾上两个或更多结果，可以并排同步播放。</span>
       <button id="compare" disabled>并排同步播放</button>
     </div>
     <div id="compare-view" hidden></div>
     <div id="runs"></div>
+  </section>
+  <section id="tab-methods" class="tab" hidden>
+    <p class="note">「只改嘴型」保留你的原片只重画嘴部；「重画画面」照着你的视频重新生成整个画面；「外部服务」在别处做好后导入。这次估算按顶部选的视频和声音算。</p>
+    <div class="table-wrap"><table id="methods"></table></div>
+  </section>
+  <section id="tab-sources" class="tab" hidden>
+    <div class="row" id="source-add">
+      <input id="source-path" class="field grow" placeholder="这台 Mac 上的文件路径，比如 /Users/…/selfie.mov">
+      <button id="add-source" class="primary">加入素材</button>
+    </div>
+    <div id="sources"></div>
+  </section>
+  <section id="tab-import" class="tab" hidden>
+    <div class="card narrow" id="import-card">
+      <p class="note">HeyGen、可灵、Seedance、Muse 等做好的 mp4，放进来和其它结果一起打分。素材按顶部选的视频和声音记。</p>
+      <label for="import-path" class="small">文件路径</label>
+      <input id="import-path" class="field" placeholder="/Users/…/heygen.mp4">
+      <label for="import-method" class="small">来自</label>
+      <select id="import-method" class="field"></select>
+      <label for="import-label" class="small">名字（可不填）</label>
+      <input id="import-label" class="field" placeholder="比如 HeyGen · 12 月 28 日">
+      <div class="row">
+        <span class="grow"><label for="import-cost" class="small">花费 USD</label><input id="import-cost" class="field" inputmode="decimal"></span>
+        <span class="grow"><label for="import-wall" class="small">用时（分钟）</label><input id="import-wall" class="field" inputmode="decimal"></span>
+      </div>
+      <label for="import-notes" class="small">备注</label>
+      <input id="import-notes" class="field">
+      <button id="import" class="primary">导入</button>
+    </div>
   </section>
 </main>
 <dialog id="log-dialog"><pre id="log-text"></pre><button id="log-close">关闭</button></dialog>

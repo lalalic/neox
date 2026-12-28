@@ -109,7 +109,11 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertEqual(lab.summary()["best_quality"] as? String, dear.id)
         // No duration on these stub files, so no cost per minute and no best value.
         XCTAssertNil(lab.summary()["best_value"])
-        try lab.rate(dear.id, ratings: ["overall": nil], notes: nil)
+        // The page clears a score by sending JSON null.
+        let clear = Data("{\"command\":\"rate_run\",\"args\":{\"run_id\":\"\(dear.id)\",\"overall\":null}}".utf8)
+        let reply = await DigitalHumanSite.perform(clear, lab: lab)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertNil(lab.run(dear.id)?.ratings.overall)
         XCTAssertNil(lab.run(dear.id)?.ratings.mean)
         // Saved and read back.
         let again = DigitalHumanLab(directory: lab.directory, methods: lab.methods)

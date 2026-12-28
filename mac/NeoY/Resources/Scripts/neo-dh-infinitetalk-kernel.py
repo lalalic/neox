@@ -20,7 +20,8 @@ MM = f'{TMP}/mm'; PY = f'{MM}/envs/it/bin/python'
 sh(f'cd {TMP} && curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj bin/micromamba >/dev/null && ./bin/micromamba create -y -q -r {MM} -n it -c conda-forge python=3.10 ffmpeg librosa >/dev/null')
 sh(f'{PY} -m pip install -q torch==2.4.1 torchvision==0.19.1 torchaudio==2.4.1 --index-url https://download.pytorch.org/whl/cu121')
 sh(f'{PY} -m pip install -q xformers==0.0.28 --index-url https://download.pytorch.org/whl/cu121')
-sh(f'{PY} -m pip install -q "diffusers>=0.31.0" "transformers>=4.49.0,<4.52" "accelerate>=1.1.1" easydict ftfy imageio imageio-ffmpeg scikit-image loguru "numpy>=1.23.5,<2" pyloudnorm optimum-quanto==0.2.6 scenedetect moviepy==1.0.3 decord "huggingface_hub[hf_transfer,cli]<1" misaki opencv-python-headless tokenizers dashscope')
+open(f'{TMP}/constraints.txt', 'w').write('torch==2.4.1\ntorchvision==0.19.1\ntorchaudio==2.4.1\nxformers==0.0.28\n')
+sh(f'{PY} -m pip install -q -c {TMP}/constraints.txt einops soundfile kokoro "xfuser>=0.4.1" "diffusers==0.31.0" "transformers>=4.49.0,<4.52" "accelerate>=1.1.1" easydict ftfy imageio imageio-ffmpeg scikit-image loguru "numpy>=1.23.5,<2" pyloudnorm optimum-quanto==0.2.6 scenedetect moviepy==1.0.3 decord "huggingface_hub[hf_transfer,cli]<1" misaki opencv-python-headless tokenizers dashscope')
 R = f'{TMP}/InfiniteTalk'
 if not os.path.isdir(R):
     sh(f'git clone -q https://github.com/MeiGen-AI/InfiniteTalk.git {R} && cd {R} && git checkout -q 50aa0a9')
@@ -40,5 +41,8 @@ mode = 'clip' if secs <= 5.2 else f'streaming --max_frame_num {int(secs*25)+8}'
 mark(f'voice {secs:.1f}s mode {mode}')
 sh(f'cd {R} && {PY} generate_infinitetalk.py --ckpt_dir {WT}/Wan2.1-I2V-14B-480P --wav2vec_dir {WT}/chinese-wav2vec2-base '
    f'--infinitetalk_dir {WT}/InfiniteTalk/single/infinitetalk.safetensors --quant fp8 --quant_dir {WT}/InfiniteTalk/quant_models/infinitetalk_single_fp8.safetensors '
-   f'--input_json {TMP}/in.json --size infinitetalk-480 --sample_steps {steps} --mode {mode} --num_persistent_param_in_dit 0 --save_file {W}/infinitetalk 2>&1 | tee {W}/generate.log')
-mark('done'); print(open(f'{W}/timing.txt').read())
+   f'--input_json {TMP}/in.json --size infinitetalk-480 --sample_steps {steps} --mode {mode} --num_persistent_param_in_dit 0 --save_file {W}/infinitetalk > {W}/generate.log 2>&1', check=False)
+print(open(f'{W}/generate.log').read()[-3000:])
+videos = glob.glob(f'{W}/infinitetalk*.mp4')
+mark('done' if videos else 'FAILED: no video, see generate.log')
+if not videos: sys.exit(1)

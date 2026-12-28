@@ -30,9 +30,9 @@ case "$method" in
   musetalk-hf)
     need neo; prep_voice; prep_video
     started=$(date +%s)
-    neo compute run lip-sync-video --provider hf --flavor a10g-small \
-      --input "visual.mp4=$dir/video.mp4" --input "speech.wav=$dir/voice.wav" \
-      --output "result.mp4=$out" --allow-spend --allow-upload --budget "$budget"
+    # The lip-sync front end prepares 24 kHz speech and forward/reverse source motion,
+    # which looked better than calling the lip-sync-video service directly.
+    neo compute lip-sync "$dir/video.mp4" "$voice" "$out" --allow-spend --allow-upload --budget "$budget"
     print $(( $(date +%s) - started )) > "$dir/gpu_seconds.txt"
     ;;
   videoretalk-bailian)
