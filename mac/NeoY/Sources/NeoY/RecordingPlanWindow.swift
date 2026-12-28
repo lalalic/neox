@@ -492,6 +492,31 @@ struct TakeCard: View {
     }
 }
 
+/// AppKit's AVPlayerView. SwiftUI's VideoPlayer aborts in Neo.app while its
+/// generic metadata initialises (_AVKit_SwiftUI getSuperclassMetadata), so
+/// the plan panel hosts the AppKit player instead.
+struct PlanPlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
+    }
+}
+
 /// One piece of footage that already exists for a shot, with a player, so
 /// the owner can judge whether the shot still needs a human take.
 @available(macOS 14.0, *)
@@ -522,7 +547,7 @@ struct ExistingCaptureCard: View {
                 Spacer()
             }
             if available, let player {
-                VideoPlayer(player: player).frame(minHeight: 220, idealHeight: 280).clipShape(RoundedRectangle(cornerRadius: 8))
+                PlanPlayerView(player: player).frame(minHeight: 220, idealHeight: 280).clipShape(RoundedRectangle(cornerRadius: 8))
                 if rawURL != nil {
                     Picker("", selection: $showingRaw) {
                         Text("成片预览（带旁白）").tag(false)
