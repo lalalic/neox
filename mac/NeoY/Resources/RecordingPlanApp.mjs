@@ -129,32 +129,45 @@ function defaultSource(shot) {
   return t ? { kind: 'take', take: t.take, url: t.media[0] } : null;
 }
 
+let layout = null; // { shot, media, top, box, bottom, editor, takes } kept while one shot is shown
+
 function renderDetail(reset) {
   const shot = currentShot();
   const detail = $('detail');
-  if (!shot) { detail.replaceChildren(h('p', { class: 'muted', text: '在左边选一条' })); renderedShot = null; return; }
-  const player = $('player');
-  const keepPlayer = !reset && player && source;
-  if (reset || !source) source = defaultSource(shot);
+  if (!shot) { detail.replaceChildren(h('p', { class: 'muted', text: '在左边选一条' })); renderedShot = null; layout = null; return; }
+  const fresh = reset || !layout || layout.shot !== shot.id;
+  if (fresh || !source) source = defaultSource(shot);
   renderedShot = shot.id;
+  if (fresh) {
+    // The player keeps its own box: re-renders never detach it, so a
+    // loading or playing video is not interrupted by the status poll.
+    layout = { shot: shot.id, top: h('div'), box: h('div'), bottom: h('div') };
+    layout.media = h('div', { class: 'card' }, layout.top, layout.box, layout.bottom);
+    layout.editor = editorCard(shot);
+    layout.takes = takesCard(shot);
+    detail.replaceChildren(layout.media, layout.editor, layout.takes);
+  } else {
+    const editor = editorCard(shot), takes = takesCard(shot);
+    layout.editor.replaceWith(editor); layout.editor = editor;
+    layout.takes.replaceWith(takes); layout.takes = takes;
+  }
   const f = footageOf(shot);
   const decision = shot.decision;
   const busy = state.recording && state.recording.phase !== 'idle';
 
-  const media = h('div', { class: 'card' }, h('h3', { text: '看一下' }));
   const tabs = h('div', { class: 'row tabs' });
   const addTab = (label, s) => tabs.append(h('button', { class: source?.url === s.url ? 'on' : '', text: label, onclick: () => show(s) }));
   if (f?.preview_url) addTab('成片预览（带旁白）', { kind: 'preview', url: f.preview_url });
   if (f?.video_url) addTab('自动录的原始画面', { kind: 'video', url: f.video_url });
   for (const t of shot.takes || []) addTab(`我录的第 ${t.take} 遍`, { kind: 'take', take: t.take, url: t.media[0] });
-  if (source) {
-    media.append(tabs);
-    media.append(keepPlayer ? player : h('video', { id: 'player', controls: true, preload: 'metadata', playsinline: true, src: source.url }));
-  } else {
-    media.append(h('p', { class: 'muted', text: '这条还没有任何视频，照台词录一遍吧。' }));
+  layout.top.replaceChildren(h('h3', { text: '看一下' }), source ? tabs : h('p', { class: 'muted', text: '这条还没有任何视频，照台词录一遍吧。' }));
+  if (source && !$('player')) {
+    layout.box.replaceChildren(h('video', { id: 'player', controls: true, preload: 'metadata', playsinline: true, src: source.url }));
   }
+
+  const bottom = [];
   if (f) {
-    media.append(h('p', { class: 'note' },
+    bottom.push(h('p', { class: 'note' },
       `自动录制 · ${f.status_label || f.status || ''}${f.produced_on ? ' · ' + f.produced_on : ''}${f.duration_s ? ' · ' + clock(f.duration_s) : ''}`,
       f.note ? h('br') : null, f.note || null));
   }
@@ -167,9 +180,12 @@ function renderDetail(reset) {
   if (!decision) actions.append(h('button', { text: '跳过这一条', onclick: () => run('skip', { shot_id: shot.id }) }));
   else actions.append(h('button', { text: '重新打开', onclick: () => run('reopen', { shot_id: shot.id }) }));
   actions.append(h('button', { class: 'link', text: '在 Finder 显示', onclick: () => run('reveal', { shot_id: shot.id }) }));
-  media.append(actions);
+  bottom.push(actions);
+  layout.bottom.replaceChildren(...bottom);
+}
 
-  const editor = h('div', { class: 'card' },
+function editorCard(shot) {
+  return h('div', { class: 'card' },
     h('input', { id: 'shot-title', class: 'field', value: shot.title, onchange: e => save(shot, { title: e.target.value }) }),
     h('div', { class: 'row' },
       h('select', { class: 'field', style: 'width:auto', onchange: e => save(shot, { kind: e.target.value }) },
@@ -184,7 +200,9 @@ function renderDetail(reset) {
     h('textarea', { onchange: e => save(shot, { actions: e.target.value }) }, (shot.actions || []).join('\n')),
     h('label', { text: '开录前的准备' }),
     h('textarea', { style: 'min-height:44px', onchange: e => save(shot, { setup: e.target.value }) }, shot.setup || ''));
+}
 
+function takesCard(shot) {
   const takes = h('div', { class: 'card' }, h('h3', { text: shot.takes?.length ? `我录了 ${shot.takes.length} 遍` : '还没有录' }));
   for (const t of shot.takes || []) {
     takes.append(h('div', { class: 'card' },
@@ -203,13 +221,16 @@ function renderDetail(reset) {
       t.strengths?.length ? h('p', { class: 'note', text: '做得好的：' + t.strengths.join(' ') }) : null,
       t.transcript ? h('details', {}, h('summary', { class: 'note', text: '识别出的文字' }), h('p', { class: 'note', text: t.transcript })) : null));
   }
-  detail.replaceChildren(media, editor, takes);
+  return takes;
 }
 
 function show(next) {
   source = next;
   const player = $('player');
-  if (player) { player.src = next.url; player.load(); player.play().catch(() => {}); }
+  if (player) {
+    if (player.getAttribute('src') !== next.url) { player.src = next.url; player.load(); }
+    player.play().catch(() => {});
+  }
   renderDetail(false);
 }
 
