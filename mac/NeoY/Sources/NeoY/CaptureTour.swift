@@ -259,18 +259,51 @@ final class CaptureTourStore: ObservableObject {
         value.state = "ready"
         commit(value)
         // A self-contained record beside the media for agents and editors.
+        writeRecord(plan: plan, shot: shot, take: take, measurement: measurement, evaluation: evaluation)
+        return take
+    }
+
+    /// Transcribe a saved take again from its file and re-judge it, for
+    /// example after the live recogniser missed the speech.
+    @discardableResult
+    func reevaluate(shotID: String, take number: Int) async -> PlanTake? {
+        guard let plan, let shot = plan.shots.first(where: { $0.id == shotID }),
+              let index = session?.takes.firstIndex(where: { $0.shotID == shotID && $0.number == number }),
+              let take = session?.takes[index], let main = take.files.first, let url = url(forRelative: main) else { return nil }
+        let recordURL = directory(plan.tourID).appendingPathComponent("takes/\(shotID)/take-\(number).json")
+        let stored = (try? Data(contentsOf: recordURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["measurement"]
+            .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            .flatMap { try? decoder.decode(TakeMeasurement.self, from: $0) }
+        var measurement = stored ?? TakeMeasurement(durationS: take.durationS, transcript: take.transcript ?? "", segments: [],
+                                                    loudnessDB: [], speechAvailable: false)
+        if let full = await PlanFileTranscriber.transcribe(url, language: plan.speechLanguage), !full.text.isEmpty {
+            measurement.transcript = full.text
+            measurement.segments = full.segments
+            measurement.speechAvailable = true
+        }
+        let evaluation = TakeEvaluator.evaluate(measurement, shot: shot, language: plan.speechLanguage)
+        guard var value = session, value.takes.indices.contains(index) else { return nil }
+        value.takes[index].evaluation = evaluation
+        value.takes[index].transcript = measurement.transcript
+        commit(value)
+        writeRecord(plan: plan, shot: shot, take: value.takes[index], measurement: measurement, evaluation: evaluation)
+        return value.takes[index]
+    }
+
+    private func writeRecord(plan: CaptureTourManifest, shot: CaptureShot, take: PlanTake,
+                             measurement: TakeMeasurement, evaluation: TakeEvaluation) {
         let record: [String: Any] = [
-            "tour_id": plan.tourID, "shot_id": shot.id, "take": number,
+            "tour_id": plan.tourID, "shot_id": shot.id, "take": take.number,
             "created_at": ISO8601DateFormatter().string(from: take.createdAt),
-            "files": files,
+            "files": take.files,
             "shot": (try? JSONSerialization.jsonObject(with: encoder.encode(shot))) ?? [:],
             "measurement": (try? JSONSerialization.jsonObject(with: encoder.encode(measurement))) ?? [:],
             "evaluation": (try? JSONSerialization.jsonObject(with: encoder.encode(evaluation))) ?? [:],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: directory(plan.tourID).appendingPathComponent("takes/\(shot.id)/take-\(number).json"), options: .atomic)
+            try? data.write(to: directory(plan.tourID).appendingPathComponent("takes/\(shot.id)/take-\(take.number).json"), options: .atomic)
         }
-        return take
     }
 
     func keep(shotID: String, take number: Int, advance: Bool = true) {
@@ -449,6 +482,28 @@ enum CaptureTourTools {
                     try await MainActor.run { try CaptureTourStore.shared.replacePlan(manifest) }
                     return await MainActor.run { CaptureTourStore.shared.statusJSON() }
                 } catch { return "Error: \(error.localizedDescription)" }
+            },
+            ToolDefinition(
+                name: "tour.reevaluate",
+                description: "Transcribe a saved take of the open plan again from its file (whisper.cpp when installed, else Apple speech) and re-judge it. Returns the updated status.",
+                parameters: schema(["shot_id": stringProp("Shot ID"),
+                                    "take": .object(["type": .string("integer"), "description": .string("Take number")])],
+                                   required: ["shot_id", "take"])
+            ) { args in
+                guard case .object(let object) = args, case .string(let shot)? = object["shot_id"] else {
+                    return "Error: shot_id and take are required"
+                }
+                let number: Int
+                switch object["take"] {
+                case .int(let value)?: number = value
+                case .double(let value)?: number = Int(value)
+                case .string(let value)?: number = Int(value) ?? 0
+                default: return "Error: take must be a number"
+                }
+                guard await CaptureTourStore.shared.reevaluate(shotID: shot, take: number) != nil else {
+                    return "Error: no such take in the open plan"
+                }
+                return await MainActor.run { CaptureTourStore.shared.statusJSON() }
             },
             ToolDefinition(
                 name: "tour.plans",

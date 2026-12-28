@@ -91,6 +91,99 @@ final class PlanAudioTap: @unchecked Sendable {
     }
 }
 
+/// Transcribes a saved take. whisper.cpp (whisper-cli + ffmpeg + a ggml
+/// model in ~/.cache/whisper-cpp) when installed, because it is far more
+/// accurate for Chinese mixed with product names; otherwise Apple's speech
+/// recogniser on the file. Returns nil when neither produced text.
+enum PlanFileTranscriber {
+    struct Result { var text: String; var segments: [TakeMeasurement.Segment]; var engine: String }
+
+    static func transcribe(_ url: URL, language: String) async -> Result? {
+        if let result = await Task.detached(priority: .userInitiated, operation: { whisper(url, language: language) }).value,
+           !result.text.isEmpty { return result }
+        return await apple(url, language: language)
+    }
+
+    private static func tool(_ name: String) -> String? {
+        ["/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    private static func whisperModel() -> String? {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/whisper-cpp", isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let preferred = ["ggml-large-v3-turbo.bin", "ggml-large-v3.bin", "ggml-medium.bin", "ggml-small.bin", "ggml-base.bin"]
+        let pick = preferred.first(where: names.contains) ?? names.filter { $0.hasPrefix("ggml-") && $0.hasSuffix(".bin") }.sorted().first
+        return pick.map { dir.appendingPathComponent($0).path }
+    }
+
+    private static func run(_ path: String, _ arguments: [String], timeout: TimeInterval) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        if process.isRunning { process.terminate(); return false }
+        return process.terminationStatus == 0
+    }
+
+    private static func whisper(_ url: URL, language: String) -> Result? {
+        guard let cli = tool("whisper-cli"), let ffmpeg = tool("ffmpeg"), let model = whisperModel() else { return nil }
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("neo-take-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let wav = work.appendingPathComponent("take.wav").path
+        let out = work.appendingPathComponent("take").path
+        guard run(ffmpeg, ["-v", "error", "-y", "-i", url.path, "-vn", "-ac", "1", "-ar", "16000", wav], timeout: 120),
+              run(cli, ["-m", model, "-l", language == "en" ? "en" : "zh", "-np", "-oj", "-of", out, "-f", wav], timeout: 600),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: out + ".json")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = object["transcription"] as? [[String: Any]] else { return nil }
+        var segments: [TakeMeasurement.Segment] = []
+        for item in items {
+            let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let offsets = item["offsets"] as? [String: Any]
+            let from = (offsets?["from"] as? Double ?? 0) / 1000
+            let to = (offsets?["to"] as? Double ?? 0) / 1000
+            segments.append(.init(t: from, d: max(0, to - from), text: text))
+        }
+        let text = segments.map(\.text).joined(separator: language == "en" ? " " : "")
+        return Result(text: text, segments: segments, engine: "whisper.cpp")
+    }
+
+    @MainActor
+    private static func apple(_ url: URL, language: String) async -> Result? {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language == "en" ? "en-US" : "zh-CN")),
+              recognizer.isAvailable else { return nil }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+        if #available(macOS 13.0, *) { request.addsPunctuation = true }
+        final class Box: @unchecked Sendable { var done = false; var task: SFSpeechRecognitionTask? }
+        let box = Box()
+        return await withCheckedContinuation { (finish: CheckedContinuation<Result?, Never>) in
+            box.task = recognizer.recognitionTask(with: request) { result, error in
+                guard !box.done, result?.isFinal == true || error != nil else { return }
+                box.done = true
+                guard let result else { finish.resume(returning: nil); return }
+                let segments = result.bestTranscription.segments.map {
+                    TakeMeasurement.Segment(t: $0.timestamp, d: $0.duration, text: $0.substring)
+                }
+                finish.resume(returning: Result(text: result.bestTranscription.formattedString, segments: segments, engine: "apple"))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+                guard !box.done else { return }
+                box.done = true
+                box.task?.cancel()
+                finish.resume(returning: nil)
+            }
+        }
+    }
+}
+
 /// Live speech recognition for one take. Server recognition stops after about
 /// a minute, so without on-device support the request is renewed every 50 s.
 @MainActor
@@ -494,6 +587,15 @@ final class PlanTakeRecorder: ObservableObject {
         }
         screen = nil
         await speech.finish()
+        var transcript = speech.text
+        var segments = speech.segments
+        // The live recogniser can return nothing (on-device zh especially), so
+        // judge the take on a transcription of the saved file when possible.
+        if FileManager.default.fileExists(atPath: files.main.path),
+           let full = await PlanFileTranscriber.transcribe(files.main, language: language), !full.text.isEmpty {
+            transcript = full.text
+            segments = full.segments
+        }
         let audio = tap.snapshot()
         tap.end()
         av?.shutdown(); av = nil; cameraSession = nil
@@ -503,9 +605,9 @@ final class PlanTakeRecorder: ObservableObject {
         }
         if #available(macOS 13.0, *), let seconds = try? await AVURLAsset(url: files.main).load(.duration).seconds,
            seconds.isFinite, seconds > 0 { duration = seconds }
-        let measurement = TakeMeasurement(durationS: duration, transcript: speech.text, segments: speech.segments,
+        let measurement = TakeMeasurement(durationS: duration, transcript: transcript, segments: segments,
                                           loudnessDB: audio.loudness, peakDB: audio.peak > -119 ? audio.peak : nil,
-                                          speechAvailable: speech.available, onDeviceSpeech: speech.onDevice)
+                                          speechAvailable: speech.available || !transcript.isEmpty, onDeviceSpeech: speech.onDevice)
         let evaluation = TakeEvaluator.evaluate(measurement, shot: shot, language: language)
         lastTake = store.addTake(shot: shot, number: files.number, files: files.relative, measurement: measurement, evaluation: evaluation)
         self.files = nil

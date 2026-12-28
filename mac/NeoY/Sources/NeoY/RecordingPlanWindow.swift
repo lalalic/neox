@@ -351,6 +351,7 @@ struct ShotDetailView: View {
     @State var shot: CaptureShot
     @State private var actionsText = ""
     @State private var transcriptFor: String?
+    @State private var reevaluating: String?
 
     init(controller: RecordingPlanController, store: CaptureTourStore, recorder: PlanTakeRecorder, shot: CaptureShot) {
         self.controller = controller
@@ -445,7 +446,12 @@ struct ShotDetailView: View {
                 TakeCard(take: take, kept: kept == take.number, showTranscript: transcriptFor == take.id,
                          onTranscript: { transcriptFor = transcriptFor == take.id ? nil : take.id },
                          onPlay: { controller.open(take) }, onReveal: { controller.reveal(take) },
-                         onKeep: { store.keep(shotID: shot.id, take: take.number, advance: false) })
+                         onKeep: { store.keep(shotID: shot.id, take: take.number, advance: false) },
+                         reevaluating: reevaluating == take.id,
+                         onReevaluate: {
+                             reevaluating = take.id
+                             Task { await store.reevaluate(shotID: shot.id, take: take.number); reevaluating = nil }
+                         })
             }
         }
     }
@@ -462,6 +468,8 @@ struct TakeCard: View {
     let onPlay: () -> Void
     let onReveal: () -> Void
     let onKeep: () -> Void
+    var reevaluating = false
+    var onReevaluate: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -479,6 +487,7 @@ struct TakeCard: View {
                 Button("播放", action: onPlay)
                 Button("在 Finder 显示", action: onReveal)
                 if !kept { Button("用这一遍", action: onKeep) }
+                if reevaluating { ProgressView().controlSize(.small) } else { Button("重新评价", action: onReevaluate) }
             }
             .buttonStyle(.link)
             if let e = take.evaluation { EvaluationDetail(evaluation: e) }
@@ -566,10 +575,10 @@ struct ExistingCaptureCard: View {
             }
             HStack {
                 if item.hasFootage && !chosen {
-                    Button { onUse() } label: { Label("用这个，不用我录", systemImage: "checkmark.circle") }
+                    Button { onUse() } label: { Label("就用这个", systemImage: "checkmark.circle") }
                         .buttonStyle(.borderedProminent).tint(PlanText.footage)
                 }
-                Button { onRecord() } label: { Label(item.hasFootage ? "还是我来录" : "我来录", systemImage: "record.circle") }
+                Button { onRecord() } label: { Label(item.hasFootage ? "我来重录" : "我来录", systemImage: "record.circle") }
                 if item.markcut != nil { Button("打开录制说明", action: onOpenMarkcut).buttonStyle(.link) }
                 if item.hasFootage { Button("在 Finder 显示", action: onReveal).buttonStyle(.link) }
                 Spacer()

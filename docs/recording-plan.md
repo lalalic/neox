@@ -98,6 +98,12 @@ The WebHelm plan is generated from the market Capture List by
 
 ## Evaluation (RecordingPlanKit `TakeEvaluator`)
 
+The live recogniser drives the prompts while recording. After a take is
+saved, Neo.app transcribes the file again and judges that transcript:
+whisper.cpp (`whisper-cli` + `ffmpeg` + a ggml model in `~/.cache/whisper-cpp`)
+when installed, otherwise Apple speech on the file. **重新评价** on a take (or
+`tour.reevaluate {shot_id, take}`) does the same for an older take.
+
 Score 100 − 25 per must − 8 per should; keep when there is no must and the
 score is at least 70.
 
