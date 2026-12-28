@@ -610,6 +610,9 @@ final class PlanTakeRecorder: ObservableObject {
                                           speechAvailable: speech.available || !transcript.isEmpty, onDeviceSpeech: speech.onDevice)
         let evaluation = TakeEvaluator.evaluate(measurement, shot: shot, language: language)
         lastTake = store.addTake(shot: shot, number: files.number, files: files.relative, measurement: measurement, evaluation: evaluation)
+        // Prepare the copy the plan page plays, so it is ready when opened.
+        let main = files.main
+        Task { _ = await RecordingPlanWebCopy.ensure(main) }
         self.files = nil
         phase = .review
     }

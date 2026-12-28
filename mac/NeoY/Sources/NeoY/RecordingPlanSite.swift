@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Foundation
 import RecordingPlanKit
@@ -231,6 +232,15 @@ enum RecordingPlanSite {
         return nil
     }
 
+    /// The file to stream for a media id: a take is served from its
+    /// web copy (made on demand), everything else as it is.
+    @MainActor
+    static func playableURL(_ id: String, store: CaptureTourStore = .shared) async -> URL? {
+        guard let url = mediaURL(id, store: store) else { return nil }
+        guard id.hasPrefix("t/"), ["mov", "m4v"].contains(url.pathExtension.lowercased()) else { return url }
+        return await RecordingPlanWebCopy.ensure(url) ?? url
+    }
+
     // MARK: commands from the page (see RecordingPlanDesignMode below for opening)
 
     @MainActor
@@ -397,5 +407,58 @@ enum RecordingPlanDesignMode {
         UserDefaults.standard.set(session, forKey: sessionKey)
         Thread.sleep(forTimeInterval: 1.5)
         return exec(cli, session: session, code: code)
+    }
+}
+
+
+/// Screen and camera takes are MOV files with their index (moov) at the end,
+/// which Chrome cannot start playing over the site. A passthrough MP4 copy
+/// with the index first (`take-<n>.web.mp4`, no re-encode) sits beside each
+/// take for the page; the take itself stays the original source.
+@MainActor
+enum RecordingPlanWebCopy {
+    private static var running: [String: Task<Bool, Never>] = [:]
+
+    nonisolated static func copyURL(for original: URL) -> URL {
+        original.deletingPathExtension().appendingPathExtension("web.mp4")
+    }
+
+    nonisolated static func ready(_ original: URL) -> URL? {
+        let copy = copyURL(for: original)
+        let fm = FileManager.default
+        guard let a = (try? fm.attributesOfItem(atPath: original.path))?[.modificationDate] as? Date,
+              let b = (try? fm.attributesOfItem(atPath: copy.path))?[.modificationDate] as? Date, b >= a else { return nil }
+        return copy
+    }
+
+    /// The web copy, made now if needed; nil when the export fails.
+    static func ensure(_ original: URL) async -> URL? {
+        if let copy = ready(original) { return copy }
+        let key = original.path
+        let task = running[key] ?? Task.detached(priority: .userInitiated) { await export(original) }
+        running[key] = task
+        let ok = await task.value
+        running[key] = nil
+        return ok ? ready(original) : nil
+    }
+
+    private final class Box: @unchecked Sendable { let session: AVAssetExportSession; init(_ s: AVAssetExportSession) { session = s } }
+
+    nonisolated private static func export(_ original: URL) async -> Bool {
+        let copy = copyURL(for: original)
+        let temp = copy.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).web.mp4")
+        let asset = AVURLAsset(url: original)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { return false }
+        session.outputURL = temp
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        let box = Box(session)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            box.session.exportAsynchronously { done.resume() }
+        }
+        guard box.session.status == .completed else { try? FileManager.default.removeItem(at: temp); return false }
+        try? FileManager.default.removeItem(at: copy)
+        do { try FileManager.default.moveItem(at: temp, to: copy) } catch { return false }
+        return true
     }
 }

@@ -743,7 +743,7 @@ public final class MCPServer {
                     self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
                                   contentType: reply.contentType, extraHeaders: reply.headers)
                 case .media(let id):
-                    guard let url = RecordingPlanSite.mediaURL(id), !url.lastPathComponent.hasPrefix(".") else {
+                    guard let url = await RecordingPlanSite.playableURL(id), !url.lastPathComponent.hasPrefix(".") else {
                         self.sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
                         return
                     }
