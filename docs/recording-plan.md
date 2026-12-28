@@ -36,8 +36,13 @@ The page registers `recording_plan_get_context`, `_list_shots`,
 `_select_shot`, `_show_media`, `_seek`, `_play`, `_pause`, `_update_shot`,
 `_use_existing`, `_keep_take`, `_skip_shot`, `_reopen_shot`, `_record_shot`
 and `_reevaluate_take`; browsers without native WebMCP get the same calls on
-`window.neoRecordingPlan` (WebHelm JS). For Design Mode, start a WebHelm
-Session on the page and pair it with the owner's agent tab:
+`window.neoRecordingPlan` (WebHelm JS).
+
+Design Mode is the recommended way to work: the menu item and `tour.start`
+start (or reuse) a WebHelm Session on the page and enter Design Mode, so the
+page sits beside the owner's focused Chrome tab, usually their agent. If
+WebHelm is missing or Design Mode cannot start, the page opens in the default
+browser. By hand:
 
 ```sh
 webhelm session start --url https://my.neo.qili2.com/recording-plan/

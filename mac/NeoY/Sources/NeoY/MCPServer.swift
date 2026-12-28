@@ -747,8 +747,11 @@ public final class MCPServer {
                         self.sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
                         return
                     }
+                    // Chrome will not play video/quicktime; H.264/AAC takes play as MP4.
+                    let ext = url.pathExtension.lowercased()
                     self.serveStaticFile(relativePath: url.lastPathComponent, root: url.deletingLastPathComponent(),
-                                         rangeHeader: range, headOnly: method == "HEAD", connection: connection)
+                                         rangeHeader: range, headOnly: method == "HEAD", connection: connection,
+                                         mimeOverride: ext == "mov" || ext == "m4v" ? "video/mp4" : nil)
                 case .page:
                     break
                 }
@@ -2221,7 +2224,8 @@ public final class MCPServer {
         rangeHeader: String?,
         headOnly: Bool,
         connection: NWConnection,
-        personalFile: NeoPersonalBrowser.Files? = nil, renewalCookie: String? = nil, publicIsolation:Bool = false
+        personalFile: NeoPersonalBrowser.Files? = nil, renewalCookie: String? = nil, publicIsolation:Bool = false,
+        mimeOverride: String? = nil
     ) {
         let isolation = publicIsolation ? NeoPublicFileIsolation.headers : [:]
         // Never expose hidden project metadata, credentials, or traversal segments.
@@ -2251,7 +2255,7 @@ public final class MCPServer {
         }
 
         guard fileSize > 0 else { sendHTTP(connection: connection, status: 200, body: Data(),extraHeaders:isolation); return }
-        let mime = Self.mime(forExtension: fileURL.pathExtension.lowercased())
+        let mime = mimeOverride ?? Self.mime(forExtension: fileURL.pathExtension.lowercased())
 
         // Parse Range: bytes=a-b | bytes=a- | bytes=-suffix
         var start: UInt64 = 0

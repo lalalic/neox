@@ -231,7 +231,7 @@ enum RecordingPlanSite {
         return nil
     }
 
-    // MARK: commands from the page
+    // MARK: commands from the page (see RecordingPlanDesignMode below for opening)
 
     @MainActor
     static func perform(_ body: Data, store: CaptureTourStore = .shared, controller: RecordingPlanController = .shared) async -> Reply {
@@ -323,5 +323,79 @@ enum RecordingPlanSite {
         var reply: [String: Any] = ["ok": true, "status": statusObject(store: store, controller: controller)]
         reply.merge(extra) { _, new in new }
         return json(reply)
+    }
+}
+
+/// Opens the plan page the recommended way: WebHelm Design Mode, the page in
+/// a managed WebHelm Session tab split beside the owner's focused Chrome tab
+/// (usually their agent). The Session is reused while it lives. Falls back to
+/// opening the page in the default browser when WebHelm is missing or Design
+/// Mode cannot start (for example Chrome is not the focused app).
+enum RecordingPlanDesignMode {
+    private static let sessionKey = "NeoRecordingPlanWebHelmSession"
+
+    static func open(_ url: URL) {
+        Task.detached(priority: .userInitiated) {
+            let entered = enter(url)
+            if !entered { await MainActor.run { _ = NSWorkspace.shared.open(url) } }
+        }
+    }
+
+    private static func webhelm() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["\(home)/.local/bin/webhelm", "/opt/homebrew/bin/webhelm", "/usr/local/bin/webhelm"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Runs webhelm and returns its JSON output, or nil on failure.
+    private static func run(_ cli: String, _ arguments: [String], timeout: TimeInterval = 45) -> [String: Any]? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: cli)
+        process.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        env["PATH"] = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", env["PATH"] ?? ""].joined(separator: ":")
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        var data = Data()
+        let reader = DispatchQueue(label: "neo.recording-plan.webhelm")
+        let done = DispatchSemaphore(value: 0)
+        reader.async { data = out.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        if process.isRunning { process.terminate(); return nil }
+        _ = done.wait(timeout: .now() + 2)
+        let text = String(decoding: data, as: UTF8.self)
+        guard let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("{") }),
+              let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return nil }
+        return object
+    }
+
+    private static func exec(_ cli: String, session: String, code: String) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("neo-rp-\(UUID().uuidString).js")
+        guard (try? Data(code.utf8).write(to: file)) != nil else { return false }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let result = run(cli, ["session", "exec", session, "--code-file", file.path]) else { return false }
+        return result["ok"] as? Bool == true && result["error"] == nil
+    }
+
+    static func enter(_ url: URL) -> Bool {
+        guard let cli = webhelm() else { return false }
+        let target = url.absoluteString
+        let code = """
+        const here = await js('location.href');
+        if (!String(here).startsWith(\(String(reflecting: target)))) { await js('location.href = ' + JSON.stringify(\(String(reflecting: target)))); await sleep(1500); }
+        await helpers.design_mode.enter();
+        console.log('design-mode');
+        """
+        if let saved = UserDefaults.standard.string(forKey: sessionKey), exec(cli, session: saved, code: code) { return true }
+        guard let started = run(cli, ["session", "start", "--url", target]),
+              let session = started["session_id"] as? String else { return false }
+        UserDefaults.standard.set(session, forKey: sessionKey)
+        Thread.sleep(forTimeInterval: 1.5)
+        return exec(cli, session: session, code: code)
     }
 }

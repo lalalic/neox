@@ -23,7 +23,7 @@ final class RecordingPlanController: NSObject, NSWindowDelegate {
     /// The plan lives on the owner's Neo site (the workshop); Neo.app keeps
     /// the native recording. Opens it in the default browser.
     func showPlan() {
-        NSWorkspace.shared.open(RecordingPlanSite.pageURL)
+        RecordingPlanDesignMode.open(RecordingPlanSite.pageURL)
     }
 
     /// The older native plan window. The site page replaced it; kept for
