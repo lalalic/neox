@@ -58,17 +58,23 @@ final class DigitalHumanSiteTests: XCTestCase {
         let methods = DigitalHumanLab.decodeMethods(try Data(contentsOf: url))
         XCTAssertGreaterThanOrEqual(methods.count, 6)
         XCTAssertEqual(Set(methods.map(\.id)).count, methods.count)
-        for m in methods where m.runnable {
+        for m in methods where m.runnable && !m.worknodeComposite {
             XCTAssertEqual(Array(m.argv!.prefix(2)), ["zsh", "{scripts}/neo-dh-run.sh"], m.id)
             XCTAssertEqual(m.argv![2], m.id)
             XCTAssertFalse(m.pros.isEmpty || m.cons.isEmpty, m.id)
         }
         XCTAssertTrue(methods.contains { $0.id == "infinitetalk-kaggle" && $0.free })
         let gnm = try XCTUnwrap(methods.first { $0.id == "gnm-v4-worknode" })
-        XCTAssertEqual(gnm.family, "avatar_3d")
-        XCTAssertFalse(gnm.runnable, "Do not expose a one-click engine before compositing is verified")
-        XCTAssertFalse(gnm.keepsBackground)
+        XCTAssertEqual(gnm.family, "lip_sync")
+        XCTAssertTrue(gnm.runnable)
+        XCTAssertTrue(gnm.keepsBackground)
+        XCTAssertTrue(gnm.worknodeComposite)
+        XCTAssertEqual(gnm.needs, ["video", "voice"])
         XCTAssertTrue(gnm.free)
+        let maya = try XCTUnwrap(methods.first { $0.id == "gnm-maya-worknode" })
+        XCTAssertTrue(maya.runnable && maya.worknodeComposite && maya.keepsBackground && maya.free)
+        XCTAssertEqual(maya.needs, gnm.needs)
+        XCTAssertEqual(maya.maxVoiceS, gnm.maxVoiceS)
         let wan = try XCTUnwrap(methods.first { $0.id == "happywan-r2v" })
         XCTAssertEqual(wan.estimate(voiceS: 10, videoS: 8), 0.084 * 15, accuracy: 0.001)
     }

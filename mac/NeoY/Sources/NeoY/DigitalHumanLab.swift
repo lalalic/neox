@@ -34,7 +34,8 @@ struct DigitalHumanMethod: Codable, Equatable {
     var argv: [String]?
     var note: String?
 
-    var runnable: Bool { argv?.isEmpty == false }
+    var worknodeComposite: Bool { ["gnm-v4-worknode", "gnm-maya-worknode"].contains(id) && provider == "worknode" && family == "lip_sync" }
+    var runnable: Bool { worknodeComposite || argv?.isEmpty == false }
 
     /// Estimated USD for a run whose voice lasts `voiceS` and video `videoS`.
     func estimate(voiceS: Double?, videoS: Double?) -> Double {
@@ -128,6 +129,7 @@ final class DigitalHumanLab {
     private(set) var methods: [DigitalHumanMethod]
     private(set) var lab: DigitalHumanLabFile
     private var processes: [String: Process] = [:]
+    private var remoteTasks: [String: Task<Void, Never>] = [:]
     private let encoder: JSONEncoder = {
         let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; return e
@@ -239,7 +241,7 @@ final class DigitalHumanLab {
     @discardableResult
     func start(method id: String, video: String?, voice: String?, prompt: String?, confirmUSD: Double?) throws -> DigitalHumanRun {
         guard let method = self.method(id) else { throw DigitalHumanError.message("没有这个方案") }
-        guard let argv = method.argv, !argv.isEmpty else { throw DigitalHumanError.message("\(method.name) 是外部服务：在那边做好后用「导入结果」放进来") }
+        guard method.runnable else { throw DigitalHumanError.message("\(method.name) 是外部服务：在那边做好后用「导入结果」放进来") }
         let videoSource = source(video), voiceSource = source(voice)
         if method.needs.contains("video"), videoSource?.kind != "video" && videoSource?.kind != "image" { throw DigitalHumanError.message("先选一段视频素材") }
         if method.needs.contains("voice"), voiceSource?.kind != "voice" { throw DigitalHumanError.message("先选一段声音素材") }
@@ -252,6 +254,42 @@ final class DigitalHumanLab {
         if estimate > 0, (confirmUSD ?? 0) + 0.0005 < estimate {
             throw DigitalHumanError.message(String(format: "这次估计花 $%.3f，要带上 confirm_cost_usd 确认", estimate))
         }
+        if method.worknodeComposite {
+            guard remoteTasks.isEmpty else { throw DigitalHumanError.message("GNM Worknode 已有运行进行中") }
+            guard let v = videoSource, v.kind == "video", let a = voiceSource, a.kind == "voice" else {
+                throw DigitalHumanError.message("GNM 需要原视频和目标声音")
+            }
+            guard let vd = v.durationS, vd > 0, vd <= 60, let ad = a.durationS, ad > 0, ad <= 120 else {
+                throw DigitalHumanError.message("GNM 参考视频须不超过60秒，声音不超过120秒")
+            }
+            let (vu, _) = try Self.checkedMedia(v.path, kind: "video")
+            let (au, _) = try Self.checkedMedia(a.path, kind: "voice")
+            guard let engine = Bundle.main.url(forResource: "neo-dh-gnm-composite", withExtension: "py"),
+                  let supervisor = Bundle.main.url(forResource: "neo-dh-gnm-job", withExtension: "py") else {
+                throw DigitalHumanError.message("GNM Worknode engine not bundled")
+            }
+            let runID = Self.newID("r"), dir = runDirectory(runID)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let out = dir.appendingPathComponent("result.mp4"), log = dir.appendingPathComponent("run.log")
+            var run = DigitalHumanRun(id: runID, method: method.id, methodName: method.name, video: v.id, voice: a.id,
+                                      status: "running", createdAt: Date(), startedAt: Date())
+            run.costUsd = 0; run.costNote = "Worknode 本地计算"; run.output = out.path
+            lab.runs.insert(run, at: 0); save()
+            remoteTasks[runID] = Task { @MainActor [weak self] in
+                var code: Int32 = 0
+                do {
+                    let report = try await DigitalHumanRemoteRunner().run(id: runID, video: vu, voice: au, output: out, engine: engine, supervisor: supervisor, maya: method.id == "gnm-maya-worknode")
+                    try Data(report.utf8).write(to: log, options: .atomic)
+                } catch {
+                    code = 1
+                    try? Data(error.localizedDescription.utf8).write(to: log, options: .atomic)
+                }
+                self?.remoteTasks[runID] = nil
+                await self?.finish(runID, code: code, killed: Task.isCancelled)
+            }
+            return run
+        }
+        guard let argv = method.argv, !argv.isEmpty else { throw DigitalHumanError.message("缺少运行命令") }
         let runID = Self.newID("r")
         let dir = runDirectory(runID)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -342,6 +380,7 @@ final class DigitalHumanLab {
         }
         lab.runs[index].status = "cancelled"
         save()
+        remoteTasks[id]?.cancel()
         processes[id]?.interrupt()
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)

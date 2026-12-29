@@ -42,6 +42,10 @@ targets:
         buildPhase: resources
       - path: Resources/Scripts/neo-dh-infinitetalk-kernel.py
         buildPhase: resources
+      - path: Resources/Scripts/neo-dh-gnm-composite.py
+        buildPhase: resources
+      - path: Resources/Scripts/neo-dh-gnm-job.py
+        buildPhase: resources
       - path: Resources/SpriteStudioStyle.css
         buildPhase: resources
       - path: Resources/SpriteStudioApp.mjs

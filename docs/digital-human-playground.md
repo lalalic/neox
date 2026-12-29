@@ -29,7 +29,8 @@ minute and the owner's ratings.
 | `infinitetalk-kaggle` | regenerate | Kaggle T4 (free quota, 30 GPU h/week) | free |
 | `videoretalk-bailian` | lip_sync | `bl video retalk` (loops a short video) | 0.08 CNY/s |
 | `happywan-r2v` | regenerate | `bl video ref --model happywan` 720P | 0.6 CNY/s, reference video counted up to 5 s |
-| `gnm-v4-worknode` | avatar_3d | Worknode CPU; manually imported experimental 3D head | local, no cloud charge |
+| `gnm-v4-worknode` | lip_sync | paired Worknode CPU; original-video GNM geometry and photographic texture retarget | local, no cloud charge |
+| `gnm-maya-worknode` | lip_sync | GNM-Maya headless baked rig + Rhubarb phonetic cues, paired Worknode | local, no cloud charge |
 | `heygen-avatar`, `kling-lipsync`, `seedance`, `meta-muse` | external | import the finished mp4 | reference price only |
 
 `lip_sync` keeps the original frames and redraws the mouth; `regenerate`
@@ -64,4 +65,51 @@ Best quality is the highest rating (overall, else the mean of the four
 dimensions); best value is the lowest cost per output minute among runs rated
 at least 3.5.
 
-GNM is listed as an experimental manual-import method. It preserves the input identity coefficients, not the original video pixels: the current proof-of-concept has no texture, body or source background. One-click running remains disabled until original-video compositing and language-appropriate lip motion have real acceptance evidence. This is a catalog change through the existing authenticated Digital Human gateway; the existing Compute workload owns inference and no new native inference, route, MCP tool, or provider authentication surface is introduced.
+## GNM original-video method
+
+The GNM Worknode engine uses the same video and voice IDs as other methods and
+returns one full H.264/AAC MP4. GNM is an intermediate personalized head
+geometry model, not a synthetic gray head video. The engine tracks the original
+video, drives the lower-face mesh from target audio, and warps real mouth
+textures into the source frames. It preserves the original room, body, clothing,
+pose, and non-mouth image regions before final encoding. Longer speech loops
+the source motion. The English-trained callable-lipsync model has not been
+validated for Chinese lip accuracy. Clear single-person video <=60 seconds,
+voice <=120 seconds, each <=128 MiB.
+
+Only Neo Master orchestrates the paired Worknode via the existing node service.
+Install the pinned GNM prediction runtime, head/GLR/GMR weights and
+callable-lipsync 0.9.0 + onnxruntime 1.32.0 in the Worknode private
+`~/.neo/data/app/digital-human/gnm-runtime-v1` layout (venv, upstream, weights,
+audio-deps, ready). Worknode code and selected inputs transfer privately with
+bounded chunks and SHA-256 verification; the supervisor has a 900-second
+deadline, per-run cancellation and atomic exit status. The output is verified
+and fetched back into the existing result folder. No external upload or API
+charge. All per-run artifacts remain private on the paired node.
+
+Prototype evidence: 286/286 tracked source frames, 818 rendered frames,
+720×1280, 32.69 s speech, approximately 46 s CPU compute; actual end-to-end
+duration includes transfer. Mouth quality is subject to visual review.
+GNM attribution: Google GNM (https://github.com/google/GNM); callable-lipsync
+(https://github.com/callabledev/callable-lipsync), Apache-2.0; its FLAME-derived
+mapping requires relevant CC BY 4.0 attribution. No weights are bundled.
+
+Live acceptance: select the same authorized video and voice in the
+Playground, start each method separately, observe running then done, open
+each MP4 through the authenticated media route, and inspect actual audio
+duration, scene preservation, and side-by-side playback. Do not start an
+XCTest host against the live node while Neo.app is serving the same ports.
+
+GNM-Maya uses upstream MIT code at b9b143f76f697c1a1c18d234303c86dbd869d5d0
+(https://github.com/enriquevelmai/gnm-maya). Its actual semantic rig baker
+produces seven viseme meshes with mouth/jaw masks; linear keyframe timing
+follows its Maya animation code. Rhubarb Lip Sync v1.14.0 (MIT,
+https://github.com/DanielSWolf/rhubarb-lip-sync) runs locally on Neo Master
+(16 kHz PCM mono, phonetic mode, one thread), with cue JSON sent privately to
+the Worknode. Install the verified v1.14.0 macOS executable under
+`$NEO_HOME/data/app/digital-human/gnm-maya-tools/Rhubarb-Lip-Sync-1.14.0-macOS/`;
+currently the first-party binary is Intel and needs existing Rosetta.
+Worknode's runtime includes the pinned GNM-Maya external Python modules in
+`maya-core/`, with links to the existing GNM repo and weights. No Autodesk Maya
+install or license is required by this headless variant. Provide proper MIT
+notices; retain upstream LICENSE and NOTICE next to installed core.

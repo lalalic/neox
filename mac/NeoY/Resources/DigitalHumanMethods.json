@@ -163,28 +163,57 @@
     },
     {
       "id": "gnm-v4-worknode",
-      "name": "GNM v4 · 3D 数字人（实验版）",
-      "family": "avatar_3d",
+      "name": "GNM v4 · 3D 几何驱动原视频",
+      "family": "lip_sync",
       "provider": "worknode",
-      "runs_on": "Worknode CPU（已验证 3D 头部原型）",
+      "runs_on": "Worknode CPU（本地配对节点）",
       "free": true,
       "usd_per_output_second": 0,
-      "keeps_background": false,
+      "keeps_background": true,
       "needs": [
         "video",
         "voice"
       ],
       "pros": [
-        "已实测同一素材 32.7 秒，Worknode CPU 约 62 秒",
-        "可复用 253 个身份参数，音频驱动 OpenXR 表情",
-        "支持百炼、录音、视频音轨作为输入"
+        "同一原始视频＋声音，输出完整带音轨 MP4",
+        "GNM 真实 3D 几何驱动原始嘴部纹理，保留身体和场景",
+        "同素材实测32.69秒，计算约46秒，无云服务费用"
       ],
       "cons": [
-        "当前只产出无纹理 3D 头部；未保留原视频身体与背景",
-        "原视频内的纹理、头部追踪及融合仍需实现",
-        "当前音素驱动为英语基线，中文口型未验证"
+        "单人清晰正面参考视频，不超过60秒",
+        "声音长于视频时循环参考动作",
+        "英语音频模型，中文自然度与口型精度尚待人工评分"
       ],
-      "note": "原视频合成方案开发中；目前只允许导入 Worknode 实验结果，不能一键开跑。"
+      "note": "Worknode CPU 需已配置运行环境；实际总用时含私有节点素材往返。",
+      "max_voice_s": 120,
+      "est_wall_s_per_output_s": 1.41
+    },
+    {
+      "id": "gnm-maya-worknode",
+      "name": "GNM-Maya · Viseme 原视频融合",
+      "family": "lip_sync",
+      "provider": "worknode",
+      "runs_on": "Worknode CPU（GNM-Maya 无界面 rig）",
+      "free": true,
+      "usd_per_output_second": 0,
+      "keeps_background": true,
+      "needs": [
+        "video",
+        "voice"
+      ],
+      "pros": [
+        "同一原视频＋声音，完整MP4，保留原场景",
+        "实际 GNM-Maya rig bake 七组口型目标，Rhubarb 音素事件驱动",
+        "本地配对节点运行，无云服务费用"
+      ],
+      "cons": [
+        "Rhubarb phonetic 口型为粗粒度 viseme，中文精度待评分",
+        "用原视频纹理融合；不依赖 Autodesk Maya UI",
+        "单人清晰参考视频≤60秒、声音≤120秒；长声音循环参考动作"
+      ],
+      "note": "Neo Master 执行 Rhubarb 本地语音分析，Worknode 执行 GNM-Maya 头部几何与原场景融合。两者均不上传外部服务。",
+      "max_voice_s": 120,
+      "est_wall_s_per_output_s": 1.41
     },
     {
       "id": "heygen-avatar",
