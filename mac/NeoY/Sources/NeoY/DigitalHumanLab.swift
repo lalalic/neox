@@ -34,7 +34,15 @@ struct DigitalHumanMethod: Codable, Equatable {
     var argv: [String]?
     var note: String?
 
-    var worknodeComposite: Bool { ["gnm-v4-worknode", "gnm-maya-worknode"].contains(id) && provider == "worknode" && family == "lip_sync" }
+    var ownerEngine: String? {
+        guard provider == "worknode-personal", family == "lip_sync", free,
+              argv == nil, needs == ["video", "voice"],
+              id.range(of: "^personal-[a-z0-9-]{1,48}$", options: .regularExpression) != nil else { return nil }
+        return id
+    }
+    var worknodeComposite: Bool {
+        (["gnm-v4-worknode", "gnm-maya-worknode"].contains(id) && provider == "worknode" && family == "lip_sync") || ownerEngine != nil
+    }
     var runnable: Bool { worknodeComposite || argv?.isEmpty == false }
 
     /// Estimated USD for a run whose voice lasts `voiceS` and video `videoS`.
@@ -141,7 +149,7 @@ final class DigitalHumanLab {
     init(directory: URL = NeoYPaths.supportDirectory.appendingPathComponent("digital-human", isDirectory: true),
          methods: [DigitalHumanMethod]? = nil) {
         self.directory = directory
-        self.methods = methods ?? Self.bundledMethods()
+        self.methods = methods ?? Self.bundledMethods() + Self.ownerMethods(directory: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let url = directory.appendingPathComponent("lab.json")
@@ -158,6 +166,24 @@ final class DigitalHumanLab {
         guard let url = Bundle.main.url(forResource: "DigitalHumanMethods", withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return [] }
         return decodeMethods(data)
+    }
+
+    /// Optional methods are authored locally by the owner, not downloaded or
+    /// distributed with Neo. They can invoke only fixed paired-node runner IDs.
+    static func ownerMethods(directory: URL) -> [DigitalHumanMethod] {
+        let file = directory.appendingPathComponent("owner-methods.json")
+        guard let attr = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attr[.type] as? FileAttributeType == .typeRegular,
+              let permission = attr[.posixPermissions] as? NSNumber, permission.intValue & 0o077 == 0,
+              let size = attr[.size] as? NSNumber, size.intValue <= 65_536,
+              let data = try? Data(contentsOf: file) else { return [] }
+        var seen = Set<String>()
+        return decodeMethods(data).filter { method in
+            guard method.ownerEngine != nil, !method.name.isEmpty, method.name.count <= 100,
+                  method.maxVoiceS.map({ $0 > 0 && $0 <= 120 }) ?? false,
+                  seen.insert(method.id).inserted else { return false }
+            return true
+        }
     }
 
     static func decodeMethods(_ data: Data) -> [DigitalHumanMethod] {
@@ -278,7 +304,7 @@ final class DigitalHumanLab {
             remoteTasks[runID] = Task { @MainActor [weak self] in
                 var code: Int32 = 0
                 do {
-                    let report = try await DigitalHumanRemoteRunner().run(id: runID, video: vu, voice: au, output: out, engine: engine, supervisor: supervisor, maya: method.id == "gnm-maya-worknode")
+                    let report = try await DigitalHumanRemoteRunner().run(id: runID, video: vu, voice: au, output: out, engine: engine, supervisor: supervisor, maya: method.id == "gnm-maya-worknode", ownerEngine: method.ownerEngine)
                     try Data(report.utf8).write(to: log, options: .atomic)
                 } catch {
                     code = 1

@@ -1,5 +1,6 @@
 """Own a single Worknode GNM subprocess and publish an atomic exit receipt."""
 import os
+import re
 import fcntl
 import signal
 import subprocess
@@ -9,13 +10,21 @@ from pathlib import Path
 
 runtime, video, voice = sys.argv[1:4]
 maya = sys.argv[4:] == ["maya"]
+owner_engine = sys.argv[5] if len(sys.argv) == 6 and sys.argv[4] == "personal" else None
 os.umask(0o077)
 environment = dict(os.environ)
 environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + environment.get("PATH", "")
 environment["PYTHONPATH"] = runtime + "/audio-deps:" + runtime + "/upstream"
 command = [runtime + "/venv/bin/python", "engine.py", "--video", video, "--voice", voice,
            "--output", "result.mp4", "--weights", runtime + "/weights", "--report", "result.json"]
-if maya:
+if owner_engine:
+    if not re.fullmatch(r"personal-[a-z0-9-]{1,48}",owner_engine):
+        raise ValueError("Invalid owner engine")
+    entry = Path(runtime) / "owner-engines" / owner_engine / "run.py"
+    if not entry.is_file():
+        raise ValueError("Owner engine not installed")
+    command = [runtime + "/venv/bin/python", str(entry), runtime, video, voice]
+elif maya:
     command += ["--maya-cues", "cues.json", "--maya-core", runtime + "/maya-core"]
 code = 1
 try:

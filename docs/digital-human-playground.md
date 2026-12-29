@@ -113,3 +113,21 @@ Worknode's runtime includes the pinned GNM-Maya external Python modules in
 `maya-core/`, with links to the existing GNM repo and weights. No Autodesk Maya
 install or license is required by this headless variant. Provide proper MIT
 notices; retain upstream LICENSE and NOTICE next to installed core.
+
+## Owner-local Worknode methods (optional)
+
+An individually installed, licensed engine can be registered in the owner's
+private `digital-human/owner-methods.json` (0600). The same catalog schema
+accepts an ID `personal-<lowercase-name>`, provider `worknode-personal`,
+family `lip_sync`, free=true, needs=[video,voice], max_voice_s<=120, and no
+argv. The ID maps only to a preinstalled private Worknode entry
+`gnm-runtime-v1/owner-engines/<id>/run.py`. The owner installs that engine
+and obtains any required licenses separately; Neo never bundles it,
+downloads it, or automatically enables it for other users. It receives
+(runtime directory, selected video name, selected voice name), uses its
+private run directory, and writes result.mp4 and result.json. The normal
+private transfer, single-node lock, supervisor timeout, cancellation,
+checksum, audio/video verification and authenticated media routes apply.
+Optionally the bundled compositing engine accepts a verified neutral GNM
+mesh array of the matching shape/topology via --neutral-head; the original
+photographic frames outside the mouth remain unchanged.

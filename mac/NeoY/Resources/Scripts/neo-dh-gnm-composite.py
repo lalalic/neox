@@ -125,7 +125,7 @@ def maya_lips(head, identity, neutral, lip_ids, num, cues_path, core_path, outpu
     log("MAYA_RIG_READY",len(cues),len(targets),"frames",num)
     return result
 
-def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None):
+def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None,neutral_head=None):
     output.parent.mkdir(parents=True,exist_ok=True)
     begin=time.monotonic()
     # Decode source at 25fps with frame geometry preserved.
@@ -167,7 +167,15 @@ def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None):
     p=reg.predict_from_rois([rgb],[roi],camera_to_image=intr.crop([roi]))
     identity=np.asarray(p.identity[0],np.float32)
     if identity.shape!=(253,) or not np.isfinite(identity).all():raise ValueError('Bad GNM identity')
-    head=gnm_numpy.GNM.from_custom_file(weights/'shape'/'gnm_head.npz');neutral=np.asarray(head(identity=identity))
+    head=gnm_numpy.GNM.from_custom_file(weights/'shape'/'gnm_head.npz');base_neutral=np.asarray(head(identity=identity))
+    neutral=base_neutral
+    if neutral_head is not None:
+        neutral=np.load(neutral_head,allow_pickle=False).astype(np.float32)
+        if neutral.shape!=base_neutral.shape or not np.isfinite(neutral).all():
+            raise ValueError("External head does not match GNM topology")
+        if np.sqrt(np.mean((neutral-base_neutral)**2))>.045:
+            raise ValueError("External neutral head not in compatible model coordinates")
+        log("EXTERNAL_NEUTRAL_READY",neutral.shape,float(np.sqrt(np.mean((neutral-base_neutral)**2))))
     glrids=np.asarray(json.load(open(weights/'glr'/'metadata.json'))['signatures'][0]['tasks'][0]['landmarks']['landmark_indices'])
     conf=gnm_landmarks.load_landmarks(gnm_landmarks.GNMLandmarksType.HEAD_SPARSE_68)
     sparse=(neutral[conf.indices]*conf.weights[...,None]).sum(1)
@@ -217,6 +225,7 @@ def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None):
         lips3=[]
         for row in ctrl:
             g=head(identity=identity,expression=row)
+            if neutral_head is not None:g=neutral+(g-base_neutral)
             lips3.append(g[glrids[lipidx]])
         lips3=np.asarray(lips3)
     temp=output.with_suffix('.partial.mp4')
@@ -259,11 +268,12 @@ def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None):
         result.update(audio_model="Rhubarb 1.14 phonetic + GNM-Maya seven baked visemes",
                       method="GNM-Maya headless rig visemes, source-video mouth texture retarget",
                       cue_count=len(json.loads(maya_cues.read_text())["mouthCues"]))
+    if neutral_head is not None:result["method"]="Owner-local fitted neutral head + GNM expression deltas, source-video texture retarget"
     report.write_text(json.dumps(result,indent=2));log('PASS',json.dumps(result))
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('--video',type=Path,required=True);p.add_argument('--voice',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True);p.add_argument('--weights',type=Path,required=True);p.add_argument('--report',type=Path,required=True)
-    p.add_argument("--maya-cues",type=Path);p.add_argument("--maya-core",type=Path)
-    a=p.parse_args();generate(a.video,a.voice,a.output,a.weights,a.report,a.maya_cues,a.maya_core)
+    p.add_argument("--maya-cues",type=Path);p.add_argument("--maya-core",type=Path);p.add_argument("--neutral-head",type=Path)
+    a=p.parse_args();generate(a.video,a.voice,a.output,a.weights,a.report,a.maya_cues,a.maya_core,a.neutral_head)

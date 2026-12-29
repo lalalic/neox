@@ -79,6 +79,25 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertEqual(wan.estimate(voiceS: 10, videoS: 8), 0.084 * 15, accuracy: 0.001)
     }
 
+    func testOwnerLocalMethodsRejectExecutableOrWorldReadableConfig() throws {
+        let (_, root) = try tempLab()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("owner-methods.json")
+        var valid = method("personal-fixture", free: true, argv: nil)
+        valid.provider = "worknode-personal"
+        var invalid = valid; invalid.id = "personal-unsafe"; invalid.argv = ["untrusted"]
+        var traversal = valid; traversal.id = "personal-../other"
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let values = try [valid,invalid,traversal].map { try JSONSerialization.jsonObject(with: encoder.encode($0)) }
+        let data = try JSONSerialization.data(withJSONObject: ["methods":values])
+        try data.write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        XCTAssertTrue(DigitalHumanLab.ownerMethods(directory: root).isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        XCTAssertEqual(DigitalHumanLab.ownerMethods(directory: root).map(\.id), ["personal-fixture"])
+    }
+
     func testSourcesMediaAndPaidRunNeedsConfirmedCost() async throws {
         let (lab, root) = try tempLab(methods: [method("paid"), method("free", free: true, perSecond: 0)])
         defer { try? FileManager.default.removeItem(at: root) }

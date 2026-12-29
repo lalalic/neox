@@ -130,9 +130,12 @@ actor DigitalHumanRemoteRunner {
         return cues
     }
 
-    func run(id: String, video: URL, voice: URL, output: URL, engine: URL, supervisor: URL, maya: Bool = false) async throws -> String {
+    func run(id: String, video: URL, voice: URL, output: URL, engine: URL, supervisor: URL, maya: Bool = false, ownerEngine: String? = nil) async throws -> String {
         guard id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else {
             throw DigitalHumanError.message("Invalid run id")
+        }
+        if let engine = ownerEngine, engine.range(of: "^personal-[a-z0-9-]{1,48}$", options: .regularExpression) == nil {
+            throw DigitalHumanError.message("Invalid owner-local runner id")
         }
         let cues = maya ? try await makeMayaCues(voice: voice, directory: output.deletingLastPathComponent()) : nil
         let home = try await shell("printf '%s' \"$HOME\"").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,6 +143,9 @@ actor DigitalHumanRemoteRunner {
         let base = home + "/.neo/data/app/digital-human"
         let runtime = base + "/gnm-runtime-v1"
         let remote = base + "/gnm-runs/" + id
+        if let ownerEngine {
+            _ = try await shell("test -f \(quote(runtime + "/owner-engines/" + ownerEngine + "/run.py"))")
+        }
         _ = try await shell("umask 077; test -f \(quote(runtime + "/ready")) && mkdir -p \(quote(base + "/gnm-runs")) && mkdir \(quote(remote))")
         var started = false
         do {
@@ -150,7 +156,8 @@ actor DigitalHumanRemoteRunner {
             if let cues { _ = try await upload(cues, to: remote + "/cues.json") }
             try Task.checkCancellation()
             let videoName = "video." + video.pathExtension.lowercased(), voiceName = "voice." + voice.pathExtension.lowercased()
-            let launch = "set -e; cd \(quote(remote)); umask 077; nohup \(quote(runtime + "/venv/bin/python")) job.py \(quote(runtime)) \(quote(videoName)) \(quote(voiceName))\(maya ? " maya" : "") > supervisor.log 2>&1 </dev/null &"
+            let mode = ownerEngine.map { " personal " + quote($0) } ?? (maya ? " maya" : "")
+            let launch = "set -e; cd \(quote(remote)); umask 077; nohup \(quote(runtime + "/venv/bin/python")) job.py \(quote(runtime)) \(quote(videoName)) \(quote(voiceName))\(mode) > supervisor.log 2>&1 </dev/null &"
             started = true
             // The receipt may be lost even after launch. Never retry a launch.
             _ = try await shell(launch)
