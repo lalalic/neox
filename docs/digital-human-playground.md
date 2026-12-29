@@ -29,6 +29,7 @@ minute and the owner's ratings.
 | `infinitetalk-kaggle` | regenerate | Kaggle T4 (free quota, 30 GPU h/week) | free |
 | `videoretalk-bailian` | lip_sync | `bl video retalk` (loops a short video) | 0.08 CNY/s |
 | `happywan-r2v` | regenerate | `bl video ref --model happywan` 720P | 0.6 CNY/s, reference video counted up to 5 s |
+| `gnm-v4-worknode` | avatar_3d | Worknode CPU; manually imported experimental 3D head | local, no cloud charge |
 | `heygen-avatar`, `kling-lipsync`, `seedance`, `meta-muse` | external | import the finished mp4 | reference price only |
 
 `lip_sync` keeps the original frames and redraws the mouth; `regenerate`
@@ -62,3 +63,5 @@ identity?, background?, overall?, notes?}`, `delete_run {run_id}`,
 Best quality is the highest rating (overall, else the mean of the four
 dimensions); best value is the lowest cost per output minute among runs rated
 at least 3.5.
+
+GNM is listed as an experimental manual-import method. It preserves the input identity coefficients, not the original video pixels: the current proof-of-concept has no texture, body or source background. One-click running remains disabled until original-video compositing and language-appropriate lip motion have real acceptance evidence. This is a catalog change through the existing authenticated Digital Human gateway; the existing Compute workload owns inference and no new native inference, route, MCP tool, or provider authentication surface is introduced.

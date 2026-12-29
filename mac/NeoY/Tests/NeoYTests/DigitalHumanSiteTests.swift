@@ -64,6 +64,11 @@ final class DigitalHumanSiteTests: XCTestCase {
             XCTAssertFalse(m.pros.isEmpty || m.cons.isEmpty, m.id)
         }
         XCTAssertTrue(methods.contains { $0.id == "infinitetalk-kaggle" && $0.free })
+        let gnm = try XCTUnwrap(methods.first { $0.id == "gnm-v4-worknode" })
+        XCTAssertEqual(gnm.family, "avatar_3d")
+        XCTAssertFalse(gnm.runnable, "Do not expose a one-click engine before compositing is verified")
+        XCTAssertFalse(gnm.keepsBackground)
+        XCTAssertTrue(gnm.free)
         let wan = try XCTUnwrap(methods.first { $0.id == "happywan-r2v" })
         XCTAssertEqual(wan.estimate(voiceS: 10, videoS: 8), 0.084 * 15, accuracy: 0.001)
     }

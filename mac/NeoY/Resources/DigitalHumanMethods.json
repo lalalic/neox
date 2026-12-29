@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Prices are USD, read 2026-12-26..28 from each provider's own page (CNY at 0.14 USD). family: lip_sync keeps the original frames and redraws the mouth area; regenerate redraws the whole picture from the reference; external is a service outside Neo whose result is imported by path. Runnable methods go through Resources/Scripts/neo-dh-run.sh; none runs a model on this Mac.",
+  "note": "Prices are USD, read 2026-12-26..28 from each provider's own page (CNY at 0.14 USD). family: lip_sync keeps the original frames and redraws the mouth area; regenerate redraws the whole picture from the reference; external is a service outside Neo whose result is imported by path; avatar_3d creates a reusable head identity and renders animation (the current prototype lacks video compositing). Runnable methods go through Resources/Scripts/neo-dh-run.sh; none runs a model on this Mac.",
   "methods": [
     {
       "id": "musetalk-hf",
@@ -160,6 +160,31 @@
         "{prompt_file}",
         "{budget_usd}"
       ]
+    },
+    {
+      "id": "gnm-v4-worknode",
+      "name": "GNM v4 · 3D 数字人（实验版）",
+      "family": "avatar_3d",
+      "provider": "worknode",
+      "runs_on": "Worknode CPU（已验证 3D 头部原型）",
+      "free": true,
+      "usd_per_output_second": 0,
+      "keeps_background": false,
+      "needs": [
+        "video",
+        "voice"
+      ],
+      "pros": [
+        "已实测同一素材 32.7 秒，Worknode CPU 约 62 秒",
+        "可复用 253 个身份参数，音频驱动 OpenXR 表情",
+        "支持百炼、录音、视频音轨作为输入"
+      ],
+      "cons": [
+        "当前只产出无纹理 3D 头部；未保留原视频身体与背景",
+        "原视频内的纹理、头部追踪及融合仍需实现",
+        "当前音素驱动为英语基线，中文口型未验证"
+      ],
+      "note": "原视频合成方案开发中；目前只允许导入 Worknode 实验结果，不能一键开跑。"
     },
     {
       "id": "heygen-avatar",

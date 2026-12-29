@@ -7,7 +7,7 @@
 
 const API = '/digital-human/api/';
 const HEADERS = { 'x-neo-digital-human': 'v1' };
-const FAMILY = { lip_sync: '只改嘴型', regenerate: '重画画面', external: '外部服务' };
+const FAMILY = { lip_sync: '只改嘴型', regenerate: '重画画面', external: '外部服务', avatar_3d: '3D 重建与驱动' };
 const STATUS = { running: ['进行中', ''], done: ['做好了', 'ok'], failed: ['失败', 'bad'], cancelled: ['已停止', ''] };
 const DIMS = [['lip_sync', '口型'], ['realism', '自然度'], ['identity', '像不像你'], ['background', '背景'], ['overall', '总体']];
 const DEFAULT_PROMPT = 'video1 里的人对着手机镜头自然地聊天，说话用 Audio 1 的声音，人物、穿着和背景都和 video1 一样，表情放松，头部有自然的小动作。';
@@ -99,6 +99,9 @@ function renderForm(first) {
   fill($('pick-video'), videos, s => `${s.label}${s.duration_s ? ` · ${secs(s.duration_s)}` : ''}`);
   fill($('pick-voice'), voices, s => `${s.label}${s.duration_s ? ` · ${secs(s.duration_s)}` : ''}`);
   fill($('pick-method'), state.methods.filter(m => m.runnable), m => m.name);
+  for (const m of state.methods.filter(m => m.family === 'avatar_3d' && !m.runnable)) {
+    $('pick-method').append(h('option', { value: m.id, text: m.name + '（仅导入）', disabled: true }));
+  }
   const external = [...state.methods.filter(m => !m.runnable), ...state.methods.filter(m => m.runnable)];
   fill($('import-method'), external, m => m.name, first ? external[0]?.id : undefined);
   if (first && !$('prompt').value) $('prompt').value = DEFAULT_PROMPT;
@@ -109,7 +112,7 @@ function updateEstimate() {
   const m = methodOf($('pick-method').value);
   $('prompt-box').hidden = !m?.needs?.includes('prompt');
   const e = estimate(m, $('pick-video').value, $('pick-voice').value);
-  if (!m || !e) { $('estimate').textContent = ''; $('start').disabled = true; return; }
+  if (!m || !e || !m.runnable) { $('estimate').textContent = m?.note || ''; $('start').disabled = true; return; }
   const bits = [`估计花费 ${usd(e.cost_usd)}`];
   if (e.wall_s) bits.push(`约 ${mins(e.wall_s)}`);
   bits.push(m.runs_on);
