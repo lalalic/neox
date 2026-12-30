@@ -521,7 +521,7 @@ public final class MCPServer {
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
                    let path = target.split(separator: "?", maxSplits: 1).first {
                     let detail = String(path)
-                    let bound = NeoStyleWorkshop.maxBytes(detail) ?? (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
+                    let bound = NeoMiniAppHost.maxBytes(detail) ?? NeoStyleWorkshop.maxBytes(detail) ?? (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
                         ?? (NeoSpriteStudioGNM.action(detail) != nil ? NeoSpriteStudioGNM.maxBytes : nil)
                         ?? NeoSpriteStudioConcepts.action(detail)?.maxBytes ??
                         (NeoSpriteStudioWeb.processesStill(detail) ? NeoSpriteStill.maxBytes : nil)
@@ -712,6 +712,29 @@ public final class MCPServer {
             }
             sendHTTP(connection: connection, status: reply.status, body: reply.body,
                      contentType: "text/html; charset=utf-8", extraHeaders: reply.headers)
+            return
+        }
+        if personalHost && NeoMiniAppHost.owns(path) {
+            guard personalPolicy != nil, requestTarget == path else {
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: NeoMiniAppHost.security)
+                return
+            }
+            let requestBody = body, range = rangeHeader, requestHeaders = headers, browser = personalBrowser
+            let host = NeoMiniAppHost(home: NeoYPaths.layout.home)
+            let task = Task {
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                switch await host.respond(method: method, path: path, headers: requestHeaders, body: requestBody, owner: {
+                    browser.proof(cookie: requestHeaders["cookie"], refresh: $0)
+                }) {
+                case .reply(let reply):
+                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                                  contentType: reply.contentType, extraHeaders: reply.headers)
+                case .file(let root, let file):
+                    self.serveStaticFile(relativePath: file, root: root, rangeHeader: range, headOnly: false, connection: connection,
+                                         mimeOverride: file.hasSuffix(".mov") ? "video/mp4" : nil)
+                }
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
             return
         }
         if personalHost && NeoSpriteStudioLive.owns(path) {

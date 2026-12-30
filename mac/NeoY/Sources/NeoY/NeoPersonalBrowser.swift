@@ -59,6 +59,7 @@ final class NeoPersonalBrowser: @unchecked Sendable {
     }
     static func loginTarget(_ value: String?, policy: Policy) -> String {
         if value == NeoMiniAppsPage.entry || value == NeoMiniAppsPage.alias { return NeoMiniAppsPage.entry }
+        if let app = NeoMiniAppHost.loginTarget(value, home: NeoYPaths.layout.home) { return app }
         if value == "/dashboard/" || value == "/dashboard/index.html" { return "/dashboard/" }
         if value == NeoSpriteStudioLive.entry || value == NeoSpriteStudioLive.alias { return NeoSpriteStudioLive.entry }
         if value == RecordingPlanSite.entry || value == RecordingPlanSite.alias { return RecordingPlanSite.entry }

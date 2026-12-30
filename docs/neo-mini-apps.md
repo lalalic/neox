@@ -7,9 +7,15 @@ all MCP/API paths remain unchanged. This launcher uses the standard
 Neo Personal login and allows only top-level browser navigation.
 No generation, job, or other app action starts from loading the launcher.
 
-The fixed card registry in `NeoMiniAppsPage.swift` lists existing supported
-personal app routes. Add an entry there only when a new app has a verified
-gateway route and login return target. Do not invent an external link,
+Apps installed with `neo app install` appear first and need no Neo.app change or
+restart. `NeoMiniApp.swift` reads what the Harness installed and
+`NeoMiniAppHost.swift` serves every one of them under `/apps/<id>/`: sign-in,
+guest links, request checks, pages and forwarding to the app's loopback service.
+The app folder and service contract is owned by the Harness Skill reference
+`neo-project/references/neo-mini-app.md`; do not restate it here.
+
+The fixed card registry in `NeoMiniAppsPage.swift` lists the older personal app
+routes that are still compiled into Neo.app. Do not add new apps to it. Do not invent an external link,
 add another auth system or expose arbitrary files. The page is static,
 responsive, and uses hashed inline CSS with no network or script permission.
 

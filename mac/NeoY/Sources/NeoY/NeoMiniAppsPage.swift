@@ -68,7 +68,7 @@ enum NeoMiniAppsPage {
     }
 
     static func page(_ path: String, method: String, headers: [String: String], enabled: Bool,
-                     authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
+                     home: URL = NeoYPaths.layout.home, authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
         guard enabled else { return Reply(status: 404) }
         guard method == "GET", NeoPersonalBrowser.navigation(headers),
               headers["service-worker"] == nil else { return Reply(status: 403) }
@@ -82,10 +82,11 @@ enum NeoMiniAppsPage {
             response.headers["Location"] = NeoPersonalBrowser.loginLocation(entry)
             return response
         }
-        let cards = apps.map { app in
+        let installed = NeoMiniApp.all(home: home).map { App(title: $0.title, detail: $0.detail, mark: $0.mark, color: $0.color, path: $0.entry) }
+        let cards = (installed + apps).map { app in
             """
             <li><a class="app" href="\(NeoPersonalBrowser.escapeHTML(app.path))">
-              <span class="symbol \(app.color)" aria-hidden="true">\(app.mark)</span>
+              <span class="symbol \(NeoPersonalBrowser.escapeHTML(app.color))" aria-hidden="true">\(NeoPersonalBrowser.escapeHTML(app.mark))</span>
               <span class="name">\(NeoPersonalBrowser.escapeHTML(app.title))</span>
               <span class="description">\(NeoPersonalBrowser.escapeHTML(app.detail))</span>
               <span class="arrow" aria-hidden="true">↗</span></a></li>
