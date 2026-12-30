@@ -65,3 +65,53 @@ record must be reconciled from its Compute receipt, not guessed from an empty
 Playground result. Provider specific real E2E needs an approved, bounded test.
 Native app deployment must wait for real ongoing jobs to finish; use the single
 canonical installer path after review.
+
+## Shared private input normalization
+The actual Playground routes all runnable methods through one local
+`neo_dh_media.py` preparation contract, before any remote source upload.
+It writes `normalized/video.mp4`, `normalized/voice.mp3` and a private atomic
+`normalized/receipt.json` beneath this exact run. Originals are unchanged;
+their hashes are checked before and after processing. The receipt records
+source and output geometry, frame count, duration, bytes, and SHA-256. The
+UI shows the actual original → normalized media sizes.
+
+- H.264, yuv420p, faststart, CRF28, 25 fps. Fit within 1280×720 landscape or
+  720×1280 portrait, never enlarge a smaller display image, preserve display
+  aspect including SAR and iPhone display-matrix rotation. Resample non-25fps
+  timelines uniformly, without cutting their duration. A 25fps CFR source
+  must retain its exact frame count. A still image has an explicit 5-second
+  display loop. Where an already canonical source remuxes smaller than an
+  encode, select the validated lossless video-only remux. Do not shorten a
+  reference merely to reduce upload bytes. Existing provider-specific bounds
+  (such as Worknode's 60s reference / 128MiB transfer boundary) remain separate.
+- Narration's first audio stream becomes 16kHz mono, nominal 48kbps MP3.
+  Compare actual media stream durations, verify full local decoding and reject
+  changes beyond the bounded frame/encoder rounding tolerance. Metadata and
+  unrelated audio streams are stripped. Do not upload the original WAV.
+- VideoRetalk and HappyWan use the shared exact validated pair, with no second
+  lossy encoding. Kaggle transfers the compressed MP3 and decodes PCM inside
+  the notebook; Worknode transfers only canonical H.264+MP3, then decodes speech
+  locally (GNM, GNM-Maya cues, and PCM-compatible optional owner engines).
+  Bundled GNM composite skips the redundant remote input video encode when
+  given verified canonical input. Independently installed owner engines retain
+  their actual filename contract and control their own rendering.
+- MuseTalk/Neo Compute receives the same canonical H.264+MP3. Compute then
+  performs its required 24kHz PCM conversion, model-specific reference
+  selection/forward-reverse reuse and currently a CRF18 transcode of the
+  model input; this can increase video bytes relative to the Playground pair.
+  That separate Compute transport optimization is not implied by the shared
+  preparation change. The original long reference is preserved by Playground.
+- Retalk's temporary asset upload timeout is based on bytes:
+  `max(90, min(600, ceil(bytes / 10000) + 30))` seconds, with 20s extra
+  subprocess allowance and a bounded free-stage retry. Logs show each
+  actual transfer's elapsed seconds and bandwidth; no paid generation
+  is submitted before both uploads are acknowledged. Measured by the
+  coordinating hotfix on the real official temporary OSS endpoint:
+  synthetic 2,481,279-byte MP4 uploaded with the 279s budget in 145s
+  (~17 KB/s), a valid model-bound receipt, no paid generation.
+- Local actual synthetic FFmpeg tests include 720×1280 25fps 80-frame video
+  (4,668,214 → 595,258 bytes) and 3.16s stereo PCM (557,502 → 19,700 bytes),
+  same original frame span and narration duration within codec padding.
+  Additional tests verify 30→25fps conversion, smaller non-upscaled inputs,
+  rotated/anamorphic geometry, stills, digest tampering and invalid-input
+  rejection. These measurements are synthetic, not claims about all footage.

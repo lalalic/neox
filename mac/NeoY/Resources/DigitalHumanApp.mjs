@@ -81,7 +81,9 @@ function estimate(method, videoID, voiceID) {
   const costUSD = Math.round(cost * 1000) / 1000;
   // This is a suggested user-visible limit, not hidden authorization.
   const budgetUSD = method.provider === 'hf' ? Math.ceil(Math.max(.5, costUSD * 3) * 100) / 100 : costUSD;
-  return { cost_usd: costUSD, budget_usd: budgetUSD, wall_s: wall, voice_s: voice, over_limit: (method.max_voice_s && voice > method.max_voice_s) || video > (method.provider.startsWith('worknode') ? 60 : 120) || voice > 120 };
+  const sourceOver = method.provider.startsWith('worknode') && video > 60;
+  const voiceOver = (method.max_voice_s && voice > method.max_voice_s) || voice > 120;
+  return { cost_usd: costUSD, budget_usd: budgetUSD, wall_s: wall, voice_s: voice, over_limit: sourceOver || voiceOver, source_over_limit: sourceOver, voice_over_limit: voiceOver };
 }
 
 // MARK: rendering
@@ -147,7 +149,8 @@ function updateEstimate() {
   if (m.provider === 'hf') bits.push(`本次需确认最高预算 ${usd(e.budget_usd)}`);
   if (e.wall_s) bits.push(`约 ${mins(e.wall_s)}`);
   bits.push(m.runs_on);
-  if (e.over_limit) bits.push(`声音超过一次 ${m.max_voice_s} 秒的上限`);
+  if (e.voice_over_limit) bits.push(`声音超过一次 ${Math.min(m.max_voice_s ?? 120,120)} 秒的上限`);
+  if (e.source_over_limit) bits.push('Worknode 原参考视频须不超过 60 秒');
   if (m.note) bits.push(m.note);
   $('estimate').textContent = bits.join(' · ');
   $('start').disabled = submitting || e.over_limit || !$('pick-video').value || !$('pick-voice').value;
@@ -160,7 +163,7 @@ function renderMethods() {
   const rows = state.methods.map(m => {
     const e = estimate(m, videoID, voiceID);
     const price = m.free ? '免费' : `每分钟约 $${(m.usd_per_output_second * 60).toFixed(2)}${m.runnable ? '' : '（参考价）'}`;
-    const thisRun = m.runnable && e ? `${usd(e.cost_usd)}${e.wall_s ? ` · 约 ${mins(e.wall_s)}` : ''}${e.over_limit ? ' · 声音超长' : ''}` : '—';
+    const thisRun = m.runnable && e ? `${usd(e.cost_usd)}${e.wall_s ? ` · 约 ${mins(e.wall_s)}` : ''}${e.over_limit ? ' · 素材超出限制' : ''}` : '—';
     return h('tr', { class: m.id === current ? 'picked' : '' },
       h('td', { class: 'name', text: m.name }),
       h('td', {}, h('span', { class: `badge ${m.family}`, text: FAMILY[m.family] || m.family })),
@@ -236,6 +239,8 @@ function stars(run) {
 function runCard(run) {
   const [label, tone] = STATUS[run.status] || [run.status, ''];
   const best = state.summary?.best_quality === run.id, value = state.summary?.best_value === run.id;
+  const norm = run.normalized_input;
+  const bytes = n => n >= 1e6 ? `${(n/1e6).toFixed(2)} MB` : `${Math.round(n/1000)} KB`;
   const facts = [
     ['用时', ['running', 'stopping'].includes(run.status) ? `已跑 ${mins(run.elapsed_s)}` : mins(run.wall_s)],
     run.gpu_s ? ['GPU', mins(run.gpu_s)] : null,
@@ -244,6 +249,7 @@ function runCard(run) {
     run.budget_usd != null ? ['确认预算', usd(run.budget_usd)] : null,
     run.usd_per_minute !== undefined ? ['每分钟', usd(run.usd_per_minute)] : null,
     run.output_duration_s ? ['时长', secs(run.output_duration_s)] : null,
+    norm ? ['标准化', `${norm.width}×${norm.height} · 25fps · H.264 ${bytes(norm.original_video_bytes)} → ${bytes(norm.video_bytes)} · MP3 ${bytes(norm.original_voice_bytes)} → ${bytes(norm.voice_bytes)}`] : null,
     ['素材', [sourceOf(run.video)?.label, sourceOf(run.voice)?.label].filter(Boolean).join(' + ') || '—'],
   ].filter(Boolean);
   const notes = h('input', { class: 'field', placeholder: '备注：哪里好、哪里假', value: run.notes || '' });
@@ -259,7 +265,7 @@ function runCard(run) {
         h('span', { class: `badge ${tone}`, text: label }))),
     run.media_url ? h('video', { controls: true, preload: 'metadata', playsinline: true, src: run.media_url }) : null,
     run.error ? h('div', { class: 'error', text: run.error }) : null,
-    h('dl', { class: 'facts' }, facts.map(([k, v]) => h('div', { class: k === '素材' ? 'wide' : '' }, h('dt', { text: k }), h('dd', { text: v })))),
+    h('dl', { class: 'facts' }, facts.map(([k, v]) => h('div', { class: ['素材','标准化'].includes(k) ? 'wide' : '' }, h('dt', { text: k }), h('dd', { text: v })))),
     run.status === 'done' ? stars(run) : null,
     run.status === 'done' ? notes : null,
     h('div', { class: 'actions' },
@@ -332,7 +338,7 @@ const need = (args, key) => { if (args?.[key] === undefined || args[key] === nul
 const brief = r => r && ({ id: r.id, method: r.method, method_name: r.method_name, status: r.status, video: r.video, voice: r.voice,
   wall_s: r.wall_s ?? null, gpu_s: r.gpu_s ?? null, estimated_usd: r.estimated_usd ?? null, budget_usd: r.budget_usd ?? null, cost_usd: r.cost_usd ?? null, cost_note: r.cost_note ?? null, usd_per_minute: r.usd_per_minute ?? null,
   output_duration_s: r.output_duration_s ?? null, output_path: r.output_path, ratings: r.ratings, score: r.score ?? null, notes: r.notes ?? null, error: r.error ?? null,
-  elapsed_s: r.elapsed_s ?? null, imported: r.imported });
+  elapsed_s: r.elapsed_s ?? null, imported: r.imported, normalized_input: r.normalized_input ?? null });
 
 const api = Object.freeze({
   get_state: async () => ({

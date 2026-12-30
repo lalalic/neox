@@ -860,6 +860,30 @@ final class DigitalHumanLab {
         return nil
     }
 
+    /// Bounded readback of the private canonical-input receipt. Neither source
+    /// paths nor hashes need to be exposed to the browser; show actual sizes.
+    func normalizedInput(_ id: String) -> [String: Any]? {
+        guard run(id) != nil, id.range(of: "^r-[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$", options: .regularExpression) != nil else { return nil }
+        let file = runDirectory(id).appendingPathComponent("normalized/receipt.json")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let permissions = attrs[.posixPermissions] as? NSNumber, permissions.intValue & 0o077 == 0,
+              let size = attrs[.size] as? NSNumber, (1...8192).contains(size.intValue),
+              let data = try? Data(contentsOf: file),
+              let r = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              r["profile"] as? String == "playground-h264-720p25-mp3-mono16k48-v1",
+              let video = r["video"] as? [String: Any], let voice = r["voice"] as? [String: Any],
+              let originals = r["originals"] as? [String: [String: Any]],
+              let width = video["width"] as? Int, let height = video["height"] as? Int,
+              let frames = video["frames"] as? Int, let vb = video["bytes"] as? Int, let ab = voice["bytes"] as? Int,
+              let ov = originals["video"]?["bytes"] as? Int, let oa = originals["voice"]?["bytes"] as? Int,
+              width > 0, height > 0, frames > 0, vb > 0, ab > 0, ov > 0, oa > 0
+        else { return nil }
+        return ["width": width, "height": height, "frames": frames, "fps": 25, "video_bytes": vb,
+                "voice_bytes": ab, "original_video_bytes": ov, "original_voice_bytes": oa,
+                "video_codec": "H.264", "voice_codec": "MP3"]
+    }
+
     func logText(_ id: String) -> String? {
         guard run(id) != nil else { return nil }
         guard let text = Self.logTail(runDirectory(id).appendingPathComponent("run.log"), bytes: 16_384) else { return nil }

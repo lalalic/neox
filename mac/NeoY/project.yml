@@ -48,6 +48,8 @@ targets:
         buildPhase: resources
       - path: Resources/Scripts/neo-dh-run.sh
         buildPhase: resources
+      - path: Resources/Scripts/neo_dh_media.py
+        buildPhase: resources
       - path: Resources/Scripts/neo-dh-supervise.py
         buildPhase: resources
       - path: Resources/Scripts/neo-dh-providers.py

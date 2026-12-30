@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2] / "Resources" / "Scripts"
+sys.path.insert(0,str(ROOT))
 spec = importlib.util.spec_from_file_location("dh_providers", ROOT / "neo-dh-providers.py")
 providers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(providers)
@@ -22,9 +23,12 @@ class ProvidersTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
         self.out = self.d / "result.mp4"
-        for name in ("video.mp4", "voice.wav", "prompt.txt"):
+        for name in ("video.mp4", "voice.mp3", "prompt.txt"):
             (self.d / name).write_text("fixture")
         self.calls = []
+        checker = patch.object(providers,"checked_pair",return_value=(self.d/"video.mp4",self.d/"voice.mp3",{}))
+        checker.start()
+        self.addCleanup(checker.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -84,6 +88,8 @@ class ProvidersTest(unittest.TestCase):
                 self.assertTrue(metadata["is_private"])
                 kernel = metadata["id"]
                 self.assertEqual(metadata["dataset_sources"], [kernel+"-input"])
+                self.assertTrue((self.d/"kaggle-input"/"voice.mp3").is_file())
+                self.assertFalse((self.d/"kaggle-input"/"voice.wav").exists())
                 return "Kernel version 1 successfully pushed. Please check progress at https://www.kaggle.com/code/"+kernel
             self.assertEqual(args[3],kernel+"/1")
             if args[1:3] == ["kernels", "status"]:

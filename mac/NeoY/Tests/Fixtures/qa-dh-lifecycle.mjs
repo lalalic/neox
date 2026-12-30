@@ -120,7 +120,7 @@ try {
   const fake = path.join(resources, "fixture-job.py");
   write(
     fake,
-    "import pathlib,shutil,sys,time\nvideo,out,budget,kind = sys.argv[1:]\npathlib.Path('launch-count').write_text('1')\npathlib.Path('budget.txt').write_text(budget)\ntime.sleep(4)\nshutil.copyfile(video,out) if kind == 'valid' else pathlib.Path(out).write_text('not a movie')\n",
+    "import pathlib,shutil,subprocess,sys,time\nvideo,voice,out,budget,kind = sys.argv[1:]\nsubprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('neo_dh_media.py')),video,voice,str(pathlib.Path(out).parent)],check=True)\npathlib.Path('launch-count').write_text('1')\npathlib.Path('budget.txt').write_text(budget)\ntime.sleep(4)\nshutil.copyfile(video,out) if kind == 'valid' else pathlib.Path(out).write_text('not a movie')\n",
   );
   const methods = ["valid", "bad"].map((kind) => ({
     id: "fixture-" + kind,
@@ -135,7 +135,7 @@ try {
     pros: [],
     cons: [],
     max_voice_s: 120,
-    argv: ["python3", "{scripts}/fixture-job.py", "{video}", "{out}", "{budget_usd}", kind],
+    argv: ["python3", "{scripts}/fixture-job.py", "{video}", "{voice}", "{out}", "{budget_usd}", kind],
   }));
   write(path.join(resources, "DigitalHumanMethods.json"), JSON.stringify({ methods }));
   let hostProc = start(fixture, [auth, "" + p, "" + edge]);
@@ -307,6 +307,12 @@ try {
   const directory = path.join(temp, "neo-home", "data", "app", "digital-human", "runs", run);
   assert.equal(fs.readFileSync(path.join(directory, "budget.txt"), "utf8"), "0.50");
   assert.equal(fs.readFileSync(path.join(directory, "launch-count"), "utf8"), "1");
+  const normalized = JSON.parse(fs.readFileSync(path.join(directory, "normalized", "receipt.json")));
+  assert.equal(normalized.video.frames, 25);
+  assert.equal(normalized.voice.codec, "mp3");
+  const normalizedRun = uiState.runs.find((r) => r.id === run);
+  assert.equal(normalizedRun.normalized_input.video_bytes, normalized.video.bytes);
+  assert.equal(normalizedRun.normalized_input.voice_codec, "MP3");
   const again = await invoke("start_run", runArgs);
   assert.equal(again.id, run);
   await assert.rejects(invoke("start_run", { ...runArgs, prompt: "changed" }), /提交 ID/);

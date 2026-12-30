@@ -147,6 +147,7 @@ enum DigitalHumanSite {
             for (k, v) in [("wall_s", r.wallS), ("gpu_s", r.gpuS), ("cost_usd", r.costUsd), ("estimated_usd", r.estimatedUsd), ("budget_usd", r.budgetUsd), ("output_duration_s", r.outputDurationS),
                            ("usd_per_minute", r.usdPerMinute), ("score", r.ratings.mean)] { if let v { o[k] = v } }
             if ["running", "stopping"].contains(r.status), let start = r.startedAt { o["elapsed_s"] = Int(Date().timeIntervalSince(start)) }
+            if let normalized = lab.normalizedInput(r.id) { o["normalized_input"] = normalized }
             if lab.canResume(r) { o["can_resume"] = true }
             if r.status == "done" { o["media_url"] = mediaPrefix + "r/" + r.id }
             return o

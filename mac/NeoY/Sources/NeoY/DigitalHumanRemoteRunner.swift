@@ -98,7 +98,7 @@ actor DigitalHumanRemoteRunner {
         complete = true
     }
 
-    private func localCommand(_ executable: URL, _ arguments: [String], log: URL, timeout: TimeInterval) async throws {
+    private func localCommand(_ executable: URL, _ arguments: [String], log: URL, timeout: TimeInterval, label: String = "口型分析") async throws {
         let process = Process()
         process.executableURL = executable
         process.currentDirectoryURL = executable.deletingLastPathComponent()
@@ -114,14 +114,52 @@ actor DigitalHumanRemoteRunner {
         do {
             while process.isRunning {
                 try Task.checkCancellation()
-                guard Date() < deadline else { throw DigitalHumanError.message("口型分析超时") }
+                guard Date() < deadline else { throw DigitalHumanError.message(label + "超时") }
                 try await Task.sleep(nanoseconds: 300_000_000)
             }
         } catch {
             if process.isRunning { process.terminate() }
             throw error
         }
-        guard process.terminationStatus == 0 else { throw DigitalHumanError.message("口型分析失败，请查运行日志") }
+        guard process.terminationStatus == 0 else { throw DigitalHumanError.message(label + "失败，请查运行日志") }
+    }
+
+    private struct NormalizationReceipt: Decodable {
+        struct Artifact: Decodable { let sha256: String; let bytes: Int }
+        let profile: String; let video: Artifact; let voice: Artifact
+    }
+    private func normalize(video: URL, voice: URL, directory: URL) async throws -> (URL, URL, NormalizationReceipt) {
+        guard let script = Bundle.main.url(forResource: "neo_dh_media", withExtension: "py") else {
+            throw DigitalHumanError.message("缺少共享素材标准化程序")
+        }
+        // Use the same Python module as every cloud runner. It selects the
+        // installed FFmpeg tools and verifies codec, dimensions, duration and bytes.
+        guard let python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+                .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw DigitalHumanError.message("找不到 Python 3") }
+        try await localCommand(URL(fileURLWithPath: python),
+                               [script.path, video.path, voice.path, directory.path],
+                               log: directory.appendingPathComponent("normalization.log"),
+                               timeout: 900, label: "素材标准化")
+        let root = directory.appendingPathComponent("normalized", isDirectory: true)
+        let receiptURL = root.appendingPathComponent("receipt.json")
+        let data = try Data(contentsOf: receiptURL)
+        guard data.count <= 8192 else { throw DigitalHumanError.message("素材标准化回执无效") }
+        let receipt = try JSONDecoder().decode(NormalizationReceipt.self, from: data)
+        let v = root.appendingPathComponent("video.mp4"), a = root.appendingPathComponent("voice.mp3")
+        func valid(_ url: URL, _ artifact: NormalizationReceipt.Artifact) -> Bool {
+            guard let info = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  info[.type] as? FileAttributeType == .typeRegular,
+                  let size = info[.size] as? NSNumber, size.intValue == artifact.bytes,
+                  (1...limit).contains(artifact.bytes), artifact.sha256.count == 64,
+                  artifact.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { return false }
+            return true
+        }
+        guard receipt.profile == "playground-h264-720p25-mp3-mono16k48-v1",
+              valid(v, receipt.video), valid(a, receipt.voice) else {
+            throw DigitalHumanError.message("素材标准化回执不匹配")
+        }
+        return (v, a, receipt)
     }
 
     private func makeMayaCues(voice: URL, directory: URL) async throws -> URL {
@@ -204,7 +242,9 @@ actor DigitalHumanRemoteRunner {
         if let engine = ownerEngine, engine.range(of: "^personal-[a-z0-9-]{1,48}$", options: .regularExpression) == nil {
             throw DigitalHumanError.message("Invalid owner-local runner id")
         }
-        let cues = maya ? try await makeMayaCues(voice: voice, directory: output.deletingLastPathComponent()) : nil
+        let local = output.deletingLastPathComponent()
+        let (visual, narration, normalized) = try await normalize(video: video, voice: voice, directory: local)
+        let cues = maya ? try await makeMayaCues(voice: narration, directory: local) : nil
         let base = try await basePath()
         let runtime = base + "/gnm-runtime-v1"
         let remote = base + "/gnm-runs/" + id
@@ -212,13 +252,15 @@ actor DigitalHumanRemoteRunner {
             _ = try await shell("test -f \(quote(runtime + "/owner-engines/" + ownerEngine + "/run.py"))")
         }
         _ = try await shell("umask 077; test -f \(quote(runtime + "/ready")) && mkdir -p \(quote(base + "/gnm-runs")) && mkdir \(quote(remote))")
-        _ = try await upload(video, to: remote + "/video." + video.pathExtension.lowercased())
-        _ = try await upload(voice, to: remote + "/voice." + voice.pathExtension.lowercased())
+        guard try await upload(visual, to: remote + "/video.mp4") == normalized.video.sha256,
+              try await upload(narration, to: remote + "/voice.mp3") == normalized.voice.sha256 else {
+            throw DigitalHumanError.message("标准化素材传输后的校验不匹配")
+        }
         _ = try await upload(engine, to: remote + "/engine.py")
         _ = try await upload(supervisor, to: remote + "/job.py")
         if let cues { _ = try await upload(cues, to: remote + "/cues.json") }
         try Task.checkCancellation()
-        let videoName = "video." + video.pathExtension.lowercased(), voiceName = "voice." + voice.pathExtension.lowercased()
+        let videoName = "video.mp4", voiceName = "voice.mp3"
         let mode = ownerEngine.map { " personal " + quote($0) } ?? (maya ? " maya" : "")
         let launch = "set -e; cd \(quote(remote)); umask 077; nohup \(quote(runtime + "/venv/bin/python")) job.py \(quote(runtime)) \(quote(videoName)) \(quote(voiceName))\(mode) > supervisor.log 2>&1 </dev/null &"
         let receipt = output.deletingLastPathComponent().appendingPathComponent("worknode-attempt")

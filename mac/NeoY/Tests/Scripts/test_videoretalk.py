@@ -3,11 +3,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Resources/Scripts"))
 SPEC = importlib.util.spec_from_file_location("retalk", ROOT / "Resources/Scripts/neo-dh-videoretalk.py")
 retalk = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(retalk)
@@ -23,11 +25,11 @@ class VideoRetalkTests(unittest.TestCase):
         self.calls = []
 
     def sources(self):
-        for name in ("video.mp4", "voice.wav"):
+        for name in ("video.mp4", "voice.mp3"):
             (self.d / name).write_bytes(b"fixture")
 
     def process(self, **kw):
-        with patch.object(retalk, "prepare_upload", return_value=(self.d / "video.mp4", self.d / "voice.mp3")):
+        with patch.object(retalk, "prepared_upload", return_value=(self.d / "video.mp4", self.d / "voice.mp3")):
             return retalk.process(self.d, self.out, poll_interval=0, wait_seconds=1, **kw)
 
     def test_submit_once_poll_retry_download_retry(self):
@@ -125,6 +127,16 @@ class VideoRetalkTests(unittest.TestCase):
             self.assertEqual(api.call_count, 1)
         self.assertFalse(self.out.exists())
 
+    def test_upload_timeout_scales_to_transfer_size(self):
+        media = self.d / "voice.mp3"
+        with media.open("wb") as f:
+            f.truncate(2_490_000)
+        with patch.object(retalk, "invoke", return_value=(0, {"model":"videoretalk","url":"oss://fixture/voice.mp3"})) as cli:
+            self.assertEqual(retalk.upload_media(media,"Audio"),"oss://fixture/voice.mp3")
+            args, timeout = cli.call_args.args
+            self.assertEqual(args[args.index("--timeout")+1],"279")
+            self.assertEqual(timeout,299)
+
     def test_provider_failure_message_without_secrets(self):
         p = subprocess.CompletedProcess(["bl"], 5, "", "Request timed out https://signed.example/private")
         with patch.object(retalk.subprocess, "run", return_value=p):
@@ -192,6 +204,11 @@ else: sys.exit(99)
                         str(fixture), str(speech), str(out), str(run), str(prompt), "0.5"],
                        env=env, check=True, timeout=30)
         self.assertTrue(retalk.verify(out))
+        from neo_dh_media import checked_pair
+        visual, narration, normalized = checked_pair(run)
+        self.assertEqual(visual.name, "video.mp4")
+        self.assertEqual(narration.name, "voice.mp3")
+        self.assertEqual(normalized["video"]["frames"], 5)
         self.assertEqual(retalk.read(run / retalk.RECEIPT)["task_id"], TASK)
         out.unlink() # Synthetic fixture only.
         subprocess.run(["python3", str(ROOT / "Resources/Scripts/neo-dh-videoretalk.py"),

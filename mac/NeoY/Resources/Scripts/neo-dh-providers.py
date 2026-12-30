@@ -18,6 +18,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 import uuid
+from neo_dh_media import checked_pair, MediaError
 
 
 class Failure(RuntimeError):
@@ -79,10 +80,11 @@ def happywan(path, r, output, resume, directory, args):
         if resume:
             raise Failure("No saved HappyWan receipt")
         seconds, ratio = args
+        video, audio, _ = checked_pair(directory)
         save(path, {"state": "submitting"})
         accepted = bl(["video", "ref", "--model", "happywan", "--prompt",
-                       (directory / "prompt.txt").read_text(), "--ref-video", str(directory / "video.mp4"),
-                       "--video-voice", str(directory / "voice.wav"), "--resolution", "720P", "--ratio", ratio,
+                       (directory / "prompt.txt").read_text(), "--ref-video", str(video),
+                       "--video-voice", str(audio), "--resolution", "720P", "--ratio", ratio,
                        "--duration", seconds, "--watermark", "false", "--async", "--timeout", "900"], 930)
         task = accepted.get("task_id")
         if not isinstance(task, str) or not re.fullmatch(r"[a-fA-F0-9-]{36}", task):
@@ -150,12 +152,13 @@ def kaggle(path, r, output, resume, directory, args):
         slug = "neo-dh-" + uuid.uuid4().hex[:18]
         ds = names[0] + "/" + slug + "-input"
         kernel = names[0] + "/" + slug
+        video, audio, _ = checked_pair(directory)
         data = directory / "kaggle-input"
         notebook = directory / "kaggle-job"
         data.mkdir(mode=0o700)
         notebook.mkdir(mode=0o700)
-        shutil.copy2(directory / "video.mp4", data / "ref_video.mp4")
-        shutil.copy2(directory / "voice.wav", data / "voice.wav")
+        shutil.copy2(video, data / "ref_video.mp4")
+        shutil.copy2(audio, data / "voice.mp3")
         save(data / "dataset-metadata.json", {"title": slug + "-input", "id": ds, "licenses": [{"name": "other"}]})
         # Unique private IDs and durable intent precede all uploads.
         r = {"state": "creating", "dataset": ds, "kernel": kernel}
@@ -255,6 +258,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (Failure, ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError) as e:
+    except (Failure, MediaError, ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError) as e:
         print(str(e) if isinstance(e, Failure) else "Provider processing stopped; check retained receipt", flush=True)
         sys.exit(1)
