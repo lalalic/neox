@@ -147,6 +147,7 @@ enum DigitalHumanSite {
             for (k, v) in [("wall_s", r.wallS), ("gpu_s", r.gpuS), ("cost_usd", r.costUsd), ("output_duration_s", r.outputDurationS),
                            ("usd_per_minute", r.usdPerMinute), ("score", r.ratings.mean)] { if let v { o[k] = v } }
             if r.status == "running", let start = r.startedAt { o["elapsed_s"] = Int(Date().timeIntervalSince(start)) }
+            if lab.canResumeVideoRetalk(r) { o["can_resume"] = true }
             if r.status == "done" { o["media_url"] = mediaPrefix + "r/" + r.id }
             return o
         }
@@ -184,6 +185,9 @@ enum DigitalHumanSite {
             case "cancel_run":
                 guard let id = string("run_id") else { return fail("run_id is required") }
                 try lab.cancel(id)
+            case "resume_run":
+                guard let id = string("run_id") else { return fail("run_id is required") }
+                try lab.resumeVideoRetalk(id)
             case "import_result":
                 guard let path = string("path") else { return fail("path is required") }
                 extra["run"] = try await lab.importResult(path: path, method: string("method"), label: string("label"),

@@ -56,7 +56,8 @@ the run folder to the Trash and never deletes an imported file.
 
 `add_source {path, kind?, label?, note?}`, `remove_source {source_id}`,
 `start_run {method, video, voice, prompt?, confirm_cost_usd?}`,
-`cancel_run {run_id}`, `import_result {path, method?, label?, video?, voice?,
+`cancel_run {run_id}`, `resume_run {run_id}` (VideoRetalk only: query/download an
+already accepted task without paying for another generation), `import_result {path, method?, label?, video?, voice?,
 cost_usd?, wall_s?, notes?}`, `rate_run {run_id, lip_sync?, realism?,
 identity?, background?, overall?, notes?}`, `delete_run {run_id}`,
 `read_log {run_id}`, `reveal {run_id | source_id}`.
@@ -139,3 +140,19 @@ through the existing private source API. They remain separate from video and
 voice inputs, and are viewable as rotatable 3D geometry using the shared local
 WebGL viewer. A GNM geometry-only fit is an untextured neutral head, not a
 photorealistic avatar or a complete animation rig.
+
+
+### VideoRetalk recovery
+
+The Playground submits once with Bailian's async API, persists the task ID in
+the owner-only run folder, then polls/downloads that exact task. A lost
+submission response is ambiguous: the same run will not submit again.
+Provider status queries and downloads may retry without creating a generation.
+A failed, restarted or locally stopped run with a saved nonterminal or successful provider task
+offers **恢复取回（不重新生成）**. The action accepts only that run ID and does
+not upload input media, alter provider credentials, or create a second charge.
+After provider task retention expires, a new explicitly approved generation
+is required. No task ID is shown for an unconfirmed submission. Check the
+Bailian task history before paying again. The signed-in Neo Personal gateway
+and existing Playground route stay unchanged; only the local runner and
+owner-intent resume command implement this lifecycle.

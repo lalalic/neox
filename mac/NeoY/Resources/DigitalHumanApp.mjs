@@ -232,7 +232,10 @@ function runCard(run) {
     run.status === 'done' ? stars(run) : null,
     run.status === 'done' ? notes : null,
     h('div', { class: 'actions' },
-      run.status === 'running' ? h('button', { class: 'danger', onclick: () => act(() => api.cancel_run({ run_id: run.id })), text: '停止' }) : null,
+      run.status === 'running' ? h('button', { class: 'danger', onclick: () => {
+        if (run.method !== 'videoretalk-bailian' || confirm('停止本机等待？已提交的百炼任务可能继续执行和计费，之后可以尝试恢复取回。')) act(() => api.cancel_run({ run_id: run.id }));
+      }, text: run.method === 'videoretalk-bailian' ? '停止等待' : '停止' }) : null,
+      run.can_resume ? h('button', { onclick: () => act(() => api.resume_run({ run_id: run.id })), text: '恢复取回（不重新生成）' }) : null,
       run.imported ? null : h('button', { onclick: () => showLog(run.id), text: '日志' }),
       h('button', { onclick: () => act(() => command('reveal', { run_id: run.id })), text: '在 Finder 显示' }),
       run.status !== 'running' ? h('button', { class: 'danger', onclick: () => { if (confirm(`删掉「${run.method_name}」这次运行？它的运行文件夹会移到废纸篓，导入的文件不动。`)) act(() => api.delete_run({ run_id: run.id })); }, text: '删除' }) : null));
@@ -318,6 +321,7 @@ const api = Object.freeze({
     return { ...brief(runOf(b.run)), estimate: e };
   },
   cancel_run: async args => { await command('cancel_run', { run_id: need(args, 'run_id') }); return brief(runOf(args.run_id)); },
+  resume_run: async args => { await command('resume_run', { run_id: need(args, 'run_id') }); return brief(runOf(args.run_id)); },
   import_result: async args => {
     const b = await command('import_result', { path: need(args, 'path'), method: args.method, label: args.label, video: args.video, voice: args.voice, cost_usd: args.cost_usd, wall_s: args.wall_s, notes: args.notes });
     return brief(runOf(b.run));
@@ -387,6 +391,7 @@ const TOOLS = [
   ['remove_source', 'Take a source off the playground (the file stays).', obj({ source_id: str('Source id') }, ['source_id']), act_],
   ['start_run', 'Start a runnable method on a video and voice. It uploads the footage to that method\'s service; a paid method spends money: pass confirm_cost_usd at least the estimate from list_methods, after the owner agreed to that amount. Kaggle runs one at a time and puts the footage in a private Kaggle dataset.', obj({ method: str('Method id'), video: str('Source id of the video'), voice: str('Source id of the voice'), prompt: str('Scene description for regenerate methods (video1 is the video, Audio 1 the voice)'), confirm_cost_usd: num('USD the owner agreed to spend') }, ['method', 'video', 'voice']), big],
   ['cancel_run', 'Stop a running run.', obj({ run_id: str('Run id') }, ['run_id']), act_],
+  ['resume_run', 'Query and download the exact saved VideoRetalk task on a failed or locally stopped run; never submit or upload again.', obj({ run_id: str('Run id') }, ['run_id']), act_],
   ['import_result', 'Import a finished video made elsewhere (HeyGen, Kling, Seedance, Muse, …) by its full path on this Mac, so it can be rated beside the others.', obj({ path: str('Full path'), method: str('Method id it came from'), label: str('Name'), video: str('Source id of the video used'), voice: str('Source id of the voice used'), cost_usd: num('What it cost'), wall_s: num('How long it took in seconds'), notes: str('Notes') }, ['path']), act_],
   ['rate_run', 'Rate a finished run 1-5 (null clears) on lip_sync, realism, identity, background, overall, and set notes.', obj({ run_id: str('Run id'), lip_sync: score('口型'), realism: score('自然度'), identity: score('像不像本人'), background: score('背景'), overall: score('总体'), notes: str('Notes') }, ['run_id']), act_],
   ['delete_run', 'Delete a run from the playground; its run folder goes to the Trash (an imported file stays).', obj({ run_id: str('Run id') }, ['run_id']), big],

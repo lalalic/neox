@@ -36,9 +36,10 @@ case "$method" in
     print $(( $(date +%s) - started )) > "$dir/gpu_seconds.txt"
     ;;
   videoretalk-bailian)
-    need bl; prep_voice; prep_video
-    bl video retalk --video "$dir/video.mp4" --audio "$dir/voice.wav" --video-extension true \
-      --download "$out" --biz-from neo-digital-human
+    need bl; need python3; prep_voice; prep_video
+    # This process owns a single durable async receipt. Re-querying a
+    # known task or downloading its result must never generate again.
+    exec python3 "$here/neo-dh-videoretalk.py" "$dir" "$out"
     ;;
   happywan-r2v)
     need bl; prep_voice; prep_video

@@ -53,6 +53,32 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertEqual(DigitalHumanSite.rejection(.media("s/x"), method: "GET", headers: ["sec-fetch-site": "same-origin", "sec-fetch-dest": "document"], body: nil) { true }?.status, 403)
     }
 
+    func testVideoRetalkResumeRequiresPrivateExactReceiptAndExistingRun() throws {
+        let (lab, root) = try tempLab()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "r-1230-084649-0f5c"
+        var run = DigitalHumanRun(id: id, method: "videoretalk-bailian", status: "failed", createdAt: Date())
+        let dir = lab.runDirectory(id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let receipt = dir.appendingPathComponent("videoretalk-receipt.json")
+        XCTAssertFalse(lab.canResumeVideoRetalk(run))
+        let task = "12345678-aaaa-bbbb-cccc-123456789abc"
+        func write(_ status: String, _ mode: Int = 0o600) throws {
+            let data = try JSONSerialization.data(withJSONObject: ["state": status, "task_id": task])
+            try data.write(to: receipt)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: receipt.path)
+        }
+        try write("RUNNING", 0o644); XCTAssertFalse(lab.canResumeVideoRetalk(run))
+        try write("RUNNING"); XCTAssertTrue(lab.canResumeVideoRetalk(run))
+        run.status = "cancelled"; XCTAssertTrue(lab.canResumeVideoRetalk(run))
+        run.status = "running"; XCTAssertFalse(lab.canResumeVideoRetalk(run))
+        run.status = "failed"
+        try write("FAILED"); XCTAssertFalse(lab.canResumeVideoRetalk(run))
+        try write("SUCCEEDED"); XCTAssertTrue(lab.canResumeVideoRetalk(run))
+        run.method = "happywan-r2v"; XCTAssertFalse(lab.canResumeVideoRetalk(run))
+        XCTAssertThrowsError(try lab.resumeVideoRetalk(id)) // no persisted run in lab
+    }
+
     func testBundledMethodsDecodeAndOnlyRemoteRunnersAreRunnable() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Resources/DigitalHumanMethods.json")

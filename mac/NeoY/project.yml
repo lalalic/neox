@@ -48,6 +48,8 @@ targets:
         buildPhase: resources
       - path: Resources/Scripts/neo-dh-run.sh
         buildPhase: resources
+      - path: Resources/Scripts/neo-dh-videoretalk.py
+        buildPhase: resources
       - path: Resources/Scripts/neo-dh-infinitetalk-kernel.py
         buildPhase: resources
       - path: Resources/Scripts/neo-dh-gnm-composite.py

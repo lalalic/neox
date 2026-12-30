@@ -284,6 +284,11 @@ final class DigitalHumanLab {
         if let max = method.maxVoiceS, let d = voiceSource?.durationS, d > max + 0.5 {
             throw DigitalHumanError.message("\(method.name) 一次最多 \(Int(max)) 秒声音，这段有 \(Int(d.rounded())) 秒")
         }
+        if method.id == "videoretalk-bailian", lab.runs.contains(where: {
+            $0.method == method.id && $0.status == "running" && $0.video == video && $0.voice == voice
+        }) {
+            throw DigitalHumanError.message("相同素材的 VideoRetalk 正在运行，勿重复提交")
+        }
         let estimate = estimate(method: method, video: video, voice: voice)
         if estimate > 0, (confirmUSD ?? 0) + 0.0005 < estimate {
             throw DigitalHumanError.message(String(format: "这次估计花 $%.3f，要带上 confirm_cost_usd 确认", estimate))
@@ -340,6 +345,18 @@ final class DigitalHumanLab {
         let log = dir.appendingPathComponent("run.log")
         FileManager.default.createFile(atPath: log.path, contents: Data((arguments.joined(separator: " ") + "\n").utf8),
                                        attributes: [.posixPermissions: 0o600])
+        var run = DigitalHumanRun(id: runID, method: method.id, methodName: method.name, video: videoSource?.id, voice: voiceSource?.id,
+                                  prompt: text.isEmpty ? nil : text, status: "running", createdAt: Date(), startedAt: Date())
+        run.costUsd = estimate > 0 ? estimate : (method.free ? 0 : nil)
+        run.costNote = method.free ? "免费额度" : "估算"
+        run.output = out.path
+        try launchProcess(runID: runID, directory: dir, log: log, arguments: arguments)
+        lab.runs.insert(run, at: 0)
+        save()
+        return run
+    }
+
+    private func launchProcess(runID: String, directory dir: URL, log: URL, arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = arguments
@@ -354,21 +371,50 @@ final class DigitalHumanLab {
         handle.seekToEndOfFile()
         process.standardOutput = handle
         process.standardError = handle
-        var run = DigitalHumanRun(id: runID, method: method.id, methodName: method.name, video: videoSource?.id, voice: voiceSource?.id,
-                                  prompt: text.isEmpty ? nil : text, status: "running", createdAt: Date(), startedAt: Date())
-        run.costUsd = estimate > 0 ? estimate : (method.free ? 0 : nil)
-        run.costNote = method.free ? "免费额度" : "估算"
-        run.output = out.path
         process.terminationHandler = { [weak self] p in
             let code = p.terminationStatus, reason = p.terminationReason
             try? handle.close()
             Task { @MainActor in await self?.finish(runID, code: code, killed: reason == .uncaughtSignal) }
         }
-        try process.run()
+        do { try process.run() } catch { try? handle.close(); throw error }
         processes[runID] = process
-        lab.runs.insert(run, at: 0)
+    }
+
+    /// A browser may resume only the recorded task in an existing failed
+    /// VideoRetalk run; no input media is prepared/uploaded on this path.
+    func canResumeVideoRetalk(_ r: DigitalHumanRun) -> Bool {
+        guard r.method == "videoretalk-bailian", ["failed", "cancelled"].contains(r.status), processes[r.id] == nil,
+              r.id.range(of: "^r-[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$", options: .regularExpression) != nil,
+              r.imported != true else { return false }
+        let file = runDirectory(r.id).appendingPathComponent("videoretalk-receipt.json")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let mode = attrs[.posixPermissions] as? NSNumber, mode.intValue & 0o077 == 0,
+              let size = attrs[.size] as? NSNumber, (1...4096).contains(size.intValue),
+              let data = try? Data(contentsOf: file),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let task = value["task_id"] as? String, UUID(uuidString: task) != nil,
+              let state = value["state"] as? String, ["submitted", "PENDING", "RUNNING", "SUCCEEDED"].contains(state)
+        else { return false }
+        return true
+    }
+
+    func resumeVideoRetalk(_ id: String) throws {
+        guard let index = lab.runs.firstIndex(where: { $0.id == id }),
+              canResumeVideoRetalk(lab.runs[index]) else {
+            throw DigitalHumanError.message("没有可恢复的 VideoRetalk 任务；不会重新提交付费请求")
+        }
+        guard let script = Bundle.main.url(forResource: "neo-dh-videoretalk", withExtension: "py") else {
+            throw DigitalHumanError.message("缺少 VideoRetalk 恢复脚本")
+        }
+        let dir = runDirectory(id), out = dir.appendingPathComponent("result.mp4")
+        let log = dir.appendingPathComponent("run.log")
+        try launchProcess(runID: id, directory: dir, log: log, arguments: ["python3", script.path, dir.path, out.path, "--resume-only"])
+        var run = lab.runs[index]
+        run.status = "running"; run.error = nil; run.finishedAt = nil
+        run.output = out.path
+        lab.runs[index] = run
         save()
-        return run
     }
 
     private func finish(_ id: String, code: Int32, killed: Bool) async {
