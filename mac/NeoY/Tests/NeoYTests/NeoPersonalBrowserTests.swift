@@ -151,10 +151,6 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("https://host.example",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("//host.example",policy:p),"/dots")
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio",policy:p),"/sprite-studio/")
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/",policy:p),"/sprite-studio/")
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/studio.mjs",policy:p),"/dots")
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/sprite-studio/?x=1",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/files/private/a%20b",policy:p),"/files/private/a%20b")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/dashboard/#/jel/example%7Ctest",policy:p),"/dashboard/#/jel/example%7Ctest")
     }
@@ -217,11 +213,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
 
         XCTAssertTrue(try request("/.well-known/oauth-protected-resource").contains(" 200 "))
         XCTAssertTrue(try request("/dots",nav).contains("Location: /personal/login"))
-        XCTAssertTrue(try request("/sprite-studio/",nav).contains("return=/sprite-studio/"))
-        XCTAssertTrue(try request("/sprite-studio/",["Sec-Fetch-Mode: navigate","Sec-Fetch-Dest: iframe"]).contains(" 403 "))
-        let scriptHeaders = ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: script"]
-        XCTAssertTrue(try request("/sprite-studio/studio.mjs",scriptHeaders).contains(" 401 "))
-        XCTAssertTrue(try request("/sprite-studio/unlisted.js",scriptHeaders).contains(" 404 "))
+        XCTAssertTrue(try request("/apps/",nav).contains("return=/apps/"))
         XCTAssertTrue(try request("/dots",["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
         XCTAssertTrue(try request("/files/fixture.txt").contains("public fixture"))
         XCTAssertTrue(try request("/files/unlisted.txt").contains(" 404 "))
@@ -236,57 +228,14 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(retry.contains("role=\"alert\""))
         XCTAssertTrue(retry.contains("aria-invalid=\"true\""))
         let signed=try request("/personal/login",nav+["Origin: https://my.neo.qili2.com","Content-Type: application/x-www-form-urlencoded"],
-                               body:"code=012345&return=%2Fsprite-studio%2F")
-        XCTAssertTrue(signed.contains("Location: /sprite-studio/"))
+                               body:"code=012345&return=%2Fapps%2F")
+        XCTAssertTrue(signed.contains("Location: /apps/"))
         let cookie=try XCTUnwrap(signed.split(whereSeparator: { $0.isNewline }).first(where:{$0.lowercased().hasPrefix("set-cookie:")})?
             .dropFirst("set-cookie: ".count).split(separator:";").first).description
         XCTAssertTrue(try request("/dots",["Cookie: "+cookie, "Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]).contains(" 403 "))
         let owner = ["Cookie: "+cookie]
-        let studio = try request("/sprite-studio/", owner + nav)
-        XCTAssertTrue(studio.contains(" 200 "))
-        XCTAssertTrue(studio.contains("Neo Sprite Studio"))
-        XCTAssertTrue(studio.lowercased().contains("permissions-policy: camera=(self), microphone=()"))
-        XCTAssertTrue(studio.contains("connect-src https://my.neo.qili2.com/sprite-studio/api/cutout"))
-        XCTAssertTrue(try request("/sprite-studio", owner + nav).contains("Location: /sprite-studio/"))
-        XCTAssertTrue(try request("/sprite-studio/", owner + nav, body:"image").contains(" 405 "))
-        let concept = "/sprite-studio/api/concepts"
-        let conceptHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
-                              "X-Neo-Sprite-Processing: openai-concept-generate-v1", "Content-Type: image/png"]
-        XCTAssertTrue(studio.contains("https://my.neo.qili2.com/sprite-studio/api/concepts/approve"))
-        XCTAssertTrue(try request(concept, owner).contains(" 405 "))
-        XCTAssertTrue(try request(concept, conceptHeaders, body:"fake-png").contains(" 401 "))
-        XCTAssertTrue(try request(concept, owner + conceptHeaders + ["Origin: https://example.invalid"],
-                                  body:"fake-png").contains(" 403 "))
-        XCTAssertTrue(try request(concept+"?unexpected=1", owner+conceptHeaders, body:"fake").contains(" 404 "))
-        let cutout = "/sprite-studio/api/cutout"
-        let cutoutHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
-                             "X-Neo-Sprite-Processing: cutout-v1", "Content-Type: image/png"]
-        XCTAssertTrue(try request(cutout, owner).contains(" 405 "))
-        XCTAssertTrue(try request(cutout, cutoutHeaders, body:"fake-png").contains(" 401 "))
-        XCTAssertTrue(try request(cutout, owner + cutoutHeaders.filter{ !$0.hasPrefix("X-Neo") }, body:"fake").contains(" 403 "))
-        XCTAssertTrue(try request(cutout, owner + cutoutHeaders + ["Origin: https://example.invalid"], body:"fake").contains(" 403 "))
-        XCTAssertTrue(try request(cutout, owner + cutoutHeaders + ["Content-Type: text/plain"], body:"fake").contains(" 415 "))
-        XCTAssertTrue(try request(cutout, owner + cutoutHeaders, body:"fake-png").contains(" 400 "))
-        XCTAssertTrue(try request(cutout+"?unexpected=1", owner+cutoutHeaders, body:"fake").contains(" 404 "))
-        XCTAssertTrue(try request("/sprite-studio/style.css", owner + ["Sec-Fetch-Site: same-origin", "Sec-Fetch-Dest: style"]).contains(" 200 "))
-        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 200 "))
-        XCTAssertTrue(try request("/sprite-studio/cartoon.mjs", owner + scriptHeaders).contains(" 200 "))
-        for path in ["/sprite-studio/chibi.mjs", "/sprite-studio/chibi-sample.mjs"] {
-            XCTAssertTrue(try request(path, scriptHeaders).contains(" 401 "))
-            XCTAssertTrue(try request(path, owner + scriptHeaders).contains(" 200 "))
-        }
-        let face = "/sprite-studio/api/face-fit"
-        let faceHeaders = ["Origin: https://my.neo.qili2.com", "Sec-Fetch-Site: same-origin",
-                           "X-Neo-Sprite-Processing: face-fit-v1", "Content-Type: image/png"]
-        XCTAssertTrue(studio.contains("https://my.neo.qili2.com/sprite-studio/api/face-fit"))
-        XCTAssertTrue(try request(face, owner).contains(" 405 "))
-        XCTAssertTrue(try request(face, faceHeaders, body:"fake-png").contains(" 401 "))
-        XCTAssertTrue(try request(face, owner + cutoutHeaders, body:"fake-png").contains(" 403 "))
-        XCTAssertTrue(try request(face, owner + faceHeaders, body:"fake-png").contains(" 400 "))
-        XCTAssertTrue(try request(face+"?unexpected=1", owner+faceHeaders, body:"fake").contains(" 404 "))
-        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders + ["Service-Worker: script"]).contains(" 403 "))
-        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Dest: script"]).contains(" 403 "))
-        XCTAssertTrue(try request("/sprite-studio/%73tudio.mjs", owner + scriptHeaders).contains(" 404 "))
+        XCTAssertTrue(try request("/apps/", owner + nav).contains(" 200 "))
+        XCTAssertTrue(try request("/_neo/native/demo-app/paired-node/invoke", owner, body:"{}").contains(" 404 "))
         let cap=try XCTUnwrap(auth.proof(cookie:cookie,refresh:false)?.capability)
         XCTAssertTrue(try request("/mcp",["Authorization: Bearer "+cap]).contains(" 401 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: https://my.neo.qili2.com","Cookie: "+cookie]).contains(" 403 "))
@@ -299,8 +248,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertTrue(csrf.contains(" 200 "))
         XCTAssertTrue(try request("/dots/api/logout",["Origin: null","Authorization: Seat "+cap],body:"{}").contains(" 200 "))
         XCTAssertTrue(try request("/dashboard/csrf",["Sec-Fetch-Site: same-origin","Cookie: "+cookie]).contains(" 401 "))
-        XCTAssertTrue(try request("/sprite-studio/", owner + nav).contains(" 303 "))
-        XCTAssertTrue(try request("/sprite-studio/studio.mjs", owner + scriptHeaders).contains(" 401 "))
+        XCTAssertTrue(try request("/apps/", owner + nav).contains(" 303 "))
         XCTAssertTrue(try request("/dots/api/state",["Origin: null","Authorization: Seat "+cap]).contains(" 401 "))
         clock.t = Date().timeIntervalSince1970
         let pairedHeaders = phoneHeaders + ["Authorization: Bearer " + mobileBearer]
@@ -359,36 +307,6 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
-    func testSpriteStudioReleaseCanSwitchWithoutRestart() throws {
-        let (parent, _) = try fixture()
-        defer { try? FileManager.default.removeItem(at: parent) }
-        let root = parent.appendingPathComponent("sprite-studio-web")
-        let fallback = parent.appendingPathComponent("fallback")
-        try Data("embedded".utf8).write(to: fallback)
-        let read = { try NeoSpriteStudioRelease.asset("SpriteStudioApp", "mjs", limit: 200,
-                                                      root: root, bundled: { fallback }) }
-        XCTAssertEqual(try read(), Data("embedded".utf8))
-        let fm = FileManager.default
-        try fm.createDirectory(at: root, withIntermediateDirectories: false,
-                               attributes: [.posixPermissions: 0o700])
-        let current = root.appendingPathComponent("current")
-        for marker in ["a", "b"] {
-            let id = String(repeating: marker, count: 64)
-            let version = root.appendingPathComponent(id)
-            try fm.createDirectory(at: version, withIntermediateDirectories: false,
-                                   attributes: [.posixPermissions: 0o700])
-            let asset = version.appendingPathComponent("SpriteStudioApp.mjs")
-            try store(marker, at: asset)
-            try store(id, at: current)
-            XCTAssertEqual(try read(), Data(marker.utf8))
-        }
-        try store("../escaped", at: current)
-        XCTAssertThrowsError(try read(), "Malformed selector must fail closed")
-        let id = String(repeating: "c", count: 64), link = root.appendingPathComponent(id)
-        try fm.createSymbolicLink(at: link, withDestinationURL: parent)
-        try store(id, at: current)
-        XCTAssertThrowsError(try read(), "Symlink release must not be served")
-    }
 
     @MainActor
     func testDotsComposerWithAuthenticatedChrome() async throws {
@@ -431,78 +349,6 @@ final class NeoPersonalBrowserTests: XCTestCase {
         print(report)
     }
 
-    @MainActor
-    func testSpriteStudioWithAuthenticatedChrome() async throws {
-        let env = ProcessInfo.processInfo.environment
-        func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }
-        guard let qa = fixtureSetting("NEO_SPRITE_STUDIO_QA"),
-              let camera = fixtureSetting("NEO_SPRITE_STUDIO_QA_CAMERA"),
-              let dots = fixtureSetting("NEO_DOTS_RUST_NATIVE"),
-              let importer = fixtureSetting("NEO_DOTS_RUST_STORE"),
-              let hosted = fixtureSetting("NEO_SPRITE_STUDIO_QA_OPENAI_PNG") else {
-            throw XCTSkip("Optional authenticated Chromium, native Dots, and synthetic concept fixture")
-        }
-        let handoff = fixtureSetting("NEO_SPRITE_STUDIO_QA_HANDOFF") ?? ""
-        let upload = fixtureSetting("NEO_SPRITE_STUDIO_QA_UPLOAD") ?? ""
-        let gnmRoot = fixtureSetting("NEO_SPRITE_STUDIO_QA_GNM_ROOT").map { URL(fileURLWithPath: $0) }
-        let releaseRoot = fixtureSetting("NEO_SPRITE_STUDIO_QA_RELEASE").map { URL(fileURLWithPath: $0) }
-        let (root, otp) = try fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
-        try mint("012345", now: clock.t, at: otp)
-        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,
-                  at: root.appendingPathComponent("policy.json"))
-        let port = UInt16.random(in: 30000...49000)
-        let bridgeFile = root.appendingPathComponent("dots-upstream.key")
-        try store(String(repeating: "e", count: 64), at: bridgeFile)
-        let appearance = fixtureSetting("NEO_SPRITE_STUDIO_QA_APPEARANCE") == "1"
-            ? NeoSpriteAppearanceStore(root: root.appendingPathComponent("sprite-appearance")) : nil
-        let disposableRenderer = appearance == nil ? nil
-            : NeoSpriteRenderer(frame: NSRect(x: 0, y: 0, width: 176, height: 176), appearance: .robot, reduceMotion: true)
-        if let disposableRenderer { appearance?.attach(disposableRenderer) }
-        let server = MCPServer(name: "Sprite camera fixture", version: "1", port: port,
-                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true,
-                               fixtureStudioGNMRoot: gnmRoot, fixtureStudioReleaseRoot: releaseRoot,
-                               fixtureSpriteAppearance: appearance)
-        try server.start()
-        defer { server.stop() }
-        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertTrue(server.isRunning)
-        // The fit step builds the typed scene on the main actor, so do not
-        // block that actor while waiting for the authenticated browser.
-        let (status, report) = try await Task.detached {
-            let runner = Process(), output = Pipe()
-            runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-            runner.arguments = [qa, String(port), camera, String(port + 1), dots, bridgeFile.path, hosted, handoff, upload]
-            var runnerEnvironment = env
-            runnerEnvironment["NEO_DOTS_RUST_STORE"] = importer
-            if gnmRoot != nil { runnerEnvironment["NEO_SPRITE_STUDIO_QA_GNM"] = "1" }
-            if let option = env["NEO_SPRITE_STUDIO_QA_APPEARANCE"] ?? env["TEST_RUNNER_NEO_SPRITE_STUDIO_QA_APPEARANCE"] {
-                runnerEnvironment["NEO_SPRITE_STUDIO_QA_APPEARANCE"] = option
-            }
-            runner.environment = runnerEnvironment
-            runner.standardOutput = output
-            runner.standardError = output
-            try runner.run()
-            let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            runner.waitUntilExit()
-            return (runner.terminationStatus, report)
-        }.value
-        XCTAssertEqual(status, 0, report)
-        XCTAssertTrue(report.contains("PASS: authenticated Studio, synthetic camera, scoped Dots path, and approved 2D concept"), report)
-        if gnmRoot != nil {
-            XCTAssertTrue(report.contains("PASS: signed GNM"), report)
-        }
-        if let appearance, let disposableRenderer {
-            let snapshot = appearance.snapshot()
-            XCTAssertEqual(snapshot.revision, 2)
-            XCTAssertNil(snapshot.activeSHA256)
-            XCTAssertFalse(snapshot.canRevert)
-            XCTAssertNil(disposableRenderer.scene?.rootNode.childNode(withName: "NeoSpriteVerifiedGNMHead", recursively: true))
-            XCTAssertTrue(report.contains("PASS: owner Apply/Revert"), report)
-        }
-        print(report)
-    }
 
     func testPublicFileHeadersPreserveTransportAndDoNotForwardCredentials() throws {
         let original="HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-3/16\r\nContent-Type: video/mp4\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 3\r\nSet-Cookie: never-forward=fixture\r\nService-Worker-Allowed: /\r\nContent-Security-Policy: default-src 'self'"
@@ -552,76 +398,6 @@ final class NeoPersonalBrowserTests: XCTestCase {
         }
     }
 
-    func testStudioLiveRouteIsSeparateAndReadOnly() throws {
-        let entry = NeoSpriteStudioLive.entry
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let nav = ["sec-fetch-mode":"navigate", "sec-fetch-dest":"document"]
-        let fetch = ["sec-fetch-site":"same-origin", "sec-fetch-dest":"empty"]
-        func get(_ method: String, _ path: String, _ headers: [String:String] = [:],
-                 signedIn: Bool = false, target: String? = nil) -> NeoSpriteStudioLive.Reply {
-            NeoSpriteStudioLive.reply(method: method, path: path, target: target ?? path, headers: headers,
-                                      enabled: true, root: root) { _ in
-                signedIn ? NeoPersonalBrowser.Proof(capability: "fixture", dashboardCSRF: "fixture", cookie: nil) : nil
-            }
-        }
-        let guest = get("GET", entry, nav)
-        XCTAssertEqual(guest.status, 303)
-        XCTAssertTrue(guest.headers["Location"]?.contains("/sprite-studio/live/") == true)
-        XCTAssertEqual(get("GET", entry + "face.task", fetch).status, 401)
-        XCTAssertEqual(get("POST", entry, nav, signedIn: true).status, 405)
-        XCTAssertEqual(get("GET", entry + "face.task", ["sec-fetch-site":"cross-site", "sec-fetch-dest":"empty"], signedIn: true).status, 403)
-        XCTAssertEqual(get("GET", entry + "face.task", fetch.merging(["service-worker":"script"]) { _, v in v }, signedIn: true).status, 403)
-        XCTAssertEqual(get("GET", entry + "../style.css", fetch, signedIn: true).status, 404)
-        XCTAssertEqual(get("GET", entry + "index.html", nav, signedIn: true).status, 404)
-        XCTAssertEqual(get("GET", entry + "face.task", fetch, signedIn: true, target: entry + "face.task?ignored=1").status, 404)
-        XCTAssertEqual(get("GET", entry, nav, signedIn: true).status, 503)
-        XCTAssertTrue(guest.headers["Content-Security-Policy"]?.contains("'wasm-unsafe-eval'") == true)
-        XCTAssertTrue(guest.headers["Content-Security-Policy"]?.contains("worker-src 'none'") == true)
-        XCTAssertFalse(guest.headers["Content-Security-Policy"]?.contains("api/") == true)
-        XCTAssertEqual(guest.headers["Permissions-Policy"], "camera=(self), microphone=(), geolocation=()")
-        let policy = NeoPersonalBrowser.Policy(enabled: true, publicFiles: [], privateMounts: [])
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget(NeoSpriteStudioLive.alias, policy: policy), entry)
-        XCTAssertEqual(NeoPersonalBrowser.loginTarget(NeoSpriteStudioWeb.entry, policy: policy), NeoSpriteStudioWeb.entry)
-    }
 
-    @MainActor
-    func testStudioLiveWithAuthenticatedCamera() async throws {
-        let env = ProcessInfo.processInfo.environment
-        func fixtureSetting(_ name: String) -> String? { env[name] ?? env["TEST_RUNNER_" + name] }
-        guard let qa = fixtureSetting("NEO_SPRITE_LIVE_QA"),
-              let camera = fixtureSetting("NEO_SPRITE_LIVE_CAMERA"),
-              let assets = fixtureSetting("NEO_SPRITE_LIVE_ASSETS"),
-              let output = fixtureSetting("NEO_SPRITE_LIVE_QA_OUTPUT") else {
-            throw XCTSkip("Optional authenticated Chromium and synthetic camera fixture")
-        }
-        let (root, otp) = try fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let clock = Clock(), auth = NeoPersonalBrowser(root: root, otp: otp, now: { clock.t })
-        try mint("012345", now: clock.t, at: otp)
-        try store(#"{"enabled":true,"publicFiles":[],"privateMounts":[],"fileExposure":"existing-public"}"#,
-                  at: root.appendingPathComponent("policy.json"))
-        let port = UInt16.random(in: 30000...49000)
-        let server = MCPServer(name: "Studio Live Camera fixture", version: "1", port: port,
-                               personalBrowser: auth, personalAdapterPort: port + 1, fixtureLoopback: true,
-                               fixtureStudioLiveRoot: URL(fileURLWithPath: assets))
-        try server.start()
-        defer { server.stop() }
-        for _ in 0..<100 where !server.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertTrue(server.isRunning)
-        let (status, report) = try await Task.detached {
-            let runner = Process(), log = Pipe()
-            runner.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-            runner.arguments = [qa, String(port), camera, output]
-            runner.standardOutput = log
-            runner.standardError = log
-            try runner.run()
-            let report = String(decoding: log.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            runner.waitUntilExit()
-            return (runner.terminationStatus, report)
-        }.value
-        XCTAssertEqual(status, 0, report)
-        XCTAssertTrue(report.contains("PASS: signed live camera head"), report)
-        print(report)
-    }
 
 }

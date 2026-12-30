@@ -22,12 +22,29 @@ struct NeoMiniAppHost: Sendable {
 
     static let prefix = "/apps/"
     static let maxUpload = 4 * 1024 * 1024
-    static let security = RecordingPlanSite.security
+    static let security = headers(for: [])
+    /// Everything is closed unless the app's manifest lists it in `allows`.
+    static func headers(for allows: Set<String>) -> [String: String] {
+        let script = allows.contains("wasm") ? "'self' 'wasm-unsafe-eval'" : "'self'"
+        return [
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; script-src \(script); style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'; object-src 'none'",
+            "Permissions-Policy": "camera=\(allows.contains("camera") ? "(self)" : "()"), microphone=(), geolocation=()",
+            "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+            "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin",
+        ]
+    }
+    /// Chrome does not play video/quicktime; H.264 in a MOV plays as MP4.
+    static func mime(_ file: String) -> String? {
+        ["mov": "video/mp4", "m4v": "video/mp4", "glb": "model/gltf-binary", "webp": "image/webp"][(file as NSString).pathExtension.lowercased()]
+    }
     private static let types = [
         "html": ("text/html; charset=utf-8", "document"), "mjs": ("text/javascript; charset=utf-8", "script"),
         "js": ("text/javascript; charset=utf-8", "script"), "css": ("text/css; charset=utf-8", "style"),
         "svg": ("image/svg+xml", "image"), "png": ("image/png", "image"), "jpg": ("image/jpeg", "image"),
         "webp": ("image/webp", "image"), "woff2": ("font/woff2", "font"),
+        // Fetched by a page's own library, such as face tracking.
+        "wasm": ("application/wasm", "empty"), "task": ("application/octet-stream", "empty"),
     ]
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -104,7 +121,7 @@ struct NeoMiniAppHost: Sendable {
         let media = rest.hasPrefix("media/")
         guard method == "GET" || (method == "POST" && !media) else { return 405 }
         guard headers["sec-fetch-site"] == "same-origin" else { return 403 }
-        if media { return ["image", "video", "audio"].contains(headers["sec-fetch-dest"] ?? "") ? nil : 403 }
+        if media, ["image", "video", "audio"].contains(headers["sec-fetch-dest"] ?? "") { return nil }
         guard headers["x-neo-app"] == "1" else { return 403 }
         return method == "GET" || headers["origin"] == NeoPersonalBrowser.origin ? nil : 403
     }
@@ -117,7 +134,7 @@ struct NeoMiniAppHost: Sendable {
         let document = destination == "document"
         guard document ? NeoPersonalBrowser.navigation(headers)
                 : headers["sec-fetch-site"] == "same-origin" && headers["sec-fetch-dest"] == destination else { return Reply(status: 403) }
-        var out = Self.security
+        var out = Self.headers(for: app.allows)
         if t.area == .owner {
             guard let proof = owner(document) else {
                 return document ? Self.redirect(NeoPersonalBrowser.loginLocation(app.entry), 303) : Reply(status: 401)
@@ -166,13 +183,21 @@ struct NeoMiniAppHost: Sendable {
             return .reply(Self.json(["error": "小程序的服务暂时没有回应"], 502))
         }
         if response.statusCode == 200, let file = response.value(forHTTPHeaderField: "x-neo-file") {
-            return .file(root: app.files, path: file)
+            return Self.file(app, file).map { .file(root: $0.root, path: $0.path) } ?? .reply(Reply(status: 404))
         }
-        guard (200..<500).contains(response.statusCode), data.count <= 8 * 1024 * 1024 else {
+        guard (200..<500).contains(response.statusCode) || response.statusCode == 503, data.count <= 8 * 1024 * 1024 else {
             return .reply(Self.json(["error": "小程序的服务出错了"], 502))
         }
         // Always JSON and always the host's headers, whatever the app answers.
         return .reply(Reply(status: response.statusCode, body: data, contentType: "application/json; charset=utf-8"))
+    }
+    /// A file in the app's own folder, or anywhere when its manifest allows `files`.
+    static func file(_ app: NeoMiniApp, _ encoded: String) -> (root: URL, path: String)? {
+        guard let path = encoded.removingPercentEncoding, !path.isEmpty else { return nil }
+        guard path.hasPrefix("/") else { return (app.files, path) }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard app.allows.contains("files"), !url.lastPathComponent.hasPrefix(".") else { return nil }
+        return (url.deletingLastPathComponent(), url.lastPathComponent)
     }
     private enum Answer { case answered(Data, HTTPURLResponse), notRunning, failed }
     private func send(_ app: NeoMiniApp, _ t: Target, method: String, headers: [String: String], body: Data?) async -> Answer {

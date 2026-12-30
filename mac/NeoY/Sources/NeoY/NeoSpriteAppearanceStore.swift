@@ -212,7 +212,7 @@ private struct AppearanceDisk {
     }
 
     func model(_ sha: String) throws -> NeoSpriteModelAsset {
-        guard NeoSpriteStudioGNM.hex(sha, size: 64), let dir = try openDirectory(models, create: false)
+        guard NeoMiniApp.isDigest(sha), let dir = try openDirectory(models, create: false)
         else { throw NeoSpriteModelAsset.Failure.malformed }
         defer { close(dir) }
         guard let data = try readFile(dir, sha + ".glb", limit: NeoSpriteModelAsset.maxBytes)
@@ -221,7 +221,7 @@ private struct AppearanceDisk {
     }
 
     func saveModel(_ asset: NeoSpriteModelAsset) throws {
-        guard NeoSpriteStudioGNM.hex(asset.sha256, size: 64),
+        guard NeoMiniApp.isDigest(asset.sha256),
               NeoSpriteModelAsset.digest(asset.glb) == asset.sha256 else { throw CocoaError(.fileWriteUnknown) }
         guard let parent = try openDirectory(root, create: true) else { throw CocoaError(.fileWriteNoPermission) }
         close(parent)

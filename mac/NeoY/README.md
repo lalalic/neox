@@ -39,7 +39,7 @@ Reduced Motion is respected, and hiding the sprite pauses rendering.
 
 ### Sprite Studio on Neo Personal
 
-The owner's browser can open `/sprite-studio/` on the enrolled Neo Personal
+The owner's browser can open `/apps/sprite-studio/` on the enrolled Neo Personal
 HTTPS origin. A signed-out document navigation returns through the existing
 Neo Personal browser sign-in; Dots and Dashboard keep their existing routes.
 The gateway serves the bundled page, stylesheet and two scripts without a

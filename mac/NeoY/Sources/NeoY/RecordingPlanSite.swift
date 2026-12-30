@@ -3,128 +3,17 @@ import AppKit
 import Foundation
 import RecordingPlanKit
 
-/// The recording plan (录制计划) workshop as a site app on the owner's Neo
-/// site, next to Sprite Studio: `https://my.neo.qili2.com/recording-plan/`.
-/// Neo.app keeps the native parts (screen, camera, microphone, speech, the
-/// take files and the floating prompt panel that stays out of screen
-/// recordings); the page is the workshop: the plan, existing footage, takes,
-/// evaluation and editing, and it registers WebMCP tools so an agent in
-/// WebHelm Design Mode can read and drive the same plan.
-///
-/// Every request needs the owner's personal-site cookie. The JSON API also
-/// needs a same-origin fetch with the `x-neo-recording-plan: v1` header; the
-/// media route serves only files the open plan references.
+/// The native side of the recording plan (录制计划): the plan, the takes and the
+/// recorder (screen, camera, microphone, speech and the prompt panel that stays
+/// out of screen recordings). The page and its service are the Harness app
+/// `apps/recording-plan`; they reach this through `NeoMiniAppNative`.
 enum RecordingPlanSite {
-    static let entry = "/recording-plan/"
-    static let alias = "/recording-plan"
-    static let statusPath = entry + "api/status"
-    static let commandPath = entry + "api/command"
-    static let mediaPrefix = entry + "media/"
-    static let requestHeader = "x-neo-recording-plan"
-    static let requestIntent = "v1"
-    static var pageURL: URL { URL(string: NeoPersonalBrowser.origin + entry)! }
+    /// Relative to the page; the app's service resolves the ids with `mediaURL`.
+    static let mediaPrefix = "media/"
+    static var pageURL: URL { NeoMiniApp.page("recording-plan") }
+    typealias Reply = NeoMiniAppHost.Reply
 
-    private struct Asset { let name: String; let ext: String; let mime: String; let destination: String }
-    private static let assets: [String: Asset] = [
-        entry: Asset(name: "RecordingPlan", ext: "html", mime: "text/html; charset=utf-8", destination: "document"),
-        entry + "style.css": Asset(name: "RecordingPlanStyle", ext: "css", mime: "text/css; charset=utf-8", destination: "style"),
-        entry + "app.mjs": Asset(name: "RecordingPlanApp", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
-    ]
-
-    static let security: [String: String] = [
-        "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'; object-src 'none'",
-        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "Cross-Origin-Opener-Policy": "same-origin",
-        "X-Frame-Options": "DENY",
-    ]
-
-    struct Reply {
-        let status: Int
-        var body: Data? = nil
-        var contentType = "text/plain; charset=utf-8"
-        var headers: [String: String] = security
-    }
-
-    enum Route: Equatable { case page, status, command, media(String) }
-
-    static func owns(_ path: String) -> Bool { path == alias || path.hasPrefix(entry) }
-
-    static func route(_ path: String) -> Route? {
-        if path == statusPath { return .status }
-        if path == commandPath { return .command }
-        if path.hasPrefix(mediaPrefix) { return .media(String(path.dropFirst(mediaPrefix.count))) }
-        if path == alias || assets[path] != nil { return .page }
-        return nil
-    }
-
-    // MARK: page assets
-
-    static func page(method: String, path: String, headers: [String: String],
-                     authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
-        let isAlias = path == alias
-        guard let asset = assets[isAlias ? entry : path] else { return Reply(status: 404) }
-        guard method == "GET" || method == "HEAD" else {
-            return Reply(status: 405, headers: security.merging(["Allow": "GET, HEAD"]) { _, new in new })
-        }
-        let document = asset.destination == "document"
-        guard headers["service-worker"] == nil,
-              document ? NeoPersonalBrowser.navigation(headers) :
-                headers["sec-fetch-site"] == "same-origin" && headers["sec-fetch-dest"] == asset.destination
-        else { return Reply(status: 403) }
-        guard let proof = authenticate(document && method == "GET") else {
-            if document && method == "GET" {
-                return Reply(status: 303, headers: security.merging(
-                    ["Location": NeoPersonalBrowser.loginLocation(entry)]) { _, new in new })
-            }
-            return Reply(status: 401)
-        }
-        if isAlias { return Reply(status: 302, headers: security.merging(["Location": entry]) { _, new in new }) }
-        guard let url = Bundle.main.url(forResource: asset.name, withExtension: asset.ext),
-              let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= 600_000 else { return Reply(status: 503) }
-        var out = security
-        if document, let cookie = proof.cookie { out["Set-Cookie"] = cookie }
-        if method == "HEAD" { out["Content-Length"] = String(data.count); out["Content-Type"] = asset.mime }
-        return Reply(status: 200, body: method == "HEAD" ? nil : data, contentType: asset.mime, headers: out)
-    }
-
-    /// Checks shared by the JSON API (`write` adds the POST rules) and media.
-    static func rejection(_ route: Route, method: String, headers: [String: String], body: Data?,
-                          authenticated: () -> Bool) -> Reply? {
-        let allowed: [String]
-        switch route {
-        case .status: allowed = ["GET"]
-        case .command: allowed = ["POST"]
-        case .media: allowed = ["GET", "HEAD"]
-        case .page: return Reply(status: 404)
-        }
-        guard allowed.contains(method) else {
-            return Reply(status: 405, headers: security.merging(["Allow": allowed.joined(separator: ", ")]) { _, new in new })
-        }
-        guard headers["service-worker"] == nil, headers["sec-fetch-site"] == "same-origin" else { return Reply(status: 403) }
-        switch route {
-        case .status:
-            guard headers[requestHeader] == requestIntent else { return Reply(status: 403) }
-        case .command:
-            guard headers["origin"] == NeoPersonalBrowser.origin, headers[requestHeader] == requestIntent,
-                  headers["content-type"]?.lowercased().hasPrefix("application/json") == true else { return Reply(status: 403) }
-            guard let body, !body.isEmpty else { return Reply(status: 400) }
-            guard body.count <= 256_000 else { return Reply(status: 413) }
-        case .media:
-            guard ["video", "audio", "image", "empty"].contains(headers["sec-fetch-dest"] ?? "") else { return Reply(status: 403) }
-        case .page: break
-        }
-        guard authenticated() else { return Reply(status: 401) }
-        return nil
-    }
-
-    static func json(_ object: Any, status: Int = 200) -> Reply {
-        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
-        return Reply(status: status, body: data, contentType: "application/json; charset=utf-8")
-    }
+    static func json(_ object: [String: Any], status: Int = 200) -> Reply { NeoMiniAppHost.json(object, status) }
 
     // MARK: data for the page
 

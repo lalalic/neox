@@ -66,56 +66,6 @@ final class NeoSpriteAppearanceStoreTests: XCTestCase {
 
     private func uuid() -> String { UUID().uuidString.lowercased() }
 
-    private func route() throws -> NeoSpriteStudioAppearance.Apply {
-        let values: [String: Any] = [
-            "expectedRevision": 0, "requestId": uuid(),
-            "responseId": "resp_dots_" + String(repeating: "a", count: 48),
-            "artifactId": "spv_" + String(repeating: "b", count: 48),
-            "jobId": String(repeating: "c", count: 48), "sha256": String(repeating: "d", count: 64),
-            "meshSHA256": String(repeating: "e", count: 64)
-        ]
-        let encoded = try JSONSerialization.data(withJSONObject: values)
-        guard case let .apply(route) = try NeoSpriteStudioAppearance.operation(.apply, body: encoded) else {
-            throw NeoSpriteStudioAppearance.Failure.invalid
-        }
-        for extra in ["path", "expression"] {
-            var invalid = values
-            invalid[extra] = extra == "path" ? "/tmp/other" : 36
-            XCTAssertThrowsError(try NeoSpriteStudioAppearance.operation(.apply, body:
-                JSONSerialization.data(withJSONObject: invalid)))
-        }
-        return route
-    }
-
-    func testOnlyExactReadyModelMayBecomeNativeCandidate() throws {
-        let selected = try route()
-        let metadata: [String: Any] = ["status": "ready", "model": NeoSpriteStudioGNM.model, "format": "glb",
-            "responseId": selected.responseId, "artifactId": selected.artifactId, "sha256": selected.sha256,
-            "meshSHA256": selected.meshSHA256, "vertices": 4, "triangles": 4]
-        XCTAssertTrue(try NeoSpriteStudioAppearance.matches(JSONSerialization.data(withJSONObject: metadata), selected))
-        for field in ["artifactId", "responseId", "sha256", "meshSHA256", "status", "model", "format"] {
-            var altered = metadata
-            altered[field] = "incompatible"
-            XCTAssertFalse(try NeoSpriteStudioAppearance.matches(JSONSerialization.data(withJSONObject: altered), selected))
-        }
-    }
-
-    func testOnlyOwnerBrowserIntentAccepted() {
-        let path = NeoSpriteStudioAppearance.Action.apply.endpoint
-        let correct = ["origin": NeoPersonalBrowser.origin, "sec-fetch-site": "same-origin",
-                       "x-neo-sprite-processing": "sprite-appearance-apply-v1", "content-type": "application/json"]
-        let body = Data("{}".utf8)
-        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "POST", target: path, headers: correct,
-                                                            body: body, enabled: true) { false }?.status, 401)
-        for field in ["origin", "sec-fetch-site", "x-neo-sprite-processing"] {
-            var wrong = correct; wrong.removeValue(forKey: field)
-            XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "POST", target: path, headers: wrong,
-                                                                body: body, enabled: true) { true }?.status, 403)
-        }
-        XCTAssertEqual(NeoSpriteStudioAppearance.rejection(.apply, method: "GET", target: path, headers: correct,
-                                                            body: body, enabled: true) { true }?.status, 405)
-    }
-
     func testGLBInspectionAcceptsStudioOutputAndRejectsMalformedModels() throws {
         let good = try asset(1).inspect()
         XCTAssertEqual(good.vertices, 4)

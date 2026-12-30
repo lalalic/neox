@@ -40,7 +40,7 @@ struct NeoSpriteModelAsset: Equatable, Sendable {
 
     func inspect() throws -> Model {
         let data = glb
-        guard (28...Self.maxBytes).contains(data.count), NeoSpriteStudioGNM.hex(sha256, size: 64),
+        guard (28...Self.maxBytes).contains(data.count), NeoMiniApp.isDigest(sha256),
               Self.digest(data) == sha256 else { throw Failure.malformed }
         func u32(_ offset: Int) -> UInt32 {
             data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) }

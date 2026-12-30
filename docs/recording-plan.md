@@ -11,25 +11,21 @@ while recording, judges every take on the spot (keep or retake, with reasons)
 and files the takes in one fixed folder so an agent can pick the kept takes
 and assemble the video (Markcut).
 
-## Site page and native support
+## Page and native support
 
-Neo.app gives native support; the page is the workshop. The plan workshop is
-a site app on the owner's Neo site, next to Sprite Studio:
-`https://my.neo.qili2.com/recording-plan/` (same personal sign-in, strict CSP,
-same-origin API). It shows the plan, plays the existing automatic footage and
-every owner take side by side, shows each take's verdict, score, issues and
-transcript, and edits titles, script lines, on-screen steps, setup, kind and
-target length. **录这一条** asks Neo.app to record: the native floating prompt
-panel opens (left out of screen recordings) and the page follows progress.
+The page and its service are the Harness mini app `apps/recording-plan`, opened
+at `https://my.neo.qili2.com/apps/recording-plan/`. It shows the plan, plays the
+automatic footage and every owner take side by side, shows each take's verdict,
+score, issues and transcript, and edits titles, script lines, on-screen steps,
+setup, kind and target length. **录这一条** asks Neo.app to record: the native
+floating prompt panel opens (left out of screen recordings) and the page follows.
 
-- `GET /recording-plan/api/status` (header `x-neo-recording-plan: v1`) and
-  `POST /recording-plan/api/command` `{command, args}` with `select`,
-  `update_title`, `update_shot`, `add_shot`, `delete_shot`, `move_shot`,
-  `use_existing`, `keep`, `skip`, `reopen`, `record`, `reevaluate`, `reveal`,
-  `open_plan`.
-- `GET /recording-plan/media/e/<shot>/<i>/preview|video` and
-  `/media/t/<shot>/<take>/<file>` serve only files the open plan references,
-  with Range support.
+Neo.app keeps what a page cannot do: screen, camera, microphone, speech, the
+prompt panel, the plan and its take files. The app's service reaches it through
+the `recording-plan` ability (`NeoMiniAppNative.swift`): `status`, `command`
+(`select`, `update_title`, `update_shot`, `add_shot`, `delete_shot`, `move_shot`,
+`use_existing`, `keep`, `skip`, `reopen`, `record`, `reevaluate`, `reveal`,
+`open_plan`) and `media`, which resolves only files the open plan references.
 
 Every page app provides WebMCP so the owner and an agent use the same page.
 The page registers `recording_plan_get_context`, `_list_shots`,
@@ -45,7 +41,7 @@ WebHelm is missing or Design Mode cannot start, the page opens in the default
 browser. By hand:
 
 ```sh
-webhelm session start --url https://my.neo.qili2.com/recording-plan/
+webhelm session start --url https://my.neo.qili2.com/apps/recording-plan/
 webhelm session exec SESSION_ID <<'JS'
 await helpers.design_mode.enter()
 JS

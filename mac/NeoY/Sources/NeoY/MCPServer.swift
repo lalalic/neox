@@ -78,10 +78,6 @@ public final class MCPServer {
     private let fixtureLoopback: Bool
     nonisolated private let fixtureFileMounts: [String:URL]?
     private let fixtureRustFile: (binary:URL,mounts:URL)?
-    private let studioLiveRoot: URL
-    nonisolated private let studioGNMRoot: URL
-    nonisolated private let studioReleaseRoot: URL
-    nonisolated private let spriteAppearance: NeoSpriteAppearanceStore?
 
     private var listener: NWListener?
     private var toolHandlers: [String: ToolHandler] = [:]
@@ -149,10 +145,7 @@ public final class MCPServer {
     init(name: String, version: String, port: UInt16, bonjourName: String? = nil,
          toolCallAudit: ToolCallAudit = ToolCallAudit(), personalBrowser: NeoPersonalBrowser,
          personalAdapterPort: UInt16, fixtureLoopback: Bool,
-         fixtureFileMounts:[String:URL]?=nil, fixtureRustFile:(URL,URL)?=nil,
-         fixtureStudioGNMRoot: URL? = nil, fixtureStudioReleaseRoot: URL? = nil,
-         fixtureSpriteAppearance: NeoSpriteAppearanceStore? = nil,
-         fixtureStudioLiveRoot: URL? = nil) {
+         fixtureFileMounts:[String:URL]?=nil, fixtureRustFile:(URL,URL)?=nil) {
         self.name = name
         self.version = version
         self.port = port
@@ -163,11 +156,6 @@ public final class MCPServer {
         self.fixtureLoopback = fixtureLoopback
         self.fixtureFileMounts=fixtureFileMounts
         self.fixtureRustFile=fixtureRustFile
-        let gnmRoot = NeoYPaths.supportDirectory.appendingPathComponent("sprite-studio-gnm", isDirectory: true)
-        studioGNMRoot = fixtureLoopback ? fixtureStudioGNMRoot ?? gnmRoot : gnmRoot
-        studioReleaseRoot = fixtureLoopback ? fixtureStudioReleaseRoot ?? NeoSpriteStudioRelease.root : NeoSpriteStudioRelease.root
-        studioLiveRoot = (fixtureLoopback ? fixtureStudioLiveRoot : nil) ?? NeoSpriteStudioLive.root
-        spriteAppearance = fixtureLoopback ? fixtureSpriteAppearance : NeoSpriteAppearanceStore.shared
     }
 
     public nonisolated(unsafe) let toolCallAudit: ToolCallAudit
@@ -521,10 +509,7 @@ public final class MCPServer {
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
                    let path = target.split(separator: "?", maxSplits: 1).first {
                     let detail = String(path)
-                    let bound = NeoMiniAppHost.maxBytes(detail) ?? NeoStyleWorkshop.maxBytes(detail) ?? (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
-                        ?? (NeoSpriteStudioGNM.action(detail) != nil ? NeoSpriteStudioGNM.maxBytes : nil)
-                        ?? NeoSpriteStudioConcepts.action(detail)?.maxBytes ??
-                        (NeoSpriteStudioWeb.processesStill(detail) ? NeoSpriteStill.maxBytes : nil)
+                    let bound = NeoMiniAppHost.maxBytes(detail) ?? NeoMiniAppNative.maxBytes(detail)
                     if let bound, expected > bound {
                         self.sendHTTP(connection: connection, status: 413, body: nil,
                                       extraHeaders: ["Cache-Control": "no-store"])
@@ -697,6 +682,23 @@ public final class MCPServer {
             }
         }
 
+        // A mini app's own service asks for something only Neo.app can do.
+        if NeoMiniAppNative.owns(path) {
+            guard isDirectLoopback, method == "POST", requestTarget == path else {
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: NeoMiniAppHost.security)
+                return
+            }
+            let requestBody = body
+            let task = Task {
+                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
+                let reply = await NeoMiniAppNative.respond(path, token: bearerToken, body: requestBody, home: NeoYPaths.layout.home)
+                self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                              contentType: reply.contentType, extraHeaders: reply.headers)
+            }
+            UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
+        }
+
         // Opt-in owner-browser routes. Machine auth and OAuth retain their original paths.
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
@@ -731,266 +733,17 @@ public final class MCPServer {
                                   contentType: reply.contentType, extraHeaders: reply.headers)
                 case .file(let root, let file):
                     self.serveStaticFile(relativePath: file, root: root, rangeHeader: range, headOnly: false, connection: connection,
-                                         mimeOverride: file.hasSuffix(".mov") ? "video/mp4" : nil)
+                                         mimeOverride: NeoMiniAppHost.mime(file))
                 }
             }
             UnifiedGatewayInFlight.shared.install(task, for: connection)
             return
         }
-        if personalHost && NeoSpriteStudioLive.owns(path) {
-            let page = NeoSpriteStudioLive.reply(method: method, path: path, target: requestTarget,
-                headers: headers, enabled: personalPolicy != nil, root: studioLiveRoot) { refresh in
-                    personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
-                }
-            sendHTTP(connection: connection, status: page.status, body: page.body,
-                     contentType: page.type, extraHeaders: page.headers)
-            return
-        }
-        if personalHost && RecordingPlanSite.owns(path) {
-            guard personalPolicy != nil, let route = RecordingPlanSite.route(path) else {
-                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
-                return
-            }
-            if route == .page {
-                let page = RecordingPlanSite.page(method: method, path: path, headers: headers) { refresh in
-                    personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
-                }
-                sendHTTP(connection: connection, status: page.status, body: page.body,
-                         contentType: page.contentType, extraHeaders: page.headers)
-                return
-            }
-            if let failure = RecordingPlanSite.rejection(route, method: method, headers: headers, body: body, authenticated: {
-                personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-            }) {
-                sendHTTP(connection: connection, status: failure.status, body: failure.body,
-                         contentType: failure.contentType, extraHeaders: failure.headers)
-                return
-            }
-            let requestBody = body
-            let range = rangeHeader
-            let task = Task { @MainActor in
-                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
-                switch route {
-                case .status:
-                    let reply = RecordingPlanSite.json(RecordingPlanSite.statusObject())
-                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                  contentType: reply.contentType, extraHeaders: reply.headers)
-                case .command:
-                    let reply = await RecordingPlanSite.perform(requestBody ?? Data())
-                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                  contentType: reply.contentType, extraHeaders: reply.headers)
-                case .media(let id):
-                    guard let url = await RecordingPlanSite.playableURL(id), !url.lastPathComponent.hasPrefix(".") else {
-                        self.sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: RecordingPlanSite.security)
-                        return
-                    }
-                    // Chrome will not play video/quicktime; H.264/AAC takes play as MP4.
-                    let ext = url.pathExtension.lowercased()
-                    self.serveStaticFile(relativePath: url.lastPathComponent, root: url.deletingLastPathComponent(),
-                                         rangeHeader: range, headOnly: method == "HEAD", connection: connection,
-                                         mimeOverride: ext == "mov" || ext == "m4v" ? "video/mp4" : nil)
-                case .page:
-                    break
-                }
-            }
-            UnifiedGatewayInFlight.shared.install(task, for: connection)
-            return
-        }
-        if personalHost && NeoStyleWorkshop.owns(path) {
-            func deliver(_ r: NeoStyleWorkshop.Reply) {
-                self.sendHTTP(connection: connection, status:r.status, body:r.body, contentType:r.contentType, extraHeaders:r.headers)
-            }
-            guard personalPolicy != nil, requestTarget == path else { deliver(.init(status:404)); return }
-            guard let action = NeoStyleWorkshop.action(path) else {
-                deliver(NeoStyleWorkshop.page(path,method,headers) { refresh in
-                    personalBrowser.proof(cookie:headers["cookie"],refresh:refresh)
-                })
-                return
-            }
-            if let code = NeoStyleWorkshop.reject(action,method,headers,body,{
-                personalBrowser.proof(cookie:headers["cookie"],refresh:false) != nil
-            }) {deliver(.init(status:code));return}
-            guard let body, let command = NeoStyleWorkshop.command(action,body) else {deliver(.init(status:422));return}
-            guard let bridge=personalBrowser.bridgeKey() else {deliver(.init(status:503));return}
-            let task = Task.detached(priority:.userInitiated) {
-                defer {UnifiedGatewayInFlight.shared.clear(for:connection)}
-                deliver(await NeoStyleWorkshop.forward(action,command,bridge,self.personalAdapterPort))
-            }
-            UnifiedGatewayInFlight.shared.install(task,for:connection)
-            return
-        }
-        if personalHost && DigitalHumanSite.owns(path) {
-            guard personalPolicy != nil, let route = DigitalHumanSite.route(path) else {
-                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: DigitalHumanSite.security)
-                return
-            }
-            if route == .page {
-                let page = DigitalHumanSite.page(method: method, path: path, headers: headers) { refresh in
-                    personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
-                }
-                sendHTTP(connection: connection, status: page.status, body: page.body,
-                         contentType: page.contentType, extraHeaders: page.headers)
-                return
-            }
-            if let failure = DigitalHumanSite.rejection(route, method: method, headers: headers, body: body, authenticated: {
-                personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-            }) {
-                sendHTTP(connection: connection, status: failure.status, body: failure.body,
-                         contentType: failure.contentType, extraHeaders: failure.headers)
-                return
-            }
-            let requestBody = body
-            let range = rangeHeader
-            let task = Task { @MainActor in
-                defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
-                switch route {
-                case .status:
-                    let reply = DigitalHumanSite.json(DigitalHumanSite.statusObject())
-                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                  contentType: reply.contentType, extraHeaders: reply.headers)
-                case .command:
-                    let reply = await DigitalHumanSite.perform(requestBody ?? Data())
-                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                  contentType: reply.contentType, extraHeaders: reply.headers)
-                case .media(let id):
-                    guard let url = DigitalHumanLab.shared.mediaURL(id), !url.lastPathComponent.hasPrefix(".") else {
-                        self.sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: DigitalHumanSite.security)
-                        return
-                    }
-                    // Chrome will not play video/quicktime; H.264/AAC files play as MP4.
-                    let ext = url.pathExtension.lowercased()
-                    self.serveStaticFile(relativePath: url.lastPathComponent, root: url.deletingLastPathComponent(),
-                                         rangeHeader: range, headOnly: method == "HEAD", connection: connection,
-                                         mimeOverride: ext == "glb" ? "model/gltf-binary" : (ext == "mov" || ext == "m4v" ? "video/mp4" : nil))
-                case .page:
-                    break
-                }
-            }
-            UnifiedGatewayInFlight.shared.install(task, for: connection)
-            return
-        }
-        if personalHost && NeoSpriteStudioWeb.owns(path) {
-            if let styleAction = NeoSpriteStudioAppearance.action(path) {
-                if let failure = NeoSpriteStudioAppearance.rejection(styleAction, method: method, target: requestTarget,
-                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
-                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-                    }) {
-                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
-                    return
-                }
-                let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
-                guard let body, let operation = try? NeoSpriteStudioAppearance.operation(styleAction, body: body) else {
-                    sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
-                    return
-                }
-                guard let appearance = spriteAppearance else {
-                    sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
-                    return
-                }
-                let bridge = personalBrowser.bridgeKey()
-                let task = Task.detached(priority: .userInitiated) {
-                    defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
-                    let reply = await NeoSpriteStudioAppearance.request(operation, store: appearance, bridge: bridge,
-                        adapterPort: self.personalAdapterPort, gnmRoot: self.studioGNMRoot)
-                    self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                  contentType: reply.contentType, extraHeaders: reply.headers)
-                }
-                UnifiedGatewayInFlight.shared.install(task, for: connection)
-                return
-            }
-
-            if let action = NeoSpriteStudioGNM.action(path) {
-                if let failure = NeoSpriteStudioGNM.rejection(action, method: method, target: requestTarget,
-                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
-                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-                    }) {
-                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
-                    return
-                }
-                let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
-                guard let body, let fields = try? NeoSpriteStudioGNM.fields(action, body: body) else {
-                    sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
-                    return
-                }
-                guard let bridge = personalBrowser.bridgeKey() else {
-                    sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
-                    return
-                }
-                let task = Task.detached(priority: .userInitiated) {
-                    defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
-                    do {
-                        let reply = try await NeoSpriteStudioGNM.request(
-                            action, fields: fields, bridge: bridge, port: self.personalAdapterPort, root: self.studioGNMRoot
-                        )
-                        self.sendHTTP(connection: connection, status: reply.status, body: reply.body,
-                                      contentType: reply.contentType, extraHeaders: reply.headers)
-                    } catch {
-                        self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
-                    }
-                }
-                UnifiedGatewayInFlight.shared.install(task, for: connection)
-                return
-            }
-            if let operation = NeoSpriteStudioConcepts.action(path) {
-                if let failure = NeoSpriteStudioConcepts.rejection(operation, method: method, target: requestTarget,
-                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
-                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-                    }) {
-                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
-                    return
-                }
-                let secure = NeoSpriteStudioWeb.Reply(status: 200).headers
-                guard let body, let command = try? NeoSpriteStudioConcepts.command(
-                    operation, body: body, requestKey: headers["x-neo-studio-request"],
-                    contentType: headers["content-type"]
-                ) else {
-                    sendHTTP(connection: connection, status: 422, body: nil, extraHeaders: secure)
-                    return
-                }
-                guard let bridge = personalBrowser.bridgeKey() else {
-                    sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
-                    return
-                }
-                let task = Task.detached(priority: .userInitiated) {
-                    defer { UnifiedGatewayInFlight.shared.clear(for: connection) }
-                    do {
-                        let response = try await NeoSpriteStudioConcepts.request(
-                            operation, command: command, bridge: bridge, port: self.personalAdapterPort
-                        )
-                        self.sendHTTP(connection: connection, status: response.status, body: response.body,
-                                      contentType: "application/json; charset=utf-8", extraHeaders: secure)
-                    } catch {
-                        self.sendHTTP(connection: connection, status: 503, body: nil, extraHeaders: secure)
-                    }
-                }
-                UnifiedGatewayInFlight.shared.install(task, for: connection)
-                return
-            }
-            if NeoSpriteStudioWeb.processesStill(path) {
-                if let failure = NeoSpriteStudioWeb.stillRejection(method: method, target: requestTarget,
-                    headers: headers, body: body, enabled: personalPolicy != nil, authenticate: {
-                        personalBrowser.proof(cookie: headers["cookie"], refresh: false) != nil
-                    }) {
-                    sendHTTP(connection: connection, status: failure.status, body: nil, extraHeaders: failure.headers)
-                } else if let body {
-                    let task = Task.detached(priority: .userInitiated) {
-                        let result = path == NeoSpriteStudioWeb.faceFit
-                            ? await NeoSpriteStudioWeb.fitFace(body)
-                            : NeoSpriteStudioWeb.removeBackground(body)
-                        self.sendHTTP(connection: connection, status: result.status, body: result.body,
-                                      contentType: result.contentType, extraHeaders: result.headers)
-                        UnifiedGatewayInFlight.shared.clear(for: connection)
-                    }
-                    UnifiedGatewayInFlight.shared.install(task, for: connection)
-                }
-                return
-            }
-            let page = NeoSpriteStudioWeb.reply(method: method, path: path, headers: headers,
-                                                enabled: personalPolicy != nil, releaseRoot: studioReleaseRoot) { refresh in
-                personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
-            }
-            sendHTTP(connection: connection, status: page.status, body: page.body,
-                     contentType: page.contentType, extraHeaders: page.headers)
+        // An app that moved into the Harness still opens from its former address.
+        if personalHost, method == "GET", NeoPersonalBrowser.navigation(headers),
+           let app = NeoMiniApp.moved(from: path, home: NeoYPaths.layout.home) {
+            sendHTTP(connection: connection, status: 302, body: nil,
+                     extraHeaders: NeoMiniAppHost.security.merging(["Location": app.entry]) { _, new in new })
             return
         }
         if personalHost && (path == "/personal/login" || path == "/dots" || path.hasPrefix("/dots/api/")) {

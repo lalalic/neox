@@ -165,4 +165,64 @@ final class NeoMiniAppHostTests: XCTestCase {
         XCTAssertEqual(NeoMiniAppHost.maxBytes("/apps/demo-app/guest/_host/enter"), 4_096)
         XCTAssertEqual(NeoMiniAppHost.maxBytes("/apps/demo-app/"), 0); XCTAssertNil(NeoMiniAppHost.maxBytes("/digital-human/"))
     }
+
+    /// Rewrites an app's manifest as a Harness update would.
+    private func manifest(_ id: String, _ extra: String) throws {
+        try Data(#"{"schema":1,"id":"\#(id)","title":"t","detail":"d","mark":"D","color":"mint","server":"server/main.mjs",\#(extra)}"#.utf8)
+            .write(to: home.appendingPathComponent("versions/mini-apps/\(id)/\(digest)/mini-app.json"))
+    }
+
+    func testPermissionsAreClosedUntilTheManifestListsThem() async throws {
+        var r = await call("/apps/solo-app/", nav, owner: true)
+        XCTAssertTrue(r.2["Permissions-Policy"]!.contains("camera=()")); XCTAssertFalse(r.2["Content-Security-Policy"]!.contains("wasm"))
+        try manifest("solo-app", #""allows":["camera","wasm"]"#)
+        r = await call("/apps/solo-app/", nav, owner: true)
+        XCTAssertTrue(r.2["Permissions-Policy"]!.contains("camera=(self)")); XCTAssertTrue(r.2["Content-Security-Policy"]!.contains("'wasm-unsafe-eval'"))
+    }
+
+    func testFilesOutsideTheAppFolderNeedAPermission() throws {
+        let file = home.appendingPathComponent("自拍 1.mov"); try Data("v".utf8).write(to: file)
+        let encoded = file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+        XCTAssertNil(NeoMiniAppHost.file(try XCTUnwrap(NeoMiniApp.load("solo-app", home: home)), encoded))
+        try manifest("solo-app", #""allows":["files"]"#)
+        let app = try XCTUnwrap(NeoMiniApp.load("solo-app", home: home))
+        XCTAssertEqual(NeoMiniAppHost.file(app, encoded)?.path, "自拍 1.mov")
+        XCTAssertEqual(NeoMiniAppHost.file(app, "media/a.mp4")?.root, app.files)
+        XCTAssertNil(NeoMiniAppHost.file(app, home.path + "/.hidden"))
+        XCTAssertEqual(NeoMiniAppHost.mime("a.MOV"), "video/mp4"); XCTAssertEqual(NeoMiniAppHost.mime("a.glb"), "model/gltf-binary")
+    }
+
+    func testAFormerAddressLeadsToTheInstalledApp() throws {
+        try manifest("solo-app", #""was":"/old-place/""#)
+        XCTAssertEqual(NeoMiniApp.moved(from: "/old-place", home: home)?.entry, "/apps/solo-app/")
+        XCTAssertEqual(NeoMiniApp.moved(from: "/old-place/", home: home)?.entry, "/apps/solo-app/")
+        for path in ["/", "/old-place/app.mjs", "/other/", "/apps/old-place/"] { XCTAssertNil(NeoMiniApp.moved(from: path, home: home), path) }
+    }
+
+    func testNativeAbilitiesNeedTheAppsTokenAndManifest() async throws {
+        try connect(9, id: "solo-app")
+        func ask(_ path: String, _ token: String? = "run-token") async -> Int {
+            await NeoMiniAppNative.respond("/_neo/native/" + path, token: token, body: Data("{}".utf8), home: home).status
+        }
+        var status = await ask("solo-app/desktop-sprite/none"); XCTAssertEqual(status, 403)
+        try manifest("solo-app", #""native":["desktop-sprite"]"#)
+        for token in [nil, "", "other"] { status = await ask("solo-app/desktop-sprite/none", token); XCTAssertEqual(status, 401) }
+        status = await ask("demo-app/desktop-sprite/none"); XCTAssertEqual(status, 401)
+        status = await ask("solo-app/paired-node/invoke"); XCTAssertEqual(status, 403)
+        status = await ask("solo-app/desktop-sprite/none"); XCTAssertEqual(status, 422)
+    }
+
+    @MainActor
+    func testDesktopSpriteTakesOnlyTheNamedModelFile() async throws {
+        let files = home.appendingPathComponent("files"), sha = String(repeating: "b", count: 64)
+        try FileManager.default.createDirectory(at: files.appendingPathComponent("models"), withIntermediateDirectories: true)
+        try Data("not a model".utf8).write(to: files.appendingPathComponent("models/\(sha).glb"))
+        let store = NeoSpriteAppearanceStore(root: home.appendingPathComponent("sprite"))
+        for file in ["models/\(sha).glb", "../models/\(sha).glb", "/etc/hosts"] {
+            let body: [String: Any] = ["expectedRevision": 0, "requestId": UUID().uuidString, "commitment": "c", "sha256": sha, "file": file, "vertices": 1, "triangles": 1]
+            let r = await NeoMiniAppNative.desktopSprite("apply", try JSONSerialization.data(withJSONObject: body), files: files, store: store)
+            XCTAssertEqual(r.status, 422, file)
+        }
+        XCTAssertEqual(store.snapshot().revision, 0)
+    }
 }

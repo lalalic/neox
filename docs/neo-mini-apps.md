@@ -9,16 +9,17 @@ No generation, job, or other app action starts from loading the launcher.
 
 The cards are collected on each request from the apps' own `mini-app.json`:
 apps installed with `neo app install`, and folders in the active Harness whose
-manifest points to an existing page (`opens`). Neo.app lists no app itself, so
-adding, renaming or reordering one needs no Neo.app change or restart.
-`NeoMiniApp.swift` reads the manifests and `NeoMiniAppHost.swift` serves the
-installed apps under `/apps/<id>/`: sign-in, guest links, request checks, pages
-and forwarding to the app's loopback service. The app folder and service
-contract is owned by the Harness Skill reference
-`neo-project/references/neo-mini-app.md`; do not restate it here. Do not invent an external link,
-add another auth system or expose arbitrary files. The page is static,
-responsive, and uses hashed inline CSS with no network or script permission.
+manifest points to another service's page (`opens`: Neos and the dashboard).
+Neo.app holds no app: no page, rule or list. Its part is
 
-Acceptance: the isolated Style Workshop fixture now opens the personal
-domain, signs in, verifies the cards at 390px, checks the MCP discovery
-response separately, and opens the real FrameAtlas card without another login.
+- `NeoMiniApp.swift`: reads the manifests, guest links;
+- `NeoMiniAppHost.swift`: `/apps/<id>/`: sign-in, request checks, pages, files and
+  forwarding to the app's loopback service; permissions come from `allows`;
+- `NeoMiniAppNative.swift`: what only this Mac app can do (`recording-plan`,
+  `desktop-sprite`, `paired-node`), for an app that lists it in `native`.
+
+A page request to an address in an app's `was` is redirected to the app. The app
+folder and service contract is owned by the Harness Skill reference
+`neo-project/references/neo-mini-app.md`; do not restate it here. Do not add an
+auth system or put app code into Neo.app. The home page is static, responsive,
+and uses hashed inline CSS with no network or script permission.

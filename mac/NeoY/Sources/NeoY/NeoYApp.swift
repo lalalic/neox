@@ -137,9 +137,9 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showSpriteFromMenu() { spriteController.setEnabled(true) }
     @objc private func showMiniAppsFromMenu() { RecordingPlanDesignMode.open(NeoMiniAppsPage.pageURL, sessionKey: "NeoMiniAppsSession") }
     @objc private func showRecordingPlansFromMenu() { showTourWindow() }
-    @objc private func showStyleWorkshopFromMenu() { RecordingPlanDesignMode.open(NeoStyleWorkshop.pageURL, sessionKey:"NeoStyleWorkshopSession") }
+    @objc private func showStyleWorkshopFromMenu() { RecordingPlanDesignMode.open(NeoMiniApp.page("style-workshop"), sessionKey: "NeoStyleWorkshopSession") }
     @objc private func showDigitalHumanFromMenu() {
-        RecordingPlanDesignMode.open(DigitalHumanSite.pageURL, sessionKey: DigitalHumanSite.sessionKey)
+        RecordingPlanDesignMode.open(NeoMiniApp.page("digital-human"), sessionKey: "NeoDigitalHumanWebHelmSession")
     }
 
     private func startSpriteListening() {
