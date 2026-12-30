@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import math
+from neo_dh_media import checked_pair, MediaError
 import os
 from pathlib import Path
 import re
@@ -86,6 +87,41 @@ def verify(path):
         return False
 
 
+def prepared_upload(directory):
+    """Use the one shared normalized pair; no second lossy transcode."""
+    try:
+        video, audio, _ = checked_pair(directory)
+        return video, audio
+    except (MediaError, OSError, ValueError):
+        raise RunError("Missing or invalid canonical input receipt; no generation submitted") from None
+
+
+def upload_media(path, label):
+    # DashScope's temporary upload endpoint is independent of model billing.
+    # Do not cross the paid submit boundary until both uploads are acknowledged.
+    # Retries create no generation tasks. No provider URL is logged.
+    size = path.stat().st_size
+    timeout = max(90, min(600, math.ceil(size / 10000) + 30))
+    for attempt in range(2):
+        print(f"Uploading {label}: {size} bytes, timeout {timeout}s (conservative 10 KB/s budget) ({attempt + 1}/2)", flush=True)
+        started = time.monotonic()
+        code, data = invoke(["file", "upload", "--file", str(path),
+                             "--model", "videoretalk", "--timeout", str(timeout)], timeout + 20)
+        url = data.get("url")
+        if (code == 0 and data.get("model") == "videoretalk"
+                and isinstance(url, str) and len(url) <= 2048
+                and re.fullmatch(r"oss://[A-Za-z0-9._/-]+", url)):
+            elapsed = max(.01, time.monotonic() - started)
+            print(f"{label} upload confirmed in {elapsed:.1f}s ({size / elapsed / 1000:.1f} KB/s); no generation submitted yet", flush=True)
+            return url
+        if data.get("safe_error") in {"Arrearage", "InvalidApiKey", "DataInspectionFailed"}:
+            raise RunError(f"{label} upload rejected ({data['safe_error']}); no generation submitted")
+        if attempt == 0:
+            time.sleep(2)
+    raise RunError(f"{label} upload failed before paid submission; no generation submitted")
+
+
+
 def process(directory, output, resume_only=False, poll_interval=15, wait_seconds=1800):
     receipt_file = directory / RECEIPT
     lockfile = directory / ".videoretalk.lock"
@@ -110,18 +146,18 @@ def process(directory, output, resume_only=False, poll_interval=15, wait_seconds
                 raise RunError("No saved provider task ID; refusing to create a new paid run")
             if output.exists() or output.is_symlink():
                 raise RunError("Refusing to overwrite an existing result")
-            for name in ("video.mp4", "voice.wav"):
-                p = directory / name
-                if not p.is_file() or p.is_symlink() or p.stat().st_size <= 0:
-                    raise RunError("Missing prepared source media")
+            video, audio = prepared_upload(directory)
+            # Free temporary asset upload is separate from non-idempotent creation.
+            video_url = upload_media(video, "Video")
+            audio_url = upload_media(audio, "Audio")
             # Persist before the paid request. A lost receipt or interrupted
             # submission is ambiguous, so this run must never submit again.
             receipt = {"state": "submitting", "created_at": time.time()}
             save(receipt_file, receipt)
             code, accepted = invoke(
-                ["video", "retalk", "--video", str(directory / "video.mp4"),
-                 "--audio", str(directory / "voice.wav"), "--video-extension", "true",
-                 "--async", "--timeout", "900"], 930)
+                ["video", "retalk", "--video", video_url,
+                 "--audio", audio_url, "--video-extension", "true",
+                 "--async", "--timeout", "90"], 105)
             task_id = accepted.get("task_id")
             if not isinstance(task_id, str) or not TASK.fullmatch(task_id):
                 detail = accepted.get("safe_error")

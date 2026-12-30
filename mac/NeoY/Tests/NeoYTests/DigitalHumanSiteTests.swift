@@ -143,11 +143,12 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertNil(lab.mediaURL("r/nothing"))
         XCTAssertNil(lab.mediaURL("s/\(v.id)/extra"))
 
-        // Stub files have no duration, so a paid estimate is 0 and needs no confirmation.
+        // Invalid input has no valid quote; an actual start rejects it even with a confirmed amount.
         XCTAssertEqual(lab.estimate(method: method("paid"), video: v.id, voice: a.id), 0)
         XCTAssertEqual(method("paid").estimate(voiceS: 5, videoS: nil), 0.05, accuracy: 0.0001)
-        do { _ = try lab.start(method: "external-none", video: v.id, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("unknown method") } catch {}
-        do { _ = try lab.start(method: "free", video: nil, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("missing video") } catch {}
+        do { _ = try await lab.start(method: "paid", video: v.id, voice: a.id, prompt: nil, confirmUSD: 2); XCTFail("invalid paid input submitted") } catch {}
+        do { _ = try await lab.start(method: "external-none", video: v.id, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("unknown method") } catch {}
+        do { _ = try await lab.start(method: "free", video: nil, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("missing video") } catch {}
     }
 
     func testModelSourceIsPrivateAndNotAVideoInput() async throws {
@@ -174,7 +175,7 @@ final class DigitalHumanSiteTests: XCTestCase {
         let asset = try await lab.addSource(path: f.path, kind: "model", label: "GNM head")
         XCTAssertEqual(asset.kind, "model"); XCTAssertNil(asset.durationS)
         XCTAssertEqual(lab.mediaURL("s/\(asset.id)")?.path, f.resolvingSymlinksInPath().path)
-        XCTAssertThrowsError(try lab.start(method: "free", video: asset.id, voice: nil, prompt: nil, confirmUSD: nil))
+        do { _ = try await lab.start(method: "free", video: asset.id, voice: nil, prompt: nil, confirmUSD: nil); XCTFail("model accepted as video") } catch {}
         let headers = ["sec-fetch-site":"same-origin", "sec-fetch-dest":"empty"]
         XCTAssertNil(DigitalHumanSite.rejection(.media("s/\(asset.id)"), method: "GET", headers: headers, body: nil) { true })
         XCTAssertEqual(DigitalHumanSite.rejection(.media("s/\(asset.id)"), method: "GET", headers: headers, body: nil) { false }?.status, 401)
@@ -187,7 +188,13 @@ final class DigitalHumanSiteTests: XCTestCase {
         let (lab, root) = try tempLab(methods: [method("paid")])
         defer { try? FileManager.default.removeItem(at: root) }
         let a = root.appendingPathComponent("a.mp4"), b = root.appendingPathComponent("b.mp4")
-        for f in [a, b] { try Data("x".utf8).write(to: f) }
+        let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let ffmpeg else { throw XCTSkip("requires local ffmpeg") }
+        for f in [a, b] {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: ffmpeg)
+            p.arguments = ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=25", "-t", "1", "-c:v", "libx264", f.path]
+            try p.run(); p.waitUntilExit(); XCTAssertEqual(p.terminationStatus, 0)
+        }
         let cheap = try await lab.importResult(path: a.path, method: "paid", label: nil, video: nil, voice: nil, costUSD: 0.1, wallS: 60, notes: nil)
         let dear = try await lab.importResult(path: b.path, method: nil, label: "HeyGen", video: nil, voice: nil, costUSD: 2, wallS: nil, notes: "n")
         XCTAssertEqual(dear.methodName, "HeyGen"); XCTAssertEqual(dear.method, "external"); XCTAssertEqual(cheap.methodName, "paid")
@@ -197,8 +204,7 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertThrowsError(try lab.rate(dear.id, ratings: ["overall": 6], notes: nil))
         XCTAssertEqual(lab.run(cheap.id)?.ratings.mean, 4)
         XCTAssertEqual(lab.summary()["best_quality"] as? String, dear.id)
-        // No duration on these stub files, so no cost per minute and no best value.
-        XCTAssertNil(lab.summary()["best_value"])
+        XCTAssertEqual(lab.summary()["best_value"] as? String, cheap.id)
         // The page clears a score by sending JSON null.
         let clear = Data("{\"command\":\"rate_run\",\"args\":{\"run_id\":\"\(dear.id)\",\"overall\":null}}".utf8)
         let reply = await DigitalHumanSite.perform(clear, lab: lab)

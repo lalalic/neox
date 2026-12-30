@@ -3,11 +3,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Resources/Scripts"))
 SPEC = importlib.util.spec_from_file_location("retalk", ROOT / "Resources/Scripts/neo-dh-videoretalk.py")
 retalk = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(retalk)
@@ -23,11 +25,12 @@ class VideoRetalkTests(unittest.TestCase):
         self.calls = []
 
     def sources(self):
-        for name in ("video.mp4", "voice.wav"):
+        for name in ("video.mp4", "voice.mp3"):
             (self.d / name).write_bytes(b"fixture")
 
     def process(self, **kw):
-        return retalk.process(self.d, self.out, poll_interval=0, wait_seconds=1, **kw)
+        with patch.object(retalk, "prepared_upload", return_value=(self.d / "video.mp4", self.d / "voice.mp3")):
+            return retalk.process(self.d, self.out, poll_interval=0, wait_seconds=1, **kw)
 
     def test_submit_once_poll_retry_download_retry(self):
         self.sources()
@@ -36,7 +39,11 @@ class VideoRetalkTests(unittest.TestCase):
         def api(args, timeout):
             nonlocal polls, downloads
             self.calls.append(args)
+            if args[0] == "file":
+                return 0, {"url":"oss://fixture/" + Path(args[args.index("--file")+1]).name,"model":"videoretalk"}
             if args[1] == "retalk":
+                self.assertEqual(args[args.index("--video")+1], "oss://fixture/video.mp4")
+                self.assertEqual(args[args.index("--audio")+1], "oss://fixture/voice.mp3")
                 self.assertEqual(retalk.read(self.d / retalk.RECEIPT)["state"], "submitting")
                 self.assertIn("--async", args)
                 return 0, {"task_id": TASK}
@@ -58,13 +65,34 @@ class VideoRetalkTests(unittest.TestCase):
 
     def test_unknown_submit_refuses_retry_in_same_run(self):
         self.sources()
-        with patch.object(retalk, "invoke", return_value=(124, {})) as api:
+        with patch.object(retalk, "upload_media", side_effect=["oss://fixture/video","oss://fixture/audio"]), patch.object(retalk, "invoke", return_value=(124, {})) as api:
             with self.assertRaisesRegex(retalk.RunError, "no task ID"):
                 self.process()
             with self.assertRaisesRegex(retalk.RunError, "No resumable task ID"):
                 self.process()
         self.assertEqual(api.call_count, 1)
         self.assertEqual(retalk.read(self.d / retalk.RECEIPT)["state"], "uncertain")
+
+    def test_upload_retry_does_not_cross_paid_boundary(self):
+        self.sources()
+        with patch.object(retalk.time, "sleep"), patch.object(retalk, "invoke", side_effect=[
+            (124, {}), (0, {"url":"oss://fixture/video", "model":"videoretalk"}),
+            (124, {}), (124, {}),
+        ]) as api:
+            with self.assertRaisesRegex(retalk.RunError, "Audio upload failed before paid submission"):
+                self.process()
+        self.assertEqual([c.args[0][0] for c in api.call_args_list], ["file"]*4)
+        self.assertFalse((self.d / retalk.RECEIPT).exists())
+        self.assertFalse(self.out.exists())
+
+    def test_invalid_upload_receipt_is_not_a_paid_submission(self):
+        self.sources()
+        with patch.object(retalk.time, "sleep"), patch.object(retalk, "invoke",
+                return_value=(0, {"url":"https://untrusted.invalid/file", "model":"videoretalk"})) as api:
+            with self.assertRaisesRegex(retalk.RunError, "Video upload failed before paid submission"):
+                self.process()
+        self.assertEqual(api.call_count, 2)
+        self.assertFalse((self.d / retalk.RECEIPT).exists())
 
     def test_resume_requires_saved_exact_task_and_never_uploads(self):
         with patch.object(retalk, "invoke") as api:
@@ -98,6 +126,16 @@ class VideoRetalkTests(unittest.TestCase):
                     self.process(resume_only=True)
             self.assertEqual(api.call_count, 1)
         self.assertFalse(self.out.exists())
+
+    def test_upload_timeout_scales_to_transfer_size(self):
+        media = self.d / "voice.mp3"
+        with media.open("wb") as f:
+            f.truncate(2_490_000)
+        with patch.object(retalk, "invoke", return_value=(0, {"model":"videoretalk","url":"oss://fixture/voice.mp3"})) as cli:
+            self.assertEqual(retalk.upload_media(media,"Audio"),"oss://fixture/voice.mp3")
+            args, timeout = cli.call_args.args
+            self.assertEqual(args[args.index("--timeout")+1],"279")
+            self.assertEqual(timeout,299)
 
     def test_provider_failure_message_without_secrets(self):
         p = subprocess.CompletedProcess(["bl"], 5, "", "Request timed out https://signed.example/private")
@@ -137,8 +175,12 @@ import json, os, shutil, sys
 args=sys.argv[1:]
 with open(os.environ['FIXTURE_CALLS'],'a') as f:
  f.write(args[1]+'\n')
-if args[1]=='retalk':
+if args[0]=='file':
+ print(json.dumps({'url':'oss://fixture/'+os.path.basename(args[args.index('--file')+1]), 'model':'videoretalk'}))
+elif args[1]=='retalk':
  assert '--async' in args and '--timeout' in args
+ assert args[args.index('--video')+1]=='oss://fixture/video.mp4'
+ assert args[args.index('--audio')+1]=='oss://fixture/voice.mp3'
  print(json.dumps({'task_id':os.environ['FIXTURE_TASK']}))
 elif args[1]=='task':
  assert args[args.index('--task-id')+1]==os.environ['FIXTURE_TASK']
@@ -162,12 +204,17 @@ else: sys.exit(99)
                         str(fixture), str(speech), str(out), str(run), str(prompt), "0.5"],
                        env=env, check=True, timeout=30)
         self.assertTrue(retalk.verify(out))
+        from neo_dh_media import checked_pair
+        visual, narration, normalized = checked_pair(run)
+        self.assertEqual(visual.name, "video.mp4")
+        self.assertEqual(narration.name, "voice.mp3")
+        self.assertEqual(normalized["video"]["frames"], 5)
         self.assertEqual(retalk.read(run / retalk.RECEIPT)["task_id"], TASK)
         out.unlink() # Synthetic fixture only.
         subprocess.run(["python3", str(ROOT / "Resources/Scripts/neo-dh-videoretalk.py"),
                         str(run), str(out), "--resume-only"], env=env, check=True, timeout=30)
         self.assertTrue(retalk.verify(out))
-        self.assertEqual(log.read_text().splitlines(), ["retalk", "task", "download", "task", "download"])
+        self.assertEqual(log.read_text().splitlines(), ["upload", "upload", "retalk", "task", "download", "task", "download"])
 
 
 if __name__ == "__main__":

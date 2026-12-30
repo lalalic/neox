@@ -10,11 +10,19 @@ import { parseGLB, viewer } from './model-viewer.mjs';
 const API = '/digital-human/api/';
 const HEADERS = { 'x-neo-digital-human': 'v1' };
 const FAMILY = { lip_sync: '只改嘴型', regenerate: '重画画面', external: '外部服务', avatar_3d: '3D 重建与驱动' };
-const STATUS = { running: ['进行中', ''], done: ['做好了', 'ok'], failed: ['失败', 'bad'], cancelled: ['已停止', ''] };
+const STATUS = { running: ['进行中', ''], done: ['做好了', 'ok'], failed: ['失败', 'bad'], cancelled: ['已停止本机等待', ''], stopping: ['正在停止…', ''], interrupted: ['远端状态待核实', 'bad'] };
 const DIMS = [['lip_sync', '口型'], ['realism', '自然度'], ['identity', '像不像你'], ['background', '背景'], ['overall', '总体']];
 const DEFAULT_PROMPT = 'video1 里的人对着手机镜头自然地聊天，说话用 Audio 1 的声音，人物、穿着和背景都和 video1 一样，表情放松，头部有自然的小动作。';
 
 let state = null;
+let submitting = false;
+let pendingStart = null;
+const pendingStartKey = 'neo.digital-human.pending.v1';
+try { pendingStart = JSON.parse(sessionStorage.getItem(pendingStartKey)); } catch {}
+function retainStart(value) {
+  pendingStart = value;
+  try { value ? sessionStorage.setItem(pendingStartKey, JSON.stringify(value)) : sessionStorage.removeItem(pendingStartKey); } catch {}
+}
 const picked = new Set(); // runs ticked for the side-by-side view
 const $ = id => document.getElementById(id);
 
@@ -48,7 +56,11 @@ async function command(name, args = {}) {
     headers: { ...HEADERS, 'content-type': 'application/json' }, body: JSON.stringify({ command: name, args }),
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error(body.error || `${name} failed (${r.status})`);
+  if (!r.ok) {
+    const error = Error(body.error || `${name} failed (${r.status})`);
+    error.httpStatus = r.status;
+    throw error;
+  }
   if (body.status) apply(body.status);
   return body;
 }
@@ -59,12 +71,19 @@ const runOf = id => state?.runs?.find(r => r.id === id) || null;
 
 function estimate(method, videoID, voiceID) {
   if (!method) return null;
-  const voice = sourceOf(voiceID)?.duration_s ?? 0, video = sourceOf(videoID)?.duration_s ?? 0;
-  let cost = method.free ? 0 : method.usd_per_output_second * voice;
+  const v = sourceOf(videoID), a = sourceOf(voiceID);
+  const voice = a?.duration_s, video = v?.kind === 'image' ? 5 : v?.duration_s;
+  if (!Number.isFinite(voice) || voice <= 0 || !Number.isFinite(video) || video <= 0) return null;
+  let cost = method.free ? 0 : method.usd_per_output_second * (method.id === 'happywan-r2v' ? Math.max(2, Math.ceil(voice)) : voice);
   if (!method.free && method.usd_per_input_video_second) cost += method.usd_per_input_video_second * Math.min(video, method.input_video_billed_max_s ?? video);
   const wall = method.est_wall_fixed_s !== undefined || method.est_wall_s_per_output_s !== undefined
     ? (method.est_wall_fixed_s ?? 0) + (method.est_wall_s_per_output_s ?? 0) * voice : null;
-  return { cost_usd: Math.round(cost * 1000) / 1000, wall_s: wall, voice_s: voice, over_limit: method.max_voice_s ? voice > method.max_voice_s + 0.5 : false };
+  const costUSD = Math.round(cost * 1000) / 1000;
+  // This is a suggested user-visible limit, not hidden authorization.
+  const budgetUSD = method.provider === 'hf' ? Math.ceil(Math.max(.5, costUSD * 3) * 100) / 100 : costUSD;
+  const sourceOver = method.provider.startsWith('worknode') && video > 60;
+  const voiceOver = (method.max_voice_s && voice > method.max_voice_s) || voice > 120;
+  return { cost_usd: costUSD, budget_usd: budgetUSD, wall_s: wall, voice_s: voice, over_limit: sourceOver || voiceOver, source_over_limit: sourceOver, voice_over_limit: voiceOver };
 }
 
 // MARK: rendering
@@ -72,6 +91,7 @@ function estimate(method, videoID, voiceID) {
 function apply(next) {
   const first = !state;
   state = next;
+  if (pendingStart && next.runs?.some(r => r.request_id === pendingStart.request_id)) retainStart(null);
   renderSummary();
   renderForm(first);
   renderMethods();
@@ -85,6 +105,7 @@ function renderSummary() {
   const best = runOf(s.best_quality), value = runOf(s.best_value);
   if (best) parts.push(`效果最好：${best.method_name}（${best.score?.toFixed(1)} 分）`);
   if (value && value.id !== best?.id) parts.push(`最划算：${value.method_name}（每分钟 ${usd(value.usd_per_minute)}）`);
+  if (state.storage_error) parts.push(state.storage_error);
   if (state.running) parts.push(`${state.running} 次在跑`);
   $('summary').textContent = parts.join(' · ');
 }
@@ -114,14 +135,25 @@ function updateEstimate() {
   const m = methodOf($('pick-method').value);
   $('prompt-box').hidden = !m?.needs?.includes('prompt');
   const e = estimate(m, $('pick-video').value, $('pick-voice').value);
-  if (!m || !e || !m.runnable) { $('estimate').textContent = m?.note || ''; $('start').disabled = true; return; }
+  if (state.storage_error) {
+    $('estimate').textContent=state.storage_error; $('start').disabled=true; return;
+  }
+  if (pendingStart) {
+    $('estimate').textContent = '上次提交尚未确认，请重试同一份提交；不会再次生成已接收的任务。';
+    $('start').textContent = '确认上次提交';
+    $('start').disabled = submitting;
+    return;
+  }
+  if (!m || !e || !m.runnable) { $('estimate').textContent = '请选有效视频和声音（已识别时长）。'; $('start').disabled = true; return; }
   const bits = [`估计花费 ${usd(e.cost_usd)}`];
+  if (m.provider === 'hf') bits.push(`本次需确认最高预算 ${usd(e.budget_usd)}`);
   if (e.wall_s) bits.push(`约 ${mins(e.wall_s)}`);
   bits.push(m.runs_on);
-  if (e.over_limit) bits.push(`声音超过一次 ${m.max_voice_s} 秒的上限`);
+  if (e.voice_over_limit) bits.push(`声音超过一次 ${Math.min(m.max_voice_s ?? 120,120)} 秒的上限`);
+  if (e.source_over_limit) bits.push('Worknode 原参考视频须不超过 60 秒');
   if (m.note) bits.push(m.note);
   $('estimate').textContent = bits.join(' · ');
-  $('start').disabled = e.over_limit || !$('pick-video').value || !$('pick-voice').value;
+  $('start').disabled = submitting || e.over_limit || !$('pick-video').value || !$('pick-voice').value;
   $('start').textContent = e.cost_usd > 0 ? `开跑（约 ${usd(e.cost_usd)}）` : '开跑';
 }
 
@@ -131,7 +163,7 @@ function renderMethods() {
   const rows = state.methods.map(m => {
     const e = estimate(m, videoID, voiceID);
     const price = m.free ? '免费' : `每分钟约 $${(m.usd_per_output_second * 60).toFixed(2)}${m.runnable ? '' : '（参考价）'}`;
-    const thisRun = m.runnable && e ? `${usd(e.cost_usd)}${e.wall_s ? ` · 约 ${mins(e.wall_s)}` : ''}${e.over_limit ? ' · 声音超长' : ''}` : '—';
+    const thisRun = m.runnable && e ? `${usd(e.cost_usd)}${e.wall_s ? ` · 约 ${mins(e.wall_s)}` : ''}${e.over_limit ? ' · 素材超出限制' : ''}` : '—';
     return h('tr', { class: m.id === current ? 'picked' : '' },
       h('td', { class: 'name', text: m.name }),
       h('td', {}, h('span', { class: `badge ${m.family}`, text: FAMILY[m.family] || m.family })),
@@ -207,12 +239,17 @@ function stars(run) {
 function runCard(run) {
   const [label, tone] = STATUS[run.status] || [run.status, ''];
   const best = state.summary?.best_quality === run.id, value = state.summary?.best_value === run.id;
+  const norm = run.normalized_input;
+  const bytes = n => n >= 1e6 ? `${(n/1e6).toFixed(2)} MB` : `${Math.round(n/1000)} KB`;
   const facts = [
-    ['用时', run.status === 'running' ? `已跑 ${mins(run.elapsed_s)}` : mins(run.wall_s)],
+    ['用时', ['running', 'stopping'].includes(run.status) ? `已跑 ${mins(run.elapsed_s)}` : mins(run.wall_s)],
     run.gpu_s ? ['GPU', mins(run.gpu_s)] : null,
     ['花费', `${usd(run.cost_usd)}${run.cost_note ? `（${run.cost_note}）` : ''}`],
+    run.estimated_usd != null ? ['预计费用', usd(run.estimated_usd)] : null,
+    run.budget_usd != null ? ['确认预算', usd(run.budget_usd)] : null,
     run.usd_per_minute !== undefined ? ['每分钟', usd(run.usd_per_minute)] : null,
     run.output_duration_s ? ['时长', secs(run.output_duration_s)] : null,
+    norm ? ['标准化', `${norm.width}×${norm.height} · 25fps · H.264 ${bytes(norm.original_video_bytes)} → ${bytes(norm.video_bytes)} · MP3 ${bytes(norm.original_voice_bytes)} → ${bytes(norm.voice_bytes)}`] : null,
     ['素材', [sourceOf(run.video)?.label, sourceOf(run.voice)?.label].filter(Boolean).join(' + ') || '—'],
   ].filter(Boolean);
   const notes = h('input', { class: 'field', placeholder: '备注：哪里好、哪里假', value: run.notes || '' });
@@ -228,17 +265,17 @@ function runCard(run) {
         h('span', { class: `badge ${tone}`, text: label }))),
     run.media_url ? h('video', { controls: true, preload: 'metadata', playsinline: true, src: run.media_url }) : null,
     run.error ? h('div', { class: 'error', text: run.error }) : null,
-    h('dl', { class: 'facts' }, facts.map(([k, v]) => h('div', { class: k === '素材' ? 'wide' : '' }, h('dt', { text: k }), h('dd', { text: v })))),
+    h('dl', { class: 'facts' }, facts.map(([k, v]) => h('div', { class: ['素材','标准化'].includes(k) ? 'wide' : '' }, h('dt', { text: k }), h('dd', { text: v })))),
     run.status === 'done' ? stars(run) : null,
     run.status === 'done' ? notes : null,
     h('div', { class: 'actions' },
       run.status === 'running' ? h('button', { class: 'danger', onclick: () => {
-        if (run.method !== 'videoretalk-bailian' || confirm('停止本机等待？已提交的百炼任务可能继续执行和计费，之后可以尝试恢复取回。')) act(() => api.cancel_run({ run_id: run.id }));
+        if (confirm('停止本机等待？已提交的远端任务可能继续执行或计费；停止后请核对提供方状态。')) act(() => api.cancel_run({ run_id: run.id }));
       }, text: run.method === 'videoretalk-bailian' ? '停止等待' : '停止' }) : null,
       run.can_resume ? h('button', { onclick: () => act(() => api.resume_run({ run_id: run.id })), text: '恢复取回（不重新生成）' }) : null,
       run.imported ? null : h('button', { onclick: () => showLog(run.id), text: '日志' }),
       h('button', { onclick: () => act(() => command('reveal', { run_id: run.id })), text: '在 Finder 显示' }),
-      run.status !== 'running' ? h('button', { class: 'danger', onclick: () => { if (confirm(`删掉「${run.method_name}」这次运行？它的运行文件夹会移到废纸篓，导入的文件不动。`)) act(() => api.delete_run({ run_id: run.id })); }, text: '删除' }) : null));
+      !['running', 'stopping'].includes(run.status) ? h('button', { class: 'danger', onclick: () => { if (confirm(`删掉「${run.method_name}」这次运行？它的运行文件夹会移到废纸篓，导入的文件不动；删除回执不代表远端停止或退款。`)) act(() => api.delete_run({ run_id: run.id })); }, text: '删除' }) : null));
 }
 
 function renderRuns(force) {
@@ -299,9 +336,9 @@ async function act(fn) { try { return await fn(); } catch (e) { toast(e.message)
 
 const need = (args, key) => { if (args?.[key] === undefined || args[key] === null || args[key] === '') throw Error(`${key} is required`); return args[key]; };
 const brief = r => r && ({ id: r.id, method: r.method, method_name: r.method_name, status: r.status, video: r.video, voice: r.voice,
-  wall_s: r.wall_s ?? null, gpu_s: r.gpu_s ?? null, cost_usd: r.cost_usd ?? null, cost_note: r.cost_note ?? null, usd_per_minute: r.usd_per_minute ?? null,
+  wall_s: r.wall_s ?? null, gpu_s: r.gpu_s ?? null, estimated_usd: r.estimated_usd ?? null, budget_usd: r.budget_usd ?? null, cost_usd: r.cost_usd ?? null, cost_note: r.cost_note ?? null, usd_per_minute: r.usd_per_minute ?? null,
   output_duration_s: r.output_duration_s ?? null, output_path: r.output_path, ratings: r.ratings, score: r.score ?? null, notes: r.notes ?? null, error: r.error ?? null,
-  elapsed_s: r.elapsed_s ?? null, imported: r.imported });
+  elapsed_s: r.elapsed_s ?? null, imported: r.imported, normalized_input: r.normalized_input ?? null });
 
 const api = Object.freeze({
   get_state: async () => ({
@@ -317,8 +354,8 @@ const api = Object.freeze({
   start_run: async args => {
     const m = methodOf(need(args, 'method')); if (!m) throw Error('Unknown method');
     const e = estimate(m, need(args, 'video'), need(args, 'voice'));
-    const b = await command('start_run', { method: m.id, video: args.video, voice: args.voice, prompt: args.prompt ?? (m.needs.includes('prompt') ? DEFAULT_PROMPT : ''), confirm_cost_usd: args.confirm_cost_usd ?? 0 });
-    return { ...brief(runOf(b.run)), estimate: e };
+    const b = await command('start_run', { method: m.id, video: args.video, voice: args.voice, prompt: args.prompt ?? (m.needs.includes('prompt') ? DEFAULT_PROMPT : ''), confirm_cost_usd: args.confirm_cost_usd ?? 0, request_id: args.request_id ?? crypto.randomUUID() });
+    return { ...brief(b.status?.runs?.find(r => r.id === b.run)), id: b.run, estimate: e };
   },
   cancel_run: async args => { await command('cancel_run', { run_id: need(args, 'run_id') }); return brief(runOf(args.run_id)); },
   resume_run: async args => { await command('resume_run', { run_id: need(args, 'run_id') }); return brief(runOf(args.run_id)); },
@@ -367,12 +404,30 @@ $('import').addEventListener('click', () => act(async () => {
   toast('导入好了，可以打分');
 }));
 $('start').addEventListener('click', () => act(async () => {
-  const m = methodOf($('pick-method').value); const e = estimate(m, $('pick-video').value, $('pick-voice').value);
-  if (e.cost_usd > 0 && !confirm(`用「${m.name}」跑一次，估计花 ${usd(e.cost_usd)}，在 ${m.runs_on} 上跑。素材会传到那里。开始吗？`)) return;
-  if (m.id === 'infinitetalk-kaggle' && !confirm('自拍和声音会传成你 Kaggle 里的私有数据集。开始吗？')) return;
-  await api.start_run({ method: m.id, video: $('pick-video').value, voice: $('pick-voice').value, prompt: $('prompt').value, confirm_cost_usd: e.cost_usd });
-  showTab('results');
-  toast('开始了，结果会出现在结果里');
+  if (submitting) return;
+  const m = methodOf($('pick-method').value);
+  let args = pendingStart;
+  if (!args) {
+    const e = estimate(m, $('pick-video').value, $('pick-voice').value);
+    if (!e || e.over_limit) throw Error('素材时长无效或超出方案范围。');
+    const spend = e.cost_usd > 0;
+    const detail = spend ? `估计花 ${usd(e.cost_usd)}。${m.provider === 'hf' ? `最高预算 ${usd(e.budget_usd)}（含排队和清理余量）。` : '实际服务账单可能受价格及计量规则影响。'}` : '';
+    if (!confirm(`用「${m.name}」跑一次？${detail} 素材会传至 ${m.runs_on}。`)) return;
+    args = { request_id: crypto.randomUUID(), method: m.id, video: $('pick-video').value, voice: $('pick-voice').value, prompt: $('prompt').value, confirm_cost_usd: e.budget_usd };
+    retainStart(args);
+  }
+  submitting = true; updateEstimate();
+  try {
+    await command('start_run', args);
+    retainStart(null);
+    showTab('results');
+    toast('已接收，结果会出现在结果里');
+  } catch (e) {
+    // Definitive validation refusals do not admit a run. A lost HTTP
+    // response is ambiguous, so keep the exact ID and original arguments.
+    if (e.httpStatus >= 400 && e.httpStatus < 500 && e.httpStatus !== 408) retainStart(null);
+    throw e;
+  } finally { submitting = false; updateEstimate(); }
 }));
 
 // MARK: WebMCP
@@ -389,9 +444,9 @@ const TOOLS = [
   ['list_methods', 'List the talking-head methods with family (lip_sync keeps the original frames, regenerate redraws the picture, external is imported), where they run, price, limits, pros and cons, and the estimate for a video and voice (defaults to the ones picked in the page).', obj({ video: str('Source id of the video'), voice: str('Source id of the voice') }), read],
   ['add_source', 'Add a video, voice, image or GLB model file on this Mac to the playground by its full path.', obj({ path: str('Full path on this Mac'), kind: { type: 'string', enum: ['video', 'voice', 'image', 'model'] }, label: str('Short name'), note: str('Note') }, ['path']), act_],
   ['remove_source', 'Take a source off the playground (the file stays).', obj({ source_id: str('Source id') }, ['source_id']), act_],
-  ['start_run', 'Start a runnable method on a video and voice. It uploads the footage to that method\'s service; a paid method spends money: pass confirm_cost_usd at least the estimate from list_methods, after the owner agreed to that amount. Kaggle runs one at a time and puts the footage in a private Kaggle dataset.', obj({ method: str('Method id'), video: str('Source id of the video'), voice: str('Source id of the voice'), prompt: str('Scene description for regenerate methods (video1 is the video, Audio 1 the voice)'), confirm_cost_usd: num('USD the owner agreed to spend') }, ['method', 'video', 'voice']), big],
-  ['cancel_run', 'Stop a running run.', obj({ run_id: str('Run id') }, ['run_id']), act_],
-  ['resume_run', 'Query and download the exact saved VideoRetalk task on a failed or locally stopped run; never submit or upload again.', obj({ run_id: str('Run id') }, ['run_id']), act_],
+  ['start_run', 'Start a runnable method on a video and voice. It uploads the footage to that method\'s service; a paid method spends money: pass confirm_cost_usd at least the budget_usd from list_methods (especially HF), after the owner agreed to that exact ceiling. Use the same request_id UUID for retries after lost responses. Kaggle runs one at a time and puts the footage in a private Kaggle dataset.', obj({ method: str('Method id'), video: str('Source id of the video'), voice: str('Source id of the voice'), prompt: str('Scene description for regenerate methods (video1 is the video, Audio 1 the voice)'), confirm_cost_usd: num('USD budget the owner explicitly confirmed'), request_id: str('Stable UUID for this submission; reuse on retry') }, ['method', 'video', 'voice']), big],
+  ['cancel_run', 'Request stop of local processing; provider cancellation and billing are not guaranteed.', obj({ run_id: str('Run id') }, ['run_id']), act_],
+  ['resume_run', 'Query and download an exact resumable VideoRetalk or Worknode task; never submit or upload again.', obj({ run_id: str('Run id') }, ['run_id']), act_],
   ['import_result', 'Import a finished video made elsewhere (HeyGen, Kling, Seedance, Muse, …) by its full path on this Mac, so it can be rated beside the others.', obj({ path: str('Full path'), method: str('Method id it came from'), label: str('Name'), video: str('Source id of the video used'), voice: str('Source id of the voice used'), cost_usd: num('What it cost'), wall_s: num('How long it took in seconds'), notes: str('Notes') }, ['path']), act_],
   ['rate_run', 'Rate a finished run 1-5 (null clears) on lip_sync, realism, identity, background, overall, and set notes.', obj({ run_id: str('Run id'), lip_sync: score('口型'), realism: score('自然度'), identity: score('像不像本人'), background: score('背景'), overall: score('总体'), notes: str('Notes') }, ['run_id']), act_],
   ['delete_run', 'Delete a run from the playground; its run folder goes to the Trash (an imported file stays).', obj({ run_id: str('Run id') }, ['run_id']), big],

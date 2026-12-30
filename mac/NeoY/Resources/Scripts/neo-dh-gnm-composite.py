@@ -125,12 +125,27 @@ def maya_lips(head, identity, neutral, lip_ids, num, cues_path, core_path, outpu
     log("MAYA_RIG_READY",len(cues),len(targets),"frames",num)
     return result
 
-def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None,neutral_head=None):
+def generate(video,voice,output,weights,report,maya_cues=None,maya_core=None,neutral_head=None,normalized=False):
     output.parent.mkdir(parents=True,exist_ok=True)
     begin=time.monotonic()
     # Decode source at 25fps with frame geometry preserved.
     tmp=output.parent/'source-25.mp4';wav=output.parent/'speech-16k.wav'
-    cmd('ffmpeg','-nostdin','-loglevel','error','-y','-i',video,'-vf',"fps=25,scale='if(gt(iw,ih),min(iw,1280),min(iw,720))':'if(gt(iw,ih),min(ih,720),min(ih,1280))':force_original_aspect_ratio=decrease:force_divisible_by=2",'-an','-c:v','libx264','-preset','fast','-crf','16',tmp)
+    if normalized:
+        # Master already checked the whole timeline and both artifacts' hashes.
+        # This assertion guards callers misusing the explicit normalized flag.
+        meta=json.loads(subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','file,pipe',
+                            '-show_streams','-of','json',str(video)],timeout=45))
+        v=next((x for x in meta['streams'] if x.get('codec_type')=='video'),{})
+        w,h=v.get('width',0),v.get('height',0)
+        if (v.get('codec_name')!='h264' or v.get('pix_fmt')!='yuv420p' or v.get('avg_frame_rate')!='25/1'
+                or not (0 < min(w,h) <= 720 and max(w,h) <= 1280) or w%2 or h%2
+                or any(x.get('codec_type')=='audio' for x in meta['streams'])):
+            raise ValueError('Invalid normalized video; will not silently re-encode')
+        tmp=video
+        log('NORMALIZED_VIDEO_REUSED',w,h)
+    else:
+        # Standalone legacy engine path accepts raw user media.
+        cmd('ffmpeg','-nostdin','-loglevel','error','-y','-i',video,'-vf',"fps=25,scale='if(gt(iw,ih),min(iw,1280),min(iw,720))':'if(gt(iw,ih),min(ih,720),min(ih,1280))':force_original_aspect_ratio=decrease:force_divisible_by=2",'-an','-c:v','libx264','-preset','fast','-crf','16',tmp)
     cmd('ffmpeg','-nostdin','-loglevel','error','-y','-i',voice,'-vn','-ar','16000','-ac','1','-c:a','pcm_s16le',wav)
     with wave.open(str(wav),'rb') as f:
         signal=np.frombuffer(f.readframes(f.getnframes()),np.int16).astype(np.float32)/32768.
@@ -276,4 +291,5 @@ if __name__=='__main__':
     p.add_argument('--video',type=Path,required=True);p.add_argument('--voice',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True);p.add_argument('--weights',type=Path,required=True);p.add_argument('--report',type=Path,required=True)
     p.add_argument("--maya-cues",type=Path);p.add_argument("--maya-core",type=Path);p.add_argument("--neutral-head",type=Path)
-    a=p.parse_args();generate(a.video,a.voice,a.output,a.weights,a.report,a.maya_cues,a.maya_core,a.neutral_head)
+    p.add_argument("--normalized",action="store_true")
+    a=p.parse_args();generate(a.video,a.voice,a.output,a.weights,a.report,a.maya_cues,a.maya_core,a.neutral_head,a.normalized)
