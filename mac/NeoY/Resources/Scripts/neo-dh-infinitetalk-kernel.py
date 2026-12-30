@@ -41,8 +41,11 @@ mode = 'clip' if secs <= 5.2 else f'streaming --max_frame_num {int(secs*25)+8}'
 mark(f'voice {secs:.1f}s mode {mode}')
 sh(f'cd {R} && {PY} generate_infinitetalk.py --ckpt_dir {WT}/Wan2.1-I2V-14B-480P --wav2vec_dir {WT}/chinese-wav2vec2-base '
    f'--infinitetalk_dir {WT}/InfiniteTalk/single/infinitetalk.safetensors --quant fp8 --quant_dir {WT}/InfiniteTalk/quant_models/infinitetalk_single_fp8.safetensors '
-   f'--input_json {TMP}/in.json --size infinitetalk-480 --sample_steps {steps} --mode {mode} --num_persistent_param_in_dit 0 --save_file {W}/infinitetalk > {W}/generate.log 2>&1', check=False)
+   f'--input_json {TMP}/in.json --size infinitetalk-480 --sample_steps {steps} --mode {mode} --num_persistent_param_in_dit 0 --save_file {W}/infinitetalk > {W}/generate.log 2>&1')
 print(open(f'{W}/generate.log').read()[-3000:])
 videos = glob.glob(f'{W}/infinitetalk*.mp4')
-mark('done' if videos else 'FAILED: no video, see generate.log')
-if not videos: sys.exit(1)
+if len(videos) != 1:
+    mark('FAILED: missing or ambiguous output video')
+    sys.exit(1)
+sh(f'{MM}/envs/it/bin/ffmpeg -v error -xerror -nostdin -i {videos[0]} -map 0:v:0 -map 0:a:0 -f null -')
+mark('verified output decode')

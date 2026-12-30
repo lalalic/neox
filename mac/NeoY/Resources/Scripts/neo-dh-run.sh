@@ -29,11 +29,9 @@ prep_video() {
 case "$method" in
   musetalk-hf)
     need neo; prep_voice; prep_video
-    started=$(date +%s)
     # The lip-sync front end prepares 24 kHz speech and forward/reverse source motion,
     # which looked better than calling the lip-sync-video service directly.
     neo compute lip-sync "$dir/video.mp4" "$voice" "$out" --allow-spend --allow-upload --budget "$budget"
-    print $(( $(date +%s) - started )) > "$dir/gpu_seconds.txt"
     ;;
   videoretalk-bailian)
     need bl; need python3; prep_voice; prep_video
@@ -42,49 +40,14 @@ case "$method" in
     exec python3 "$here/neo-dh-videoretalk.py" "$dir" "$out"
     ;;
   happywan-r2v)
-    need bl; prep_voice; prep_video
-    secs=$(printf '%.0f' "$(duration $dir/voice.wav)"); (( secs < 2 )) && secs=2; (( secs > 45 )) && secs=45
+    need bl; need python3; prep_voice; prep_video
+    secs=$(printf '%.0f' "$(duration "$dir/voice.wav")"); (( secs < 2 )) && secs=2; (( secs > 45 )) && secs=45
     ratio=16:9; portrait "$dir/video.mp4" && ratio=9:16
-    prompt=$(cat "$prompt_file")
-    bl video ref --model happywan --prompt "$prompt" --ref-video "$dir/video.mp4" --video-voice "$dir/voice.wav" \
-      --resolution 720P --ratio "$ratio" --duration "$secs" --watermark false \
-      --download "$out" --biz-from neo-digital-human
+    exec python3 "$here/neo-dh-providers.py" happywan "$dir" "$out" "$secs" "$ratio"
     ;;
   infinitetalk-kaggle)
-    need kaggle; prep_voice; prep_video
-    lock="${dir:h:h}/kaggle.lock"
-    if [[ -f "$lock" ]] && kill -0 "$(cat $lock)" 2>/dev/null; then log "another Kaggle run is going ($(cat $lock)); one at a time"; exit 3; fi
-    print $$ > "$lock"; trap 'rm -f "$lock"' EXIT
-    user=$(kaggle config view 2>/dev/null | awk '/username/ {print $3}')
-    [[ -n "$user" ]] || { log "Kaggle is not signed in: run kaggle auth login on this Mac"; exit 4; }
-    ds="$user/neo-dh-input" kernel="$user/neo-dh-infinitetalk"
-    mkdir -p kaggle/data kaggle/kernel kaggle/out
-    cp video.mp4 kaggle/data/ref_video.mp4; cp voice.wav kaggle/data/voice.wav
-    print -r -- "{\"title\": \"neo-dh-input\", \"id\": \"$ds\", \"licenses\": [{\"name\": \"other\"}]}" > kaggle/data/dataset-metadata.json
-    if kaggle datasets status "$ds" >/dev/null 2>&1; then
-      kaggle datasets version -p kaggle/data -m "run ${dir:t}"
-    else
-      kaggle datasets create -p kaggle/data   # private by default
-    fi
-    for i in {1..40}; do [[ "$(kaggle datasets status $ds 2>&1 | tail -1)" == *ready* ]] && break; sleep 15; done
-    cp "$here/neo-dh-infinitetalk-kernel.py" kaggle/kernel/run.py
-    print -r -- "{\"id\": \"$kernel\", \"title\": \"neo-dh-infinitetalk\", \"code_file\": \"run.py\", \"language\": \"python\", \"kernel_type\": \"script\", \"is_private\": true, \"enable_gpu\": true, \"enable_internet\": true, \"machine_shape\": \"NvidiaTeslaT4\", \"dataset_sources\": [\"$ds\"], \"competition_sources\": [], \"kernel_sources\": []}" > kaggle/kernel/kernel-metadata.json
-    kaggle kernels push -p kaggle/kernel --accelerator NvidiaTeslaT4
-    queued=$(date +%s); running=""
-    while true; do
-      sleep 60
-      st=$(kaggle kernels status "$kernel" 2>&1 | tail -1)
-      if [[ "$st" == *RUNNING* && -z "$running" ]]; then running=$(date +%s); log "GPU started after $(( running - queued ))s in the queue"; fi
-      [[ "$st" == *COMPLETE* || "$st" == *ERROR* || "$st" == *CANCEL* ]] && break
-      (( $(date +%s) - queued > 50400 )) && { log "gave up after 14 h"; exit 5; }
-    done
-    log "$st"
-    kaggle kernels output "$kernel" -p kaggle/out >/dev/null
-    [[ -f kaggle/out/timing.txt ]] && { tail -3 kaggle/out/timing.txt; awk 'END {print int($1)}' kaggle/out/timing.txt > gpu_seconds.txt; }
-    [[ -f kaggle/out/generate.log ]] && tail -5 kaggle/out/generate.log
-    result=$(ls -t kaggle/out/*.mp4 2>/dev/null | head -1 || true)
-    [[ -n "$result" ]] || { log "no video came back"; exit 6; }
-    mv "$result" "$out"
+    need kaggle; need python3; prep_voice; prep_video
+    exec python3 "$here/neo-dh-providers.py" kaggle "$dir" "$out"
     ;;
   *) log "unknown method $method"; exit 2 ;;
 esac

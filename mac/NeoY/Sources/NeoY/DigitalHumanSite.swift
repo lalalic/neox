@@ -142,18 +142,19 @@ enum DigitalHumanSite {
                             "identity": any(r.ratings.identity), "background": any(r.ratings.background),
                             "overall": any(r.ratings.overall)] as [String: Any],
             ]
-            for (k, v) in [("video", r.video), ("voice", r.voice), ("prompt", r.prompt), ("cost_note", r.costNote),
+            for (k, v) in [("request_id", r.requestId), ("video", r.video), ("voice", r.voice), ("prompt", r.prompt), ("cost_note", r.costNote),
                            ("notes", r.notes), ("error", r.error)] { if let v { o[k] = v } }
-            for (k, v) in [("wall_s", r.wallS), ("gpu_s", r.gpuS), ("cost_usd", r.costUsd), ("output_duration_s", r.outputDurationS),
+            for (k, v) in [("wall_s", r.wallS), ("gpu_s", r.gpuS), ("cost_usd", r.costUsd), ("estimated_usd", r.estimatedUsd), ("budget_usd", r.budgetUsd), ("output_duration_s", r.outputDurationS),
                            ("usd_per_minute", r.usdPerMinute), ("score", r.ratings.mean)] { if let v { o[k] = v } }
-            if r.status == "running", let start = r.startedAt { o["elapsed_s"] = Int(Date().timeIntervalSince(start)) }
-            if lab.canResumeVideoRetalk(r) { o["can_resume"] = true }
+            if ["running", "stopping"].contains(r.status), let start = r.startedAt { o["elapsed_s"] = Int(Date().timeIntervalSince(start)) }
+            if lab.canResume(r) { o["can_resume"] = true }
             if r.status == "done" { o["media_url"] = mediaPrefix + "r/" + r.id }
             return o
         }
         return ["page_url": pageURL.absoluteString, "folder": lab.directory.path, "methods": methods,
                 "sources": sources, "runs": runs, "summary": lab.summary(),
-                "running": lab.lab.runs.filter { $0.status == "running" }.count]
+                "running": lab.lab.runs.filter { ["running", "stopping"].contains($0.status) }.count,
+                "storage_error": lab.storageError.map { $0 as Any } ?? NSNull()]
     }
 
     // MARK: commands from the page
@@ -180,14 +181,14 @@ enum DigitalHumanSite {
                 try lab.removeSource(id)
             case "start_run":
                 guard let method = string("method") else { return fail("method is required") }
-                extra["run"] = try lab.start(method: method, video: string("video"), voice: string("voice"),
-                                             prompt: string("prompt"), confirmUSD: number("confirm_cost_usd")).id
+                extra["run"] = try await lab.start(method: method, video: string("video"), voice: string("voice"),
+                                             prompt: string("prompt"), confirmUSD: number("confirm_cost_usd"), requestID: string("request_id")).id
             case "cancel_run":
                 guard let id = string("run_id") else { return fail("run_id is required") }
                 try lab.cancel(id)
             case "resume_run":
                 guard let id = string("run_id") else { return fail("run_id is required") }
-                try lab.resumeVideoRetalk(id)
+                try lab.resume(id)
             case "import_result":
                 guard let path = string("path") else { return fail("path is required") }
                 extra["run"] = try await lab.importResult(path: path, method: string("method"), label: string("label"),

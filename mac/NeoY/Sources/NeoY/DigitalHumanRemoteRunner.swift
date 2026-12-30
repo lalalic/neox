@@ -5,7 +5,11 @@ import Foundation
 /// Private, paired-node execution. Only selected media and the bundled engine
 /// are sent to the configured Worknode; no public upload or remote API charge.
 actor DigitalHumanRemoteRunner {
-    private let node = NeoYNodeService()
+    private let execute: @Sendable (String) async throws -> String
+    init(execute: (@Sendable (String) async throws -> String)? = nil) {
+        if let execute { self.execute = execute }
+        else { self.execute = { command in try await NeoYNodeService().execute(command) } }
+    }
     private let chunkSize = 196_608
     private let limit = 128 * 1024 * 1024
 
@@ -17,7 +21,7 @@ actor DigitalHumanRemoteRunner {
     }
 
     private func invoke(_ command: String) async throws -> Data {
-        let result = try await node.execute("invoke work " + command)
+        let result = try await execute("invoke work " + command)
         return Data(try JSONDecoder().decode(Envelope.self, from: Data(result.utf8)).result.utf8)
     }
 
@@ -86,7 +90,11 @@ actor DigitalHumanRemoteRunner {
             throw DigitalHumanError.message("Worknode output checksum mismatch")
         }
         try file.close()
-        try FileManager.default.moveItem(at: partial, to: output)
+        if FileManager.default.fileExists(atPath: output.path) {
+            _ = try FileManager.default.replaceItemAt(output, withItemAt: partial)
+        } else {
+            try FileManager.default.moveItem(at: partial, to: output)
+        }
         complete = true
     }
 
@@ -130,77 +138,101 @@ actor DigitalHumanRemoteRunner {
         return cues
     }
 
-    func run(id: String, video: URL, voice: URL, output: URL, engine: URL, supervisor: URL, maya: Bool = false, ownerEngine: String? = nil) async throws -> String {
-        guard id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else {
-            throw DigitalHumanError.message("Invalid run id")
+    private func basePath() async throws -> String {
+        let home = try await shell("printf '%s' \"$HOME\"").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard home.hasPrefix("/"), !home.contains("\n") else { throw DigitalHumanError.message("Worknode home invalid") }
+        return home + "/.neo/data/app/digital-human"
+    }
+
+    private nonisolated func valid(_ id: String) -> Bool {
+        id.range(of: "^r-[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$", options: .regularExpression) != nil
+    }
+
+    /// Reattach to the exact private remote run; never upload or launch.
+    func resume(id: String, output: URL) async throws -> String {
+        guard valid(id) else { throw DigitalHumanError.message("Invalid run id") }
+        let base = try await basePath()
+        return try await observe(remote: base + "/gnm-runs/" + id, output: output)
+    }
+
+    private func observe(remote: String, output: URL) async throws -> String {
+        do { return try await waitForResult(remote: remote, output: output) }
+        catch {
+            if Task.isCancelled {
+                _ = try? await Task.detached { try await self.shell("touch \(self.quote(remote + "/cancel"))") }.value
+            }
+            throw error
         }
+    }
+
+    private func waitForResult(remote: String, output: URL) async throws -> String {
+        let deadline = Date().addingTimeInterval(1_020)
+        var errors = 0
+        while Date() < deadline {
+            do {
+                try Task.checkCancellation()
+                let state = try await shell("test -d \(quote(remote)) || exit 1; if test -f \(quote(remote + "/status")); then cat \(quote(remote + "/status")); else printf pending; fi")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if state == "0" {
+                    try await download(from: remote + "/result.mp4", to: output)
+                    return (try? await shell("cat \(quote(remote + "/result.json"))")) ?? "Worknode result checksum verified"
+                }
+                if state != "pending" {
+                    let log = (try? await shell("tail -n 6 \(quote(remote + "/run.log"))")) ?? "exit " + state
+                    throw DigitalHumanRemoteTerminal(message: "Worknode task failed: " + String(log.suffix(700)))
+                }
+                errors = 0
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            } catch let error as DigitalHumanRemoteTerminal {
+                throw error
+            } catch {
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                errors += 1
+                // Keep the receipt/result intact on a network outage. A later
+                // explicit resume can query the same task after reconnect.
+                if errors >= 8 { throw DigitalHumanError.message("Worknode 连接或下载中断；可恢复取回原任务，不会重新运行。") }
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        throw DigitalHumanError.message("Worknode 暂未返回结束回执；可恢复查询原任务。")
+    }
+
+    func run(id: String, video: URL, voice: URL, output: URL, engine: URL, supervisor: URL, maya: Bool = false, ownerEngine: String? = nil) async throws -> String {
+        guard valid(id) else { throw DigitalHumanError.message("Invalid run id") }
         if let engine = ownerEngine, engine.range(of: "^personal-[a-z0-9-]{1,48}$", options: .regularExpression) == nil {
             throw DigitalHumanError.message("Invalid owner-local runner id")
         }
         let cues = maya ? try await makeMayaCues(voice: voice, directory: output.deletingLastPathComponent()) : nil
-        let home = try await shell("printf '%s' \"$HOME\"").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard home.hasPrefix("/"), !home.contains("\n") else { throw DigitalHumanError.message("Worknode home invalid") }
-        let base = home + "/.neo/data/app/digital-human"
+        let base = try await basePath()
         let runtime = base + "/gnm-runtime-v1"
         let remote = base + "/gnm-runs/" + id
         if let ownerEngine {
             _ = try await shell("test -f \(quote(runtime + "/owner-engines/" + ownerEngine + "/run.py"))")
         }
         _ = try await shell("umask 077; test -f \(quote(runtime + "/ready")) && mkdir -p \(quote(base + "/gnm-runs")) && mkdir \(quote(remote))")
-        var started = false
-        do {
-            _ = try await upload(video, to: remote + "/video." + video.pathExtension.lowercased())
-            _ = try await upload(voice, to: remote + "/voice." + voice.pathExtension.lowercased())
-            _ = try await upload(engine, to: remote + "/engine.py")
-            _ = try await upload(supervisor, to: remote + "/job.py")
-            if let cues { _ = try await upload(cues, to: remote + "/cues.json") }
-            try Task.checkCancellation()
-            let videoName = "video." + video.pathExtension.lowercased(), voiceName = "voice." + voice.pathExtension.lowercased()
-            let mode = ownerEngine.map { " personal " + quote($0) } ?? (maya ? " maya" : "")
-            let launch = "set -e; cd \(quote(remote)); umask 077; nohup \(quote(runtime + "/venv/bin/python")) job.py \(quote(runtime)) \(quote(videoName)) \(quote(voiceName))\(mode) > supervisor.log 2>&1 </dev/null &"
-            started = true
-            // The receipt may be lost even after launch. Never retry a launch.
-            _ = try await shell(launch)
-            let deadline = Date().addingTimeInterval(1_000)
-            while Date() < deadline {
-                try Task.checkCancellation()
-                let state = try await shell("if test -f \(quote(remote + "/status")); then cat \(quote(remote + "/status")); else printf pending; fi")
-                if state.trimmingCharacters(in: .whitespacesAndNewlines) == "0" {
-                    try await download(from: remote + "/result.mp4", to: output)
-                    let media = AVURLAsset(url: output)
-                    let length: Double
-                    let audio: [AVAssetTrack], videoTracks: [AVAssetTrack]
-                    if #available(macOS 12.0, *) {
-                        length = (try await media.load(.duration)).seconds
-                        audio = try await media.loadTracks(withMediaType: .audio)
-                        videoTracks = try await media.loadTracks(withMediaType: .video)
-                    } else {
-                        length = media.duration.seconds
-                        audio = media.tracks(withMediaType: .audio)
-                        videoTracks = media.tracks(withMediaType: .video)
-                    }
-                    let expected: Double
-                    let reference = AVURLAsset(url: voice)
-                    if #available(macOS 12.0, *) { expected = (try await reference.load(.duration)).seconds }
-                    else { expected = reference.duration.seconds }
-                    guard length.isFinite, expected.isFinite, abs(length-expected) <= 0.12, !audio.isEmpty, !videoTracks.isEmpty else {
-                        throw DigitalHumanError.message("Worknode 未返回带声音的完整视频")
-                    }
-                    return try await shell("cat \(quote(remote + "/result.json"))")
-                }
-                if state.trimmingCharacters(in: .whitespacesAndNewlines) != "pending" {
-                    let log = try await shell("tail -n 6 \(quote(remote + "/run.log"))")
-                    throw DigitalHumanError.message("GNM Worknode failed: " + String(log.suffix(700)))
-                }
-                try await Task.sleep(nanoseconds: 2_000_000_000)
-            }
-            throw DigitalHumanError.message("GNM Worknode运行超时")
-        } catch {
-            // A private cancellation file belongs exclusively to this run.
-            if started {
-                _ = try? await Task.detached { try await self.shell("touch \(self.quote(remote + "/cancel"))") }.value
-            }
-            throw error
-        }
+        _ = try await upload(video, to: remote + "/video." + video.pathExtension.lowercased())
+        _ = try await upload(voice, to: remote + "/voice." + voice.pathExtension.lowercased())
+        _ = try await upload(engine, to: remote + "/engine.py")
+        _ = try await upload(supervisor, to: remote + "/job.py")
+        if let cues { _ = try await upload(cues, to: remote + "/cues.json") }
+        try Task.checkCancellation()
+        let videoName = "video." + video.pathExtension.lowercased(), voiceName = "voice." + voice.pathExtension.lowercased()
+        let mode = ownerEngine.map { " personal " + quote($0) } ?? (maya ? " maya" : "")
+        let launch = "set -e; cd \(quote(remote)); umask 077; nohup \(quote(runtime + "/venv/bin/python")) job.py \(quote(runtime)) \(quote(videoName)) \(quote(voiceName))\(mode) > supervisor.log 2>&1 </dev/null &"
+        let receipt = output.deletingLastPathComponent().appendingPathComponent("worknode-attempt")
+        try Data(id.utf8).write(to: receipt, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: receipt.path)
+        try Task.checkCancellation()
+        // The response may be lost even after launch. Always check only
+        // this exact remote ID; never retry the shell launch.
+        _ = try? await shell(launch)
+        return try await observe(remote: remote, output: output)
     }
+}
+
+struct DigitalHumanRemoteTerminal: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
