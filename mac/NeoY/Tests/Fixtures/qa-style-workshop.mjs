@@ -248,10 +248,33 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(base + "/style-workshop/");
+  // The domain root is a browser-only launcher; machine GET / remains MCP discovery.
+  await page.goto(base + "/");
+  assert(page.url().includes("/personal/login"));
+  assert.equal(await page.locator("input[name=return]").inputValue(), "/apps/");
   await page.locator("input[name=code]").fill(code);
   await page.locator("input[name=code]").evaluate((e) => e.form.requestSubmit());
+  await page.getByRole("heading", { name: "Neo 小程序" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/apps/");
+  const cards = await page.locator("a.app").evaluateAll((els) => els.map(x=>x.getAttribute("href")));
+  assert.deepEqual(cards, ["/style-workshop/","/digital-human/","/sprite-studio/","/sprite-studio/live/","/recording-plan/","/dots","/dashboard/"]);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Static launcher has no connect-src; prove machine discovery from the
+  // isolated native gateway without weakening that policy.
+  const root = await new Promise((resolve,reject) => {
+    http.get({host:"127.0.0.1",port:p,path:"/",headers:{host,"cf-ray":"fixture"}}, res => {
+      let data = ""; res.on("data", b => data += b);
+      res.on("end", () => resolve({status:res.statusCode,data:JSON.parse(data)}));
+    }).on("error",reject);
+  });
+  assert.equal(root.status, 200);
+  assert.equal(root.data.mcp_endpoint, "/mcp");
+  assert.equal(await gate("/apps/","GET",{}), 403);
+  assert(await page.evaluate(async()=>{try{await fetch("/");return false}catch{return true}}));
+  assert.equal(await page.locator("a.app").first().evaluate(el=>getComputedStyle(el).display),"grid");
+  await page.locator('a.app[href="/style-workshop/"]').click();
   await page.locator(".card").first().waitFor();
+  console.log("PASS domain home signed in, seven app cards, responsive CSS, existing MCP discovery, no extra login");
   assert.equal(await page.locator("#tabs button").count(), 6);
   let titles = new Set(),
     seenThumbnails = new Set();
