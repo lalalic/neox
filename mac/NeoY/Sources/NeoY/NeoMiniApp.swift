@@ -10,7 +10,7 @@ struct NeoMiniApp {
     private struct Install: Decodable { let id: String; let active: String }
     private struct Manifest: Decodable {
         let schema: Int; let id, title, detail, mark, color: String
-        let guest: Bool?; let server: String?
+        let guest: Bool?; let server: String?; let order: Int?; let opens: String?
     }
     struct Run: Decodable { let port: UInt16; let token: String; let digest: String }
     private struct Guest: Codable { let keyHash: String }
@@ -34,15 +34,42 @@ struct NeoMiniApp {
         guard let raw = try? Data(contentsOf: data.appendingPathComponent("install.json")),
               let install = try? decoder.decode(Install.self, from: raw), install.id == id, isHex(install.active) else { return nil }
         let package = home.appendingPathComponent("versions/mini-apps/\(id)/\(install.active)", isDirectory: true)
-        guard let text = try? Data(contentsOf: package.appendingPathComponent("mini-app.json")),
-              let m = try? decoder.decode(Manifest.self, from: text), m.schema == 1, m.id == id else { return nil }
+        guard let m = manifest(package, id: id) else { return nil }
         return NeoMiniApp(id: id, title: m.title, detail: m.detail, mark: m.mark, color: m.color,
                           allowsGuest: m.guest == true, hasServer: m.server != nil,
                           web: package.appendingPathComponent("web", isDirectory: true), data: data, digest: install.active)
     }
-    static func all(home: URL) -> [NeoMiniApp] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("data/mini-apps").path)) ?? []
-        return names.sorted().compactMap { load($0, home: home) }
+
+    // MARK: home page
+
+    struct Card { let id, title, detail, mark, color, path: String; let order: Int }
+    /// `apps/` of the active Harness, beside the `bin/neo` its launcher points to.
+    static var harnessApps: URL? {
+        NeoCLISetup.cliPath()?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("apps", isDirectory: true)
+    }
+    /// Every app the owner can open: installed ones, and Harness folders whose
+    /// manifest points to a page that already exists on this site (`opens`).
+    static func cards(home: URL, harnessApps: URL?) -> [Card] {
+        func names(_ folder: URL?) -> [String] { folder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? [] }
+        func card(_ m: Manifest, _ path: String) -> Card {
+            Card(id: m.id, title: m.title, detail: m.detail, mark: m.mark, color: m.color, path: path, order: m.order ?? 100)
+        }
+        let installed = names(home.appendingPathComponent("data/mini-apps")).compactMap { id -> Card? in
+            guard let app = load(id, home: home), let m = manifest(app.web.deletingLastPathComponent(), id: id) else { return nil }
+            return card(m, app.entry)
+        }
+        let entries = names(harnessApps).compactMap { id -> Card? in
+            guard validID(id), let folder = harnessApps?.appendingPathComponent(id), let m = manifest(folder, id: id), let path = m.opens,
+                  path.range(of: "^(/[a-z0-9-]+)+/?$", options: .regularExpression) != nil else { return nil }
+            return card(m, path)
+        }
+        let taken = Set(installed.map(\.id))
+        return (installed + entries.filter { !taken.contains($0.id) }).sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+    }
+    private static func manifest(_ folder: URL, id: String) -> Manifest? {
+        (try? Data(contentsOf: folder.appendingPathComponent("mini-app.json")))
+            .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }.flatMap { $0.schema == 1 && $0.id == id ? $0 : nil }
     }
     func run() -> Run? {
         (try? Data(contentsOf: data.appendingPathComponent("run.json")))

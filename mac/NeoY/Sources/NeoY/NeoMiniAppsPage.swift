@@ -1,7 +1,8 @@
 import Foundation
 import CryptoKit
 
-/// Owner-only launcher for the existing Neo Personal browser apps. This route
+/// Owner-only home page of the Neo mini apps. Its cards are collected on each
+/// request from the apps' own manifests; nothing is listed here. This route
 /// neither launches a job nor changes any individual app's access or URL.
 enum NeoMiniAppsPage {
     static let entry = "/apps/"
@@ -13,24 +14,6 @@ enum NeoMiniAppsPage {
         var body: Data? = nil
         var headers = security
     }
-
-    private struct App {
-        let title: String
-        let detail: String
-        let mark: String
-        let color: String
-        let path: String
-    }
-
-    private static let apps = [
-        App(title: "画风工坊", detail: "原版 Frame Atlas 图鉴 · 文字与照片创作", mark: "画", color: "peach", path: NeoStyleWorkshop.entry),
-        App(title: "数字人 Playground", detail: "生成口播、比较口型与数字人方案", mark: "人", color: "violet", path: DigitalHumanSite.entry),
-        App(title: "Sprite Studio", detail: "设计自己的 3D 角色与形象", mark: "形", color: "mint", path: NeoSpriteStudioWeb.entry),
-        App(title: "Studio Live", detail: "摄像头实时驱动角色与表情", mark: "动", color: "blue", path: NeoSpriteStudioLive.entry),
-        App(title: "录制计划", detail: "规划拍摄镜头与采集素材", mark: "录", color: "amber", path: RecordingPlanSite.entry),
-        App(title: "Neos", detail: "与个人智能体聊天、管理并行任务", mark: "N", color: "ink", path: "/dots"),
-        App(title: "任务看板", detail: "查看 Neo 工作流与任务进展", mark: "表", color: "slate", path: "/dashboard/"),
-    ]
 
     private static let css = """
     :root{color-scheme:light;--bg:#f5f6f8;--text:#172135;--muted:#596579;--line:#e1e5ec;--paper:#fff;--focus:#315ac8}
@@ -68,7 +51,8 @@ enum NeoMiniAppsPage {
     }
 
     static func page(_ path: String, method: String, headers: [String: String], enabled: Bool,
-                     home: URL = NeoYPaths.layout.home, authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
+                     home: URL = NeoYPaths.layout.home, harnessApps: URL? = NeoMiniApp.harnessApps,
+                     authenticate: (Bool) -> NeoPersonalBrowser.Proof?) -> Reply {
         guard enabled else { return Reply(status: 404) }
         guard method == "GET", NeoPersonalBrowser.navigation(headers),
               headers["service-worker"] == nil else { return Reply(status: 403) }
@@ -82,8 +66,8 @@ enum NeoMiniAppsPage {
             response.headers["Location"] = NeoPersonalBrowser.loginLocation(entry)
             return response
         }
-        let installed = NeoMiniApp.all(home: home).map { App(title: $0.title, detail: $0.detail, mark: $0.mark, color: $0.color, path: $0.entry) }
-        let cards = (installed + apps).map { app in
+        let collected = NeoMiniApp.cards(home: home, harnessApps: harnessApps)
+        let cards = collected.map { app in
             """
             <li><a class="app" href="\(NeoPersonalBrowser.escapeHTML(app.path))">
               <span class="symbol \(NeoPersonalBrowser.escapeHTML(app.color))" aria-hidden="true">\(NeoPersonalBrowser.escapeHTML(app.mark))</span>
@@ -98,7 +82,7 @@ enum NeoMiniAppsPage {
         <title>Neo 小程序</title><style>\(css)</style></head><body>
         <main><header class="brand"><span class="logo" aria-hidden="true">N</span> Neo Personal</header>
         <h1>Neo 小程序</h1><p class="intro">一个入口，打开你的个人工具与创作工作台。</p>
-        <nav aria-label="Neo 小程序"><ul class="grid">\(cards)</ul></nav>
+        <nav aria-label="Neo 小程序"><ul class="grid">\(cards)</ul></nav>\(collected.isEmpty ? "<p class=\"intro\">还没有找到小程序。请更新 Neo Harness。</p>" : "")
         <footer>Neo Personal · 使用同一个登录会话。打开小程序不会自动执行任务。</footer>
         </main></body></html>
         """

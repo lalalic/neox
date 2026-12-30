@@ -137,10 +137,30 @@ final class NeoMiniAppHostTests: XCTestCase {
         r = await call("/apps/demo-app/api/status", api(), owner: true); XCTAssertEqual(r.0, 502)
     }
 
-    func testLauncherShowsInstalledAppsAndSizesAreBounded() {
-        let page = NeoMiniAppsPage.page("/apps/", method: "GET", headers: nav, enabled: true, home: home) { _ in .init(capability: "c", dashboardCSRF: "d", cookie: "x") }
-        let html = String(decoding: page.body ?? Data(), as: UTF8.self)
-        XCTAssertTrue(html.contains(#"href="/apps/demo-app/""#)); XCTAssertTrue(html.contains("&lt;b&gt;demo-app")); XCTAssertFalse(html.contains("<b>demo"))
+    func testHomeCollectsCardsFromManifestsInOrder() throws {
+        let apps = home.appendingPathComponent("harness-apps")
+        func folder(_ name: String, _ json: String) throws {
+            let at = apps.appendingPathComponent(name); try FileManager.default.createDirectory(at: at, withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: at.appendingPathComponent("mini-app.json"))
+        }
+        func entry(_ id: String, _ order: Int, _ opens: String) -> String {
+            #"{"schema":1,"id":"\#(id)","title":"T-\#(id)","detail":"d","mark":"D","color":"ink","order":\#(order),"opens":"\#(opens)"}"#
+        }
+        try folder("late-page", entry("late-page", 300, "/late/")); try folder("first-page", entry("first-page", 1, "/dots"))
+        try folder("demo-app", entry("demo-app", 2, "/stale/")); try folder("outside", entry("outside", 3, "//evil.example/"))
+        try folder("wrong-name", entry("other", 4, "/other/")); try folder("broken", "{")
+        try folder("waiting", #"{"schema":1,"id":"waiting","title":"W","detail":"d","mark":"W","color":"ink"}"#)
+        XCTAssertEqual(NeoMiniApp.cards(home: home, harnessApps: apps).map(\.path), ["/dots", "/apps/demo-app/", "/apps/solo-app/", "/late/"])
+        func html(_ harness: URL?, _ root: URL) -> String {
+            let page = NeoMiniAppsPage.page("/apps/", method: "GET", headers: nav, enabled: true, home: root, harnessApps: harness) { _ in .init(capability: "c", dashboardCSRF: "d", cookie: "x") }
+            return String(decoding: page.body ?? Data(), as: UTF8.self)
+        }
+        let full = html(apps, home)
+        XCTAssertTrue(full.contains(#"href="/dots""#)); XCTAssertTrue(full.contains("&lt;b&gt;demo-app")); XCTAssertFalse(full.contains("<b>demo")); XCTAssertFalse(full.contains("evil"))
+        XCTAssertTrue(html(nil, home.appendingPathComponent("empty")).contains("还没有找到小程序"))
+    }
+
+    func testSizesAreBoundedBeforeABodyIsRead() {
         XCTAssertEqual(NeoMiniAppHost.maxBytes("/apps/demo-app/guest/api/upload"), NeoMiniAppHost.maxUpload)
         XCTAssertEqual(NeoMiniAppHost.maxBytes("/apps/demo-app/guest/_host/enter"), 4_096)
         XCTAssertEqual(NeoMiniAppHost.maxBytes("/apps/demo-app/"), 0); XCTAssertNil(NeoMiniAppHost.maxBytes("/digital-human/"))
