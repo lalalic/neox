@@ -577,14 +577,18 @@ actor NeoYSetupService {
             ])
         case .authCallbackList, .authCallbackAdd, .authCallbackRemove:
             do {
-                let callbacks: [String]
                 switch command {
-                case .authCallbackList: callbacks = try oauthRedirectStore.list()
-                case .authCallbackAdd(let uri): callbacks = try oauthRedirectStore.add(uri)
-                case .authCallbackRemove(let uri): callbacks = try oauthRedirectStore.remove(uri)
-                default: callbacks = []
+                case .authCallbackAdd(let uri): try oauthRedirectStore.add(uri)
+                case .authCallbackRemove(let uri): try oauthRedirectStore.remove(uri)
+                default: break
                 }
-                return Self.json(["callbacks": callbacks])
+                let rules = try oauthRedirectStore.rules()
+                let encoded = try JSONEncoder().encode(rules)
+                let response = try JSONSerialization.data(withJSONObject: [
+                    "callbacks": rules.compactMap(\.url).sorted(),
+                    "rules": try JSONSerialization.jsonObject(with: encoded)
+                ], options: [.sortedKeys, .withoutEscapingSlashes])
+                return String(decoding: response, as: UTF8.self)
             } catch {
                 return Self.json(["error": error.localizedDescription])
             }
@@ -737,9 +741,9 @@ actor NeoYSetupService {
             auth show — return the current Core token and tokenized local/public MCP URLs.
             auth rotate — revoke the current token and issue a replacement immediately.
             auth revoke — alias for auth rotate.
-            auth callback list — list configured OAuth callback URLs.
+            auth callback list — list every configured OAuth callback URL and matching rule.
             auth callback add <exact-https-url> — allow an additional remote OAuth callback, effective immediately.
-            auth callback remove <exact-https-url> — remove a configured callback; already-issued tokens remain valid until expiry/revocation.
+            auth callback remove <exact-https-url-or-rule-id> — remove a configured callback rule; already-issued tokens remain valid until expiry/revocation.
             """
         case .roadmap:
             "v2 core is implemented around typed persistence, native permission guidance, HTTP/stdio MCP federation, and pairing-aware NeoX important-event delivery. Signed installed-app permission/login E2E still requires the actual installed identity and human TCC approvals."

@@ -468,13 +468,13 @@ final class NeoYOAuthService: @unchecked Sendable {
             default: authMethod = "unsupported"
             }
             let redirects = object?["redirect_uris"] as? [String] ?? []
-            let hasGeminiRedirect = redirects.contains { $0.hasPrefix("https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-") }
+            let hasGETNavigationRedirect = redirects.contains { redirectStore.usesGETNavigation($0) }
             let result = response.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let knownErrors: Set<String> = ["invalid_redirect_uri", "invalid_client_metadata", "temporarily_unavailable"]
             let error = result?["error"] as? String
             let outcome = error.map { knownErrors.contains($0) ? $0 : "other" } ?? "none"
-            NSLog("Neo OAuth registration: status=%d method=%@ gemini=%@ error=%@ redirects=%d",
-                  response.status, authMethod, hasGeminiRedirect ? "yes" : "no", outcome, redirects.count)
+            NSLog("Neo OAuth registration: status=%d method=%@ get_navigation=%@ error=%@ redirects=%d",
+                  response.status, authMethod, hasGETNavigationRedirect ? "yes" : "no", outcome, redirects.count)
             if outcome == "invalid_redirect_uri" {
                 for redirect in redirects.prefix(8) where !allowedRedirect(redirect) {
                     NSLog("Neo OAuth rejected redirect: %@", Self.redirectDiagnosticShape(redirect))
@@ -552,7 +552,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         let safeRedirect = Self.htmlEscape(redirect)
         // A trusted callback may redirect to another configured origin (Meta Muse
         // uses agent.meta.ai then muse.ai). Keep CSP in sync with operator config.
-        let trustedOrigins = Set(([redirect] + ((try? redirectStore.list()) ?? [])).compactMap { value -> String? in
+        let trustedOrigins = Set(([redirect] + ((try? redirectStore.consentOrigins()) ?? [])).compactMap { value -> String? in
             guard let parts = URLComponents(string: value), let scheme = parts.scheme,
                   let host = parts.host else { return nil }
             let port = parts.port.map { ":\($0)" } ?? ""
@@ -568,7 +568,7 @@ final class NeoYOAuthService: @unchecked Sendable {
         """
         return NeoYOAuthHTTPResponse(status: 200, body: Data(page.utf8), contentType: "text/html; charset=utf-8", headers: [
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'\(Self.isGeminiRelay(redirect) ? "" : " " + trustedOrigins); base-uri 'none'; frame-ancestors 'none'",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'\(redirectStore.usesGETNavigation(redirect) ? "" : " " + trustedOrigins); base-uri 'none'; frame-ancestors 'none'",
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer"
         ])
@@ -578,19 +578,7 @@ final class NeoYOAuthService: @unchecked Sendable {
     /// third-party provider. The Core token is never copied to a browser node.
     /// Callers must enforce local authenticated operator access before use.
     func issueSetupAuthorization(provider: String, redirectURI: String? = nil) -> (secret: String, expiresAt: Date)? {
-        let redirect: String
-        switch provider {
-        case "chatgpt": redirect = "https://chatgpt.com/connector_platform_oauth_redirect"
-        case "claude": redirect = "https://claude.ai/api/mcp/auth_callback"
-        case "grok": redirect = "https://grok.com/connectors-oauth-exchange-code/"
-        case "gemini":
-            // Gemini's redirect is per custom MCP connector. Only its
-            // canonical Google OAuth relay family may receive a voucher.
-            guard let requested = redirectURI, Self.isGeminiRelay(requested) else { return nil }
-            redirect = requested
-        default: return nil
-        }
-        if provider != "gemini" && redirectURI != nil { return nil }
+        guard let redirect = redirectStore.setupRedirect(provider: provider, requested: redirectURI) else { return nil }
         return lock.withLock {
             let now = Date()
             setupAuthorizations = setupAuthorizations.filter { $0.value.expiresAt > now }
@@ -643,9 +631,9 @@ final class NeoYOAuthService: @unchecked Sendable {
         }
         var params = ["code": code, "iss": pending.issuer]
         if let state = pending.state { params["state"] = state }
-        if Self.isGeminiRelay(pending.redirectURI) {
-            // Google relays may navigate to another Google origin. Complete
-            // the consent POST locally, then initiate a separate GET navigation
+        if redirectStore.usesGETNavigation(pending.redirectURI) {
+            // Some relays navigate to another origin. Complete the consent
+            // POST locally, then initiate a separate GET navigation
             // without submitting form data or expanding the consent page CSP.
             let response = oauthRedirect(pending.redirectURI, params: params)
             guard let location = response.headers["Location"] else {
@@ -653,7 +641,7 @@ final class NeoYOAuthService: @unchecked Sendable {
             }
             let escaped = Self.htmlEscape(location)
             let page = """
-            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=\(escaped)"><title>Continue to Google</title></head><body><h1>Authorization approved</h1><p><a href="\(escaped)" rel="noreferrer">Continue to Google</a></p></body></html>
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=\(escaped)"><title>Continue to client</title></head><body><h1>Authorization approved</h1><p><a href="\(escaped)" rel="noreferrer">Continue to client</a></p></body></html>
             """
             return NeoYOAuthHTTPResponse(status: 200, body: Data(page.utf8), contentType: "text/html; charset=utf-8", headers: [
                 "Cache-Control": "no-store",
@@ -1219,12 +1207,9 @@ final class NeoYOAuthService: @unchecked Sendable {
     static func redirectDiagnosticShape(_ value: String) -> String {
         guard let uri = URLComponents(string: value) else { return "malformed" }
         let scheme = uri.scheme == "https" ? "https" : (uri.scheme == "http" ? "http" : "other")
-        let host = uri.host == "oauth-redirect.googleusercontent.com" ? "google" : "other"
-        let prefix = "/r/user_bound_custom-mcp-"
+        let host = uri.host == nil ? "missing" : "present"
         let path = uri.percentEncodedPath
-        let family = path.hasPrefix(prefix)
-        let suffix = family ? String(path.dropFirst(prefix.count)) : ""
-        let shape = String(suffix.utf8.prefix(128).map { byte -> Character in
+        let shape = String(path.utf8.prefix(128).map { byte -> Character in
             switch byte {
             case 48...57, 97...102: return "h"
             case 65...70: return "H"
@@ -1237,31 +1222,11 @@ final class NeoYOAuthService: @unchecked Sendable {
             default: return "?"
             }
         })
-        return "scheme=\(scheme) host=\(host) family=\(family) suffixBytes=\(suffix.utf8.count) shape=\(shape) port=\(uri.port != nil) userinfo=\(uri.user != nil || uri.password != nil) query=\(uri.query != nil) fragment=\(uri.fragment != nil)"
+        return "scheme=\(scheme) host=\(host) pathBytes=\(path.utf8.count) shape=\(shape) port=\(uri.port != nil) userinfo=\(uri.user != nil || uri.password != nil) query=\(uri.query != nil) fragment=\(uri.fragment != nil)"
     }
 
     private func allowedRedirect(_ value: String) -> Bool {
-        if (try? redirectStore.list().contains(value)) == true { return true }
-        if let url = URLComponents(string: value), url.scheme == "http", url.host == "127.0.0.1",
-           let port = url.port, (1024...65535).contains(port), url.path == "/neo/oauth/callback",
-           url.user == nil, url.password == nil, url.query == nil, url.fragment == nil { return true }
-        if value == "https://chatgpt.com/connector_platform_oauth_redirect" { return true }
-        if value == "https://claude.ai/api/mcp/auth_callback" { return true }
-        if value == "https://grok.com/connectors-oauth-exchange-code/" { return true }
-        // Google documents six relay endpoints for a connected app (r/a
-        // across production, sandbox and test). Restrict to the observed
-        // custom-MCP identifier formats and match the raw canonical URI.
-        // DCR still binds each client to its exact registered redirect URI.
-        // https://developers.google.com/connected-apps/mcp/oauth
-        if Self.isGeminiRelay(value) { return true }
-        guard let url = URL(string: value), url.scheme == "https", url.host == "chatgpt.com", url.user == nil, url.password == nil,
-              url.port == nil, url.query == nil, url.fragment == nil else { return false }
-        return url.path.range(of: #"^/connector/oauth/[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) != nil
-    }
-
-    private static func isGeminiRelay(_ value: String) -> Bool {
-        value.range(of: #"\Ahttps://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/user_bound_custom-mcp-(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z"#,
-                    options: .regularExpression) != nil
+        redirectStore.allows(value)
     }
 
     private static func validPKCE(_ value: String) -> Bool {
@@ -1310,95 +1275,5 @@ final class NeoYOAuthService: @unchecked Sendable {
 private extension NSLock {
     func withLock<T>(_ body: () throws -> T) rethrows -> T {
         lock(); defer { unlock() }; return try body()
-    }
-}
-
-
-enum NeoYOAuthRedirectError: LocalizedError {
-    case invalidURL, capacity, invalidConfiguration
-    var errorDescription: String? {
-        switch self {
-        case .invalidURL: "OAuth callback must be an exact HTTPS URL with a DNS hostname and non-root path, without query, fragment, or wildcard"
-        case .capacity: "OAuth callback limit (64) reached"
-        case .invalidConfiguration: "Invalid OAuth callback configuration; refusing to use it"
-        }
-    }
-}
-
-/// Operator-managed exact HTTPS callbacks for remote OAuth MCP clients.
-/// Kept separate from active token state so setup changes take effect immediately.
-struct NeoYOAuthRedirectStore: Sendable {
-    private struct Document: Codable {
-        var version = 1
-        var redirects: [String] = []
-    }
-
-    private static let fileLock = NSLock()
-    private let file: URL
-    init(directory: URL) {
-        file = directory.appendingPathComponent("oauth-redirects.json")
-    }
-
-    func list() throws -> [String] {
-        try Self.fileLock.withLock { try read().redirects }
-    }
-
-    @discardableResult
-    func add(_ uri: String) throws -> [String] {
-        guard Self.valid(uri) else {
-            throw NeoYOAuthRedirectError.invalidURL
-        }
-        return try Self.fileLock.withLock {
-            var doc = try read()
-            if !doc.redirects.contains(uri) {
-                guard doc.redirects.count < 64 else { throw NeoYOAuthRedirectError.capacity }
-                doc.redirects.append(uri)
-                doc.redirects.sort()
-                try write(doc)
-            }
-            return doc.redirects
-        }
-    }
-
-    @discardableResult
-    func remove(_ uri: String) throws -> [String] {
-        return try Self.fileLock.withLock {
-            var doc = try read()
-            let oldCount = doc.redirects.count
-            doc.redirects.removeAll { $0 == uri }
-            if doc.redirects.count != oldCount { try write(doc) }
-            return doc.redirects
-        }
-    }
-
-    private func read() throws -> Document {
-        guard FileManager.default.fileExists(atPath: file.path) else { return Document() }
-        let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: file))
-        guard document.version == 1, document.redirects.count <= 64,
-              Set(document.redirects).count == document.redirects.count,
-              document.redirects.allSatisfy(Self.valid) else {
-            throw NeoYOAuthRedirectError.invalidConfiguration
-        }
-        return document
-    }
-
-    private func write(_ doc: Document) throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(doc).write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    }
-
-    private static func valid(_ value: String) -> Bool {
-        guard value.count <= 2048, let uri = URLComponents(string: value), uri.string == value,
-              uri.scheme == "https", let host = uri.host, uri.port == nil,
-              uri.user == nil, uri.password == nil, uri.query == nil, uri.fragment == nil,
-              !uri.path.isEmpty, uri.path != "/", !uri.path.hasPrefix("//") else { return false }
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, labels.allSatisfy({ label in
-            label.count >= 1 && label.count <= 63 && label.first != "-" && label.last != "-" &&
-            label.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-").contains($0) }
-        }) else { return false }
-        return true
     }
 }

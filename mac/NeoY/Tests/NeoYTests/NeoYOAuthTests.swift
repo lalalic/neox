@@ -793,7 +793,8 @@ final class NeoYOAuthTests: XCTestCase {
     func testRejectedRedirectDiagnosticsDoNotDiscloseIdentifiersOrCredentials() {
         let shape = NeoYOAuthService.redirectDiagnosticShape(
             "https://sensitive-user:sensitive-pass@oauth-redirect.googleusercontent.com:443/r/user_bound_custom-mcp-1234abcd/?private-query#private-fragment")
-        XCTAssertTrue(shape.contains("host=google family=true suffixBytes=9 shape=hhhhhhhh/"))
+        XCTAssertTrue(shape.contains("host=present pathBytes="))
+        XCTAssertTrue(shape.contains("hhhhhhhh/"))
         XCTAssertTrue(shape.contains("port=true userinfo=true query=true fragment=true"))
         for secret in ["sensitive-user", "sensitive-pass", "1234abcd", "private-query", "private-fragment"] {
             XCTAssertFalse(shape.contains(secret))
@@ -848,7 +849,8 @@ final class NeoYOAuthTests: XCTestCase {
         let otherRegistration = try register(other)
         XCTAssertEqual(otherRegistration?.status, 201)
         XCTAssertNotEqual(try json(otherRegistration)["client_id"] as? String, client)
-        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), [])
+        XCTAssertFalse(try NeoYOAuthRedirectStore(directory: directory).list().contains(callback))
+        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).rules().count, 8)
         for bad in [
             callback.replacingOccurrences(of: "https:", with: "http:"),
             callback.replacingOccurrences(of: ".com/", with: ".com.evil.example/"),
@@ -1022,8 +1024,10 @@ final class NeoYOAuthTests: XCTestCase {
                 headers: headers, body: body)
         }
         XCTAssertEqual(register()?.status, 400)
-        XCTAssertEqual(try store.add(callback), [callback])
-        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), [callback])
+        let defaults = try store.list()
+        XCTAssertTrue(defaults.contains("https://claude.ai/api/mcp/auth_callback"))
+        XCTAssertEqual(try store.add(callback), (defaults + [callback]).sorted())
+        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), (defaults + [callback]).sorted())
         let created = try XCTUnwrap(register())
         XCTAssertEqual(created.status, 201)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(created.body)) as? [String: Any])
@@ -1035,10 +1039,46 @@ final class NeoYOAuthTests: XCTestCase {
             headers: headers, body: nil)
         XCTAssertEqual(authorized?.status, 200)
         XCTAssertTrue(authorized?.headers["Content-Security-Policy"]?.contains("form-action 'self' https://example.app;") == true)
-        XCTAssertEqual(try store.remove(callback), [])
+        XCTAssertEqual(try store.remove(callback), defaults)
         XCTAssertEqual(register()?.status, 400)
         XCTAssertEqual(service.handle(method: "GET", path: "/authorize", requestTarget: target,
             headers: headers, body: nil)?.status, 400)
+    }
+
+    func testCallbackMigrationAndDefaultRemovalAreDurable() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oauth-migration-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("oauth-redirects.json")
+        let custom = "https://future.example/oauth/callback"
+        let duplicate = "https://claude.ai/api/mcp/auth_callback"
+        let relay = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1234567890abcdef12345678"
+        try JSONSerialization.data(withJSONObject: ["version": 1, "redirects": [custom, duplicate, relay]]).write(to: file)
+        let store = NeoYOAuthRedirectStore(directory: directory)
+        XCTAssertEqual(try store.rules().count, 10)
+        XCTAssertTrue(store.allows(custom))
+        XCTAssertTrue(store.usesGETNavigation(relay))
+        XCTAssertTrue(try store.consentOrigins().contains(duplicate))
+        XCTAssertEqual(store.setupRedirect(provider: "claude", requested: nil), duplicate)
+        XCTAssertEqual(store.setupRedirect(provider: "gemini", requested: relay), relay)
+        XCTAssertFalse(store.allows("https://chatgpt.com.evil.example/connector/oauth/a"))
+        XCTAssertFalse(store.allows("https://chatgpt.com/connector/oauth/a?x=1"))
+        XCTAssertFalse(store.allows("https://chatgpt.com/connector/oauth/%61"))
+        XCTAssertTrue(store.allows("https://chatgpt.com/connector/oauth/a"))
+        XCTAssertTrue(store.allows("http://127.0.0.1:65535/neo/oauth/callback"))
+        XCTAssertFalse(store.allows("http://127.0.0.1:1023/neo/oauth/callback"))
+        try store.remove("claude")
+        try store.remove("chatgpt-connector")
+        let reopened = NeoYOAuthRedirectStore(directory: directory)
+        XCTAssertFalse(reopened.allows(duplicate))
+        XCTAssertNil(reopened.setupRedirect(provider: "claude", requested: nil))
+        XCTAssertFalse(reopened.allows("https://chatgpt.com/connector/oauth/a"))
+        XCTAssertTrue(reopened.allows(custom))
+        let migrated = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        XCTAssertEqual(migrated["version"] as? Int, 2)
+        try Data(#"{"version":2,"rules":[{"id":"bad","origin":"https://*.example.com","pathPattern":"/.*"}]}"#.utf8).write(to: file)
+        XCTAssertFalse(reopened.allows("https://grok.com/connectors-oauth-exchange-code/"))
+        XCTAssertThrowsError(try reopened.rules())
     }
 
     func testConfiguredOAuthCallbacksRejectUnsafeURLsAndMalformedState() throws {
@@ -1055,7 +1095,7 @@ final class NeoYOAuthTests: XCTestCase {
         ] {
             XCTAssertThrowsError(try store.add(bad), bad)
         }
-        XCTAssertEqual(try store.list(), [])
+        XCTAssertEqual(try store.rules().count, 8)
         let file = directory.appendingPathComponent("oauth-redirects.json")
         try Data(#"{"version":1,"redirects":["https://*.example.com/oauth/callback"]}"#.utf8).write(to: file)
         XCTAssertThrowsError(try store.list())

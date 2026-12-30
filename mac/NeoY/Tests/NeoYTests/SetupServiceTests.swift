@@ -34,10 +34,16 @@ final class SetupServiceTests: XCTestCase {
             oauthRedirectDirectory: directory
         )
         let callback = "https://next-agent.example/oauth/return"
-        let initial = await setup.execute(.authCallbackList)
-        XCTAssertEqual(initial, #"{"callbacks":[]}"#)
-        let added = await setup.execute(.authCallbackAdd(callback))
-        XCTAssertEqual(added, #"{"callbacks":["https://next-agent.example/oauth/return"]}"#)
+        func decode(_ reply: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
+        }
+        let initial = try decode(await setup.execute(.authCallbackList))
+        let defaults = try XCTUnwrap(initial["callbacks"] as? [String])
+        XCTAssertTrue(defaults.contains("https://chatgpt.com/connector_platform_oauth_redirect"))
+        XCTAssertEqual((initial["rules"] as? [[String: Any]])?.count, 8)
+        let added = try decode(await setup.execute(.authCallbackAdd(callback)))
+        XCTAssertEqual(added["callbacks"] as? [String], (defaults + [callback]).sorted())
+        XCTAssertEqual((added["rules"] as? [[String: Any]])?.count, 9)
         let oauth = NeoYOAuthService(clientID: "configured-client", consentToken: "test-token-for-tests",
                                      stateURL: directory.appendingPathComponent("native-oauth-state.json"))
         let body = try JSONSerialization.data(withJSONObject: [
@@ -49,10 +55,13 @@ final class SetupServiceTests: XCTestCase {
                 headers: ["host": "neoy.example", "x-forwarded-proto": "https"], body: body)?.status
         }
         XCTAssertEqual(register(), 201)
-        let removed = await setup.execute(.authCallbackRemove(callback))
-        XCTAssertEqual(removed, #"{"callbacks":[]}"#)
+        let removed = try decode(await setup.execute(.authCallbackRemove(callback)))
+        XCTAssertEqual(removed["callbacks"] as? [String], defaults)
         XCTAssertEqual(register(), 400)
-        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), [])
+        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).list(), defaults)
+        let removedRule = try decode(await setup.execute(.authCallbackRemove("chatgpt-connector")))
+        XCTAssertEqual((removedRule["rules"] as? [[String: Any]])?.count, 7)
+        XCTAssertFalse(NeoYOAuthRedirectStore(directory: directory).allows("https://chatgpt.com/connector/oauth/a"))
     }
 
     func testRustOnlyCoreSetupCommands() throws {

@@ -210,7 +210,7 @@ stored, not the private escalation handoff. No new MCP tool is exposed.
 Neo's HTTPS MCP gateway uses OAuth 2.1 dynamic client registration and PKCE.
 Dynamic registration and discovery support public clients (`token_endpoint_auth_method=none`);
 client-secret authentication is not supported. Registration diagnostics record only status,
-authentication method category, Gemini callback-family presence and protocol error category.
+authentication method category, GET-navigation rule presence and protocol error category.
 Rejected callbacks are summarized by URL structure without identifiers or credentials. To connect a new
 third-party agent without modifying Swift or reinstalling Neo, register the agent's exact
 HTTPS redirect URI through the authenticated `setup` tool:
@@ -219,13 +219,23 @@ HTTPS redirect URI through the authenticated `setup` tool:
 auth callback list
 auth callback add https://agent.example/oauth/callback
 auth callback remove https://agent.example/oauth/callback
+# Remove a matching rule using its ID from the list:
+auth callback remove chatgpt-connector
 ```
 
-Callbacks persist in `oauth-redirects.json` under NeoY's private Application Support directory
-and apply immediately to new client registrations and authorizations. Exact HTTPS DNS URLs
-are required; wildcard hosts, root-only paths, query strings, URL fragments, credentials,
-and custom ports are rejected. Built-in trusted client callbacks remain supported for backward
-compatibility. Gemini custom connectors automatically support six documented Google relay
+All callback rules (including the former built-ins) persist in version 2 of
+`oauth-redirects.json` under NeoY's private support directory (currently `~/.neo/data/app/`, or legacy Application Support/NeoY).
+The bundled `OAuthRedirectDefaults.json` seeds new installations and migrates
+version 1 exactly once, preserving custom callbacks. The persisted rules are
+authoritative; removing a default does not restore it on restart.
+The list response contains `callbacks` (exact URLs) and `rules` (complete entries).
+To configure a pattern or setup-provider binding, edit the private document using
+the bundled seed as the schema example; use an exact origin and a full-path regex.
+The generic `getNavigation` option selects a separate GET after local consent.
+Invalid configuration denies new authorization rather than falling back.
+Exact HTTPS DNS URLs are required for add; wildcard hosts, root-only paths,
+query strings, fragments, credentials and custom ports are rejected.
+Gemini custom connectors automatically support six documented Google relay
 endpoints: HTTPS on `oauth-redirect.googleusercontent.com`,
 `oauth-redirect-sandbox.googleusercontent.com`, and
 `oauth-redirect-test.googleusercontent.com`, each with `/r/` or `/a/` followed
@@ -234,7 +244,7 @@ No arbitrary Google paths or domains are accepted. Gemini consent completes the 
 Dynamic client registration still binds each client to its exact callback, and approval
 requires the Neo token plus S256 PKCE at code exchange. No per-connector callback
 configuration is required. Removing a manually configured callback blocks new OAuth grants
-for that callback unless it is also built in, but does **not**
+for that callback unless another configured rule matches it, but does **not**
 revoke already-issued access/refresh tokens; revoke the client's credential separately if needed.
 
 ## One setup surface
