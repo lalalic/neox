@@ -259,13 +259,18 @@ try {
   const cards = await page.locator("a.app").evaluateAll((els) => els.map(x=>x.getAttribute("href")));
   assert.deepEqual(cards, ["/style-workshop/","/digital-human/","/sprite-studio/","/sprite-studio/live/","/recording-plan/","/dots","/dashboard/"]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const root = await page.evaluate(async () => {
-    const r = await fetch("/");
-    return {status:r.status,data:await r.json(),forbidden:(await fetch("/apps/")).status};
+  // Static launcher has no connect-src; prove machine discovery from the
+  // isolated native gateway without weakening that policy.
+  const root = await new Promise((resolve,reject) => {
+    http.get({host:"127.0.0.1",port:p,path:"/",headers:{host,"cf-ray":"fixture"}}, res => {
+      let data = ""; res.on("data", b => data += b);
+      res.on("end", () => resolve({status:res.statusCode,data:JSON.parse(data)}));
+    }).on("error",reject);
   });
   assert.equal(root.status, 200);
   assert.equal(root.data.mcp_endpoint, "/mcp");
-  assert.equal(root.forbidden, 403);
+  assert.equal(await gate("/apps/","GET",{}), 403);
+  assert(await page.evaluate(async()=>{try{await fetch("/");return false}catch{return true}}));
   assert.equal(await page.locator("a.app").first().evaluate(el=>getComputedStyle(el).display),"grid");
   await page.locator('a.app[href="/style-workshop/"]').click();
   await page.locator(".card").first().waitFor();
