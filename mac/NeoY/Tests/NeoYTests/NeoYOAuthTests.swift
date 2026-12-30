@@ -7,6 +7,7 @@ final class NeoYOAuthTests: XCTestCase {
     func testRegistrationCapacityReclaimsOnlyStaleUnusedClients() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neo-registry-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(dir)
         defer { try? FileManager.default.removeItem(at: dir) }
         let state = dir.appendingPathComponent("oauth.json")
         let callback = "http://127.0.0.1:8765/neo/oauth/callback"
@@ -98,6 +99,7 @@ final class NeoYOAuthTests: XCTestCase {
     func testExternalClientPairingIsDistinctAndRenewable() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("neo-external-pair-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
         let service = NeoYOAuthService(clientID: "configured", consentToken: "synthetic-secret",
@@ -191,6 +193,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-mobile-pair-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
         let secret = "synthetic-master-secret-for-pairing-tests"
@@ -343,6 +346,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-mobile-pair-expiry-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
         let callback = "http://127.0.0.1:8765/neo/oauth/callback"
@@ -383,6 +387,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-mobile-pair-denied-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
         let callback = "http://127.0.0.1:8765/neo/oauth/callback"
@@ -423,6 +428,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-mobile-pair-cap-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let headers = ["host": "127.0.0.1:9223", "x-neo-direct-loopback": "true", "content-type": "application/json"]
         let callback = "http://127.0.0.1:8765/neo/oauth/callback"
@@ -458,6 +464,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory=FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-short-consent-\(UUID().uuidString)",isDirectory:true)
         try FileManager.default.createDirectory(at: directory,withIntermediateDirectories:true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service=NeoYOAuthService(
             clientID:"test",
@@ -514,6 +521,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-405-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = NeoYOAuthService(
             clientID: "configured-client",
@@ -538,6 +546,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let gatewayState = directory.appendingPathComponent("oauth-state.json")
@@ -559,6 +568,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neo-retired-issuer-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let stateURL = directory.appendingPathComponent("native-oauth-state.json")
         let clientID = "neo-canonical-test-client"
@@ -596,6 +606,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-migration-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let clientID = "neo-configured-client"
@@ -639,6 +650,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-dynamic-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let configuredID = "neo-configured-client"
@@ -703,6 +715,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-claude-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let service = NeoYOAuthService(
@@ -749,6 +762,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-grok-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let service = NeoYOAuthService(
@@ -806,6 +820,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-gemini-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let secret = "test-only-gemini-consent"
         let stateURL = directory.appendingPathComponent("state.json")
@@ -950,6 +965,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-muse-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = NeoYOAuthService(
             clientID: "configured-client", consentToken: "test-static-token-0123456789abcdef",
@@ -1007,6 +1023,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-configurable-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = NeoYOAuthRedirectStore(directory: directory)
         let service = NeoYOAuthService(
@@ -1048,6 +1065,7 @@ final class NeoYOAuthTests: XCTestCase {
     func testCallbackMigrationAndDefaultRemovalAreDurable() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oauth-migration-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("oauth-redirects.json")
         let custom = "https://future.example/oauth/callback"
@@ -1074,17 +1092,36 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertNil(reopened.setupRedirect(provider: "claude", requested: nil))
         XCTAssertFalse(reopened.allows("https://chatgpt.com/connector/oauth/a"))
         XCTAssertTrue(reopened.allows(custom))
-        let migrated = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        XCTAssertEqual(migrated["version"] as? Int, 2)
-        try Data(#"{"version":2,"rules":[{"id":"bad","origin":"https://*.example.com","pathPattern":"/.*"}]}"#.utf8).write(to: file)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.appendingPathExtension("migrated").path))
+        let config = directory.appendingPathComponent("config.toml")
+        XCTAssertTrue(try String(contentsOf: config, encoding: .utf8).contains("[[mcp.oauth.callbacks]]"))
+        try Data("malformed config".utf8).write(to: config)
         XCTAssertFalse(reopened.allows("https://grok.com/connectors-oauth-exchange-code/"))
         XCTAssertThrowsError(try reopened.rules())
+    }
+
+    func testV2MigrationDoesNotReseedDeletedDefaultsOrEmptyPolicy() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oauth-v2-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try prepareOAuthFixtureConfig(directory)
+        let legacy = directory.appendingPathComponent("oauth-redirects.json")
+        let url = "https://custom.example/callback"
+        try JSONSerialization.data(withJSONObject: ["version": 2, "rules": [["id": "only", "url": url]]]).write(to: legacy)
+        let store = NeoYOAuthRedirectStore(directory: directory)
+        XCTAssertEqual(try store.list(), [url])
+        XCTAssertFalse(store.allows("https://chatgpt.com/connector_platform_oauth_redirect"))
+        try store.remove("only")
+        XCTAssertEqual(try NeoYOAuthRedirectStore(directory: directory).rules().count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
     }
 
     func testConfiguredOAuthCallbacksRejectUnsafeURLsAndMalformedState() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-config-security-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = NeoYOAuthRedirectStore(directory: directory)
         for bad in [
@@ -1096,8 +1133,10 @@ final class NeoYOAuthTests: XCTestCase {
             XCTAssertThrowsError(try store.add(bad), bad)
         }
         XCTAssertEqual(try store.rules().count, 8)
-        let file = directory.appendingPathComponent("oauth-redirects.json")
-        try Data(#"{"version":1,"redirects":["https://*.example.com/oauth/callback"]}"#.utf8).write(to: file)
+        let file = directory.appendingPathComponent("config.toml")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        // Valid TOML syntax, invalid OAuth policy must not fall back.
+        try Data(text.replacingOccurrences(of: "https://chatgpt.com", with: "https://*.example.com").utf8).write(to: file)
         XCTAssertThrowsError(try store.list())
         XCTAssertThrowsError(try store.add("https://example.app/oauth/callback"))
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("*.example.com"),
@@ -1108,6 +1147,7 @@ final class NeoYOAuthTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("neoy-oauth-interactive-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try prepareOAuthFixtureConfig(directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let state = directory.appendingPathComponent("native-oauth-state.json")
         let coreSecret = "test-static-token-0123456789abcdef"
@@ -1196,6 +1236,7 @@ final class NeoYOAuthTests: XCTestCase {
     func testRegisteredNodeGrantRotationAndRevocationAreBoundToExactPairing() async throws {
         let directory=FileManager.default.temporaryDirectory.appendingPathComponent("neo-node-oauth-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        try prepareOAuthFixtureConfig(directory)
         defer{try? FileManager.default.removeItem(at:directory)}
         let nodes=NeoYNodeStore(file:directory.appendingPathComponent("trusted-nodes.json"))
         let node=NeoYNodeConfiguration(name:"fixture-work",url:"http://127.0.0.1:28789/mcp",kind:.neoNode,token:nil)
@@ -1282,4 +1323,14 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertFalse(NeoYMobileDeviceNotifications.allowed(path:NeoYMobileDeviceNotifications.notify,isLocal:false,headers:[:],
             masterAccessCode:secret,registeredMobileBearer:true))
     }
+}
+
+/// Test-only fixture; production must use the installed shared config manager.
+func prepareOAuthFixtureConfig(_ directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    let root = String(decoding: try encoder.encode(directory.path), as: UTF8.self)
+    let file = directory.appendingPathComponent("config.toml")
+    try Data("schemaVersion = 1\n[workspace]\nneoRoot = \(root)\n".utf8).write(to: file)
 }

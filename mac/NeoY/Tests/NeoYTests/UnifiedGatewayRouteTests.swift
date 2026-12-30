@@ -220,6 +220,7 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:root)}
         let file=root.appendingPathComponent("sessions.json")
+        try prepareOAuthFixtureConfig(root)
         let service=NeoYOAuthService(clientID:"fixture",consentToken:"test-only-master",stateURL:root.appendingPathComponent("oauth.json"))
         let principal=try XCTUnwrap(service.browserPrincipal("test-only-master",remember:true))
         XCTAssertGreaterThan(principal.expiresAt-Date().timeIntervalSince1970,29*86400)
@@ -254,6 +255,7 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         let server=MCPServer(name:"dashboard-auth-fixture",port:port)
         let master="test-only-dashboard-master"
         server.setPrivilegedAccessToken(master)
+        try prepareOAuthFixtureConfig(root)
         server.configureOAuth(clientID:"fixture",consentToken:master,stateURL:root.appendingPathComponent("oauth.json"))
         try server.start();defer{server.stop()}
         try await NeoYSleep.sleep(for:.milliseconds(200))

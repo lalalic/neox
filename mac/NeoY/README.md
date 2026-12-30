@@ -223,13 +223,15 @@ auth callback remove https://agent.example/oauth/callback
 auth callback remove chatgpt-connector
 ```
 
-All callback rules (including the former built-ins) persist in version 2 of
-`oauth-redirects.json` under NeoY's private support directory (currently `~/.neo/data/app/`, or legacy Application Support/NeoY).
-The bundled `OAuthRedirectDefaults.json` seeds new installations and migrates
-version 1 exactly once, preserving custom callbacks. The persisted rules are
-authoritative; removing a default does not restore it on restart.
+All callback rules persist in `$NEO_HOME/config.toml` as
+`[[mcp.oauth.callbacks]]`, through the shared Rust config manager and its
+inter-process lock. Existing v1/v2 `oauth-redirects.json` is imported once,
+then archived as `oauth-redirects.json.migrated` for explicit rollback.
+The bundled default seed is used only if no policy or legacy configuration
+exists. An explicit empty list disables all callbacks.
+The TOML field names use snake_case, e.g. `path_pattern` and `get_navigation`.
 The list response contains `callbacks` (exact URLs) and `rules` (complete entries).
-To configure a pattern or setup-provider binding, edit the private document using
+To configure a pattern or setup-provider binding, edit the canonical TOML using
 the bundled seed as the schema example; use an exact origin and a full-path regex.
 The generic `getNavigation` option selects a separate GET after local consent.
 Invalid configuration denies new authorization rather than falling back.

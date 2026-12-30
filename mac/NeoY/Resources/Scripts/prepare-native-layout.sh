@@ -11,6 +11,7 @@ export NEO_HOME="${NEO_HOME:-$HOME/.neo}"
 cli="$(command -v neo || true)"
 [[ "$cli" == /* && -x "$cli" ]] || { print -u2 "Install the matching native Neo Harness before installing Neo.app"; exit 1; }
 "$cli" config paths >/dev/null || { print -u2 "Neo.app needs the matching native Harness with shared storage support"; exit 1; }
+"$cli" config --help | grep -q "oauth-callbacks get" || { print -u2 "Neo.app needs the matching native Harness with OAuth callback config support"; exit 1; }
 marker="$NEO_HOME/layout-v1"
 if [[ -e "$marker" || -L "$marker" ]]; then
   [[ -f "$marker" && ! -L "$marker" && "$(wc -c < "$marker" | tr -d ' ')" == 2 && "$(cat "$marker")" == 1 ]] || exit 1

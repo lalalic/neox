@@ -13,7 +13,7 @@ enum NeoYOAuthRedirectError: LocalizedError {
 
 /// The resource is only an initial seed; the persisted document is authoritative.
 struct NeoYOAuthRedirectStore: Sendable {
-    struct Rule: Codable, Sendable {
+    struct Rule: Codable, Sendable, Equatable {
         let id: String
         var url: String? = nil
         var origin: String? = nil
@@ -75,8 +75,12 @@ struct NeoYOAuthRedirectStore: Sendable {
 
     private static let fileLock = NSLock()
     private let file: URL
+    private let configurationHome: URL
     init(directory: URL) {
         file = directory.appendingPathComponent("oauth-redirects.json")
+        // An explicit isolated data directory (fixtures) has its own config.
+        configurationHome = directory.standardizedFileURL == NeoYPaths.supportDirectory.standardizedFileURL
+            ? NeoYPaths.layout.home : directory
     }
 
     func rules() throws -> [Rule] {
@@ -113,10 +117,11 @@ struct NeoYOAuthRedirectStore: Sendable {
         guard Self.validExact(uri) else { throw NeoYOAuthRedirectError.invalidURL }
         Self.fileLock.lock(); defer { Self.fileLock.unlock() }
         var doc = try read()
+        let previous = doc.rules
         if !doc.rules.contains(where: { $0.url == uri }) {
             guard doc.rules.count < 128 else { throw NeoYOAuthRedirectError.capacity }
             doc.rules.append(Self.custom(uri, rules: doc.rules))
-            try write(doc)
+            try replace(expected: previous, document: doc)
         }
         return doc.rules.compactMap(\.url).sorted()
     }
@@ -125,9 +130,9 @@ struct NeoYOAuthRedirectStore: Sendable {
     func remove(_ uriOrID: String) throws -> [String] {
         Self.fileLock.lock(); defer { Self.fileLock.unlock() }
         var doc = try read()
-        let oldCount = doc.rules.count
+        let previous = doc.rules
         doc.rules.removeAll { $0.url == uriOrID || $0.id == uriOrID }
-        if doc.rules.count != oldCount { try write(doc) }
+        if doc.rules != previous { try replace(expected: previous, document: doc) }
         return doc.rules.compactMap(\.url).sorted()
     }
 
@@ -155,10 +160,22 @@ struct NeoYOAuthRedirectStore: Sendable {
     }
 
     private func read() throws -> Document {
-        if !FileManager.default.fileExists(atPath: file.path) {
-            let doc = try Self.defaults()
-            try write(doc)
+        if let rules = try sharedRules() {
+            let doc = try Self.validate(Document(rules: rules))
+            retireLegacy()
             return doc
+        }
+        // Only an absent callback section permits migration or default seeding.
+        // An invalid TOML, unsupported helper or explicit empty array never does.
+        let doc = try readLegacy()
+        try replace(expected: nil, document: doc)
+        retireLegacy()
+        return doc
+    }
+
+    private func readLegacy() throws -> Document {
+        guard try NeoWorkspaceConfiguration.canonicalConfigurationExists(at: file) else {
+            return try Self.defaults()
         }
         let data = try Data(contentsOf: file)
         if let legacy = try? JSONDecoder().decode(Legacy.self, from: data), legacy.version == 1 {
@@ -174,20 +191,62 @@ struct NeoYOAuthRedirectStore: Sendable {
                     doc.rules.append(Self.custom(uri, rules: doc.rules))
                 }
             }
-            try write(Self.validate(doc))
-            return doc
+            return try Self.validate(doc)
         }
         return try Self.validate(JSONDecoder().decode(Document.self, from: data))
     }
 
-    private func write(_ doc: Document) throws {
-        _ = try Self.validate(doc)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+    private func retireLegacy() {
+        // Preserve source bytes for a deliberate old-app rollback, but never
+        // use the archived file as a configuration source.
+        let archive = file.appendingPathExtension("migrated")
+        guard FileManager.default.fileExists(atPath: file.path),
+              !FileManager.default.fileExists(atPath: archive.path) else { return }
+        do { try FileManager.default.moveItem(at: file, to: archive) }
+        catch { NSLog("Neo OAuth legacy backup could not be retired") }
+    }
+
+    private func sharedCommand(_ args: [String]) throws -> Data {
+        guard let executable = NeoCLISetup.cliPath() else {
+            throw NeoYOAuthRedirectError.invalidConfiguration
+        }
+        var environment = ProcessInfo.processInfo.environment
+        environment["NEO_HOME"] = configurationHome.path
+        let result = try NeoCLISetup.runCLI(executable: executable,
+            arguments: ["config", "oauth-callbacks"] + args, environment: environment)
+        guard result.status == 0 else { throw NeoYOAuthRedirectError.invalidConfiguration }
+        return Data(result.stdout.utf8)
+    }
+
+    private func decodeShared(_ data: Data) throws -> [Rule]? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode([Rule]?.self, from: data)
+    }
+
+    private func sharedRules() throws -> [Rule]? {
+        try decodeShared(sharedCommand(["get"]))
+    }
+
+    private struct Change: Encodable {
+        let expected: [Rule]?
+        let replacement: [Rule]
+    }
+
+    private func replace(expected: [Rule]?, document: Document) throws {
+        let doc = try Self.validate(document)
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(doc).write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("neo-callback-change-\(UUID())")
+        guard FileManager.default.createFile(atPath: input.path,
+            contents: try encoder.encode(Change(expected: expected, replacement: doc.rules)),
+            attributes: [.posixPermissions: 0o600]) else {
+            throw NeoYOAuthRedirectError.invalidConfiguration
+        }
+        defer { try? FileManager.default.removeItem(at: input) }
+        guard try decodeShared(sharedCommand(["replace", input.path])) == doc.rules else {
+            throw NeoYOAuthRedirectError.invalidConfiguration
+        }
     }
 
     static func validExact(_ value: String) -> Bool {

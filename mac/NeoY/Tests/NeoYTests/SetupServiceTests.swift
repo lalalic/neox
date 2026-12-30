@@ -27,6 +27,7 @@ final class SetupServiceTests: XCTestCase {
 
     func testAuthCallbackSetupMutationsApplyToLiveOAuthAndPersist() async throws {
         let directory = Self.makeDirectory()
+        try prepareOAuthFixtureConfig(directory)
         let store = NeoYFileControlPlaneStore(directory: directory)
         let setup = NeoYSetupService(
             makeStatus: { Self.makeStatus() },

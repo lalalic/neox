@@ -187,6 +187,7 @@ final class NeoPersonalBrowserTests: XCTestCase {
                          "grantID": "fixture-family", "ownerMobileDeviceID": deviceID]]
         ]
         try JSONSerialization.data(withJSONObject: records).write(to: oauthFile)
+        try prepareOAuthFixtureConfig(root)
         server.configureOAuth(clientID:"fixture",consentToken:"test-mcp-only",stateURL:oauthFile)
         server.setPrivilegedAccessToken("test-mcp-only")
         server.setStaticFileRoot(root)
