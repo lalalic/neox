@@ -223,16 +223,18 @@ auth callback remove https://agent.example/oauth/callback
 auth callback remove chatgpt-connector
 ```
 
-All callback rules persist in `$NEO_HOME/config.toml` as
-`[[mcp.oauth.callbacks]]`, through the shared Rust config manager and its
-inter-process lock. Existing v1/v2 `oauth-redirects.json` is imported once,
-then archived as `oauth-redirects.json.migrated` for explicit rollback.
-The bundled default seed is used only if no policy or legacy configuration
-exists. An explicit empty list disables all callbacks.
-The TOML field names use snake_case, e.g. `path_pattern` and `get_navigation`.
-The list response contains `callbacks` (exact URLs) and `rules` (complete entries).
-To configure a pattern or setup-provider binding, edit the canonical TOML using
-the bundled seed as the schema example; use an exact origin and a full-path regex.
+The native Harness ships built-in defaults in an embedded TOML catalog.
+Only user differences persist in `$NEO_HOME/config.toml`:
+`[[mcp.oauth.callback_overrides]]` adds or replaces a rule by ID, and
+`[mcp.oauth]` `disabled_callbacks = ["rule-id"]` suppresses builtin rules.
+The shared Rust config manager uses an inter-process lock and atomic CAS writes.
+Existing v1/v2 JSON and full TOML callback lists migrate without changing their
+effective rules, including disabled defaults and explicit empty policies.
+Legacy JSON is archived as `oauth-redirects.json.migrated`.
+The list response contains `callbacks`, `rules`, and a `sources` map by rule ID
+(`builtin`, `custom`, or `override`).
+To configure a pattern or setup-provider binding, use snake_case TOML fields
+such as `path_pattern` and `get_navigation` with exact origin and full-path regex.
 The generic `getNavigation` option selects a separate GET after local consent.
 Invalid configuration denies new authorization rather than falling back.
 Exact HTTPS DNS URLs are required for add; wildcard hosts, root-only paths,

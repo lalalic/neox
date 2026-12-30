@@ -18,8 +18,6 @@ targets:
     platform: macOS
     sources:
       - Sources/NeoY
-      - path: Resources/OAuthRedirectDefaults.json
-        buildPhase: resources
       - path: Resources/features.json
         buildPhase: resources
       - path: Resources/SpriteStudioPrompts.json

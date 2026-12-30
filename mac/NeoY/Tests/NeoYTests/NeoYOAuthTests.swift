@@ -1095,10 +1095,48 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.appendingPathExtension("migrated").path))
         let config = directory.appendingPathComponent("config.toml")
-        XCTAssertTrue(try String(contentsOf: config, encoding: .utf8).contains("[[mcp.oauth.callbacks]]"))
+        XCTAssertTrue(try String(contentsOf: config, encoding: .utf8).contains("[[mcp.oauth.callback_overrides]]"))
         try Data("malformed config".utf8).write(to: config)
         XCTAssertFalse(reopened.allows("https://grok.com/connectors-oauth-exchange-code/"))
         XCTAssertThrowsError(try reopened.rules())
+    }
+
+    func testFullTOMLMigrationKeepsOnlyDiffAndSources() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oauth-full-toml-\(UUID())")
+        try prepareOAuthFixtureConfig(directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = NeoYOAuthRedirectStore(directory: directory)
+        let defaults = try store.rules()
+        let file = directory.appendingPathComponent("config.toml")
+        let initial = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(initial.contains("mcp.oauth"))
+        let only = initial + """
+
+        [[mcp.oauth.callbacks]]
+        id = "chatgpt"
+        url = "https://chatgpt.com/connector_platform_oauth_redirect"
+        setup_provider = "chatgpt"
+        [[mcp.oauth.callbacks]]
+        id = "claude"
+        url = "https://claude.ai/api/mcp/auth_callback"
+        setup_provider = "claude"
+        consent_origin = true
+        [[mcp.oauth.callbacks]]
+        id = "custom"
+        url = "https://custom.example/callback"
+        """
+        try Data(only.utf8).write(to: file)
+        let snapshot = try store.ruleSources()
+        XCTAssertEqual(snapshot.rules.count, 3)
+        XCTAssertEqual(snapshot.sources, ["chatgpt":"builtin", "claude":"override", "custom":"custom"])
+        XCTAssertFalse(store.allows("http://127.0.0.1:18765/neo/oauth/callback"))
+        let migrated = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(migrated.contains("chatgpt.com"))
+        XCTAssertFalse(migrated.contains("[[mcp.oauth.callbacks]]"))
+        XCTAssertTrue(migrated.contains("disabled_callbacks"))
+        XCTAssertTrue(migrated.contains("claude.ai"))
+        XCTAssertEqual(defaults.count, 8)
+        XCTAssertEqual(try store.ruleSources().rules, snapshot.rules)
     }
 
     func testV2MigrationDoesNotReseedDeletedDefaultsOrEmptyPolicy() throws {
@@ -1135,8 +1173,9 @@ final class NeoYOAuthTests: XCTestCase {
         XCTAssertEqual(try store.rules().count, 8)
         let file = directory.appendingPathComponent("config.toml")
         let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(text.contains("chatgpt.com"), "Defaults must not be persisted on read")
         // Valid TOML syntax, invalid OAuth policy must not fall back.
-        try Data(text.replacingOccurrences(of: "https://chatgpt.com", with: "https://*.example.com").utf8).write(to: file)
+        try Data((text + "\n[[mcp.oauth.callback_overrides]]\nid = \"chatgpt\"\nurl = \"https://*.example.com/callback\"\n").utf8).write(to: file)
         XCTAssertThrowsError(try store.list())
         XCTAssertThrowsError(try store.add("https://example.app/oauth/callback"))
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("*.example.com"),

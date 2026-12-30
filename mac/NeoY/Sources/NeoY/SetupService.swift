@@ -582,11 +582,13 @@ actor NeoYSetupService {
                 case .authCallbackRemove(let uri): try oauthRedirectStore.remove(uri)
                 default: break
                 }
-                let rules = try oauthRedirectStore.rules()
+                let snapshot = try oauthRedirectStore.ruleSources()
+                let rules = snapshot.rules
                 let encoded = try JSONEncoder().encode(rules)
                 let response = try JSONSerialization.data(withJSONObject: [
                     "callbacks": rules.compactMap(\.url).sorted(),
-                    "rules": try JSONSerialization.jsonObject(with: encoded)
+                    "rules": try JSONSerialization.jsonObject(with: encoded),
+                    "sources": snapshot.sources
                 ], options: [.sortedKeys, .withoutEscapingSlashes])
                 return String(decoding: response, as: UTF8.self)
             } catch {

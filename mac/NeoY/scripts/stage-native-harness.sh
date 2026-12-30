@@ -5,7 +5,7 @@ set -euo pipefail
 source_root="${1:?usage: stage-native-harness.sh ABSOLUTE_NEO_GIT_ROOT ABSOLUTE_OUTPUT_DIR}"
 out="${2:?missing output directory}"
 case "$source_root:$out" in /*:/*) ;; *) echo 'Both paths must be absolute' >&2; exit 2;; esac
-expected='c92e4f75d81ace53f7e85542c8b635458ca80a60'
+expected='1ec88df4937c8c0ac023f0c5971daaef43b3c0f6'
 actual=$(git -C "$source_root" rev-parse HEAD)
 test "$actual" = "$expected" || { echo "Neo Harness source revision mismatch: $actual" >&2; exit 1; }
 test ! -e "$out" || { echo "Refusing to overwrite Harness output: $out" >&2; exit 1; }
@@ -29,7 +29,7 @@ cp "$combined" "$out/bin/neo"
 cp "$(cd "$(dirname "$0")/.." && pwd)/Resources/DefaultGlobalAgentRules.md" "$out/default-global-AGENTS.md"
 python3 - "$out/manifest.json" <<'PY'
 import json,sys
-p=sys.argv[1];j=json.load(open(p));assert j['name']=='neo-harness-rust' and j['revision']=='c92e4f75d81ace53f7e85542c8b635458ca80a60';j['architecture']='universal';open(p,'w').write(json.dumps(j,indent=2)+'\n')
+p=sys.argv[1];j=json.load(open(p));assert j['name']=='neo-harness-rust' and j['revision']=='1ec88df4937c8c0ac023f0c5971daaef43b3c0f6';j['architecture']='universal';open(p,'w').write(json.dumps(j,indent=2)+'\n')
 PY
 "$out/bin/neo" --help >/dev/null
 ls -l "$out/bin/neo"

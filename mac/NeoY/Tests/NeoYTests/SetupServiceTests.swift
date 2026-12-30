@@ -42,9 +42,11 @@ final class SetupServiceTests: XCTestCase {
         let defaults = try XCTUnwrap(initial["callbacks"] as? [String])
         XCTAssertTrue(defaults.contains("https://chatgpt.com/connector_platform_oauth_redirect"))
         XCTAssertEqual((initial["rules"] as? [[String: Any]])?.count, 8)
+        XCTAssertEqual((initial["sources"] as? [String: String])?["chatgpt"], "builtin")
         let added = try decode(await setup.execute(.authCallbackAdd(callback)))
         XCTAssertEqual(added["callbacks"] as? [String], (defaults + [callback]).sorted())
         XCTAssertEqual((added["rules"] as? [[String: Any]])?.count, 9)
+        XCTAssertEqual((added["sources"] as? [String: String])?["custom:" + callback], "custom")
         let oauth = NeoYOAuthService(clientID: "configured-client", consentToken: "test-token-for-tests",
                                      stateURL: directory.appendingPathComponent("native-oauth-state.json"))
         let body = try JSONSerialization.data(withJSONObject: [

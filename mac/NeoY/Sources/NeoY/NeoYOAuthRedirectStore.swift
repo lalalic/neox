@@ -11,7 +11,7 @@ enum NeoYOAuthRedirectError: LocalizedError {
     }
 }
 
-/// The resource is only an initial seed; the persisted document is authoritative.
+/// Shipped defaults and user overrides are resolved at the existing OAuth trust boundary.
 struct NeoYOAuthRedirectStore: Sendable {
     struct Rule: Codable, Sendable, Equatable {
         let id: String
@@ -85,7 +85,7 @@ struct NeoYOAuthRedirectStore: Sendable {
 
     func rules() throws -> [Rule] {
         Self.fileLock.lock(); defer { Self.fileLock.unlock() }
-        return try read().rules
+        return try read().document.rules
     }
 
     func list() throws -> [String] { try rules().compactMap(\.url).sorted() }
@@ -116,12 +116,12 @@ struct NeoYOAuthRedirectStore: Sendable {
     func add(_ uri: String) throws -> [String] {
         guard Self.validExact(uri) else { throw NeoYOAuthRedirectError.invalidURL }
         Self.fileLock.lock(); defer { Self.fileLock.unlock() }
-        var doc = try read()
-        let previous = doc.rules
+        let snapshot = try read()
+        var doc = snapshot.document
         if !doc.rules.contains(where: { $0.url == uri }) {
             guard doc.rules.count < 128 else { throw NeoYOAuthRedirectError.capacity }
             doc.rules.append(Self.custom(uri, rules: doc.rules))
-            try replace(expected: previous, document: doc)
+            try replace(expected: snapshot.policy, document: doc)
         }
         return doc.rules.compactMap(\.url).sorted()
     }
@@ -129,10 +129,11 @@ struct NeoYOAuthRedirectStore: Sendable {
     @discardableResult
     func remove(_ uriOrID: String) throws -> [String] {
         Self.fileLock.lock(); defer { Self.fileLock.unlock() }
-        var doc = try read()
+        let snapshot = try read()
+        var doc = snapshot.document
         let previous = doc.rules
         doc.rules.removeAll { $0.url == uriOrID || $0.id == uriOrID }
-        if doc.rules != previous { try replace(expected: previous, document: doc) }
+        if doc.rules != previous { try replace(expected: snapshot.policy, document: doc) }
         return doc.rules.compactMap(\.url).sorted()
     }
 
@@ -142,11 +143,43 @@ struct NeoYOAuthRedirectStore: Sendable {
              consentOrigin: true)
     }
 
-    private static func defaults() throws -> Document {
-        guard let url = Bundle.main.url(forResource: "OAuthRedirectDefaults", withExtension: "json") else {
-            throw NeoYOAuthRedirectError.invalidConfiguration
+    private struct Policy: Codable, Equatable {
+        let defaults: [Rule]
+        let legacy: [Rule]?
+        let overrides: [Rule]?
+        let disabled: [String]?
+
+        func effective() throws -> Document {
+            _ = try NeoYOAuthRedirectStore.validate(Document(rules: defaults))
+            if let legacy {
+                guard overrides == nil, disabled == nil else { throw NeoYOAuthRedirectError.invalidConfiguration }
+                return try NeoYOAuthRedirectStore.validate(Document(rules: legacy))
+            }
+            let custom = overrides ?? []
+            let blocked = disabled ?? []
+            _ = try NeoYOAuthRedirectStore.validate(Document(rules: custom))
+            guard blocked.count <= 128, Set(blocked).count == blocked.count,
+                  blocked.allSatisfy({ !$0.isEmpty && $0.count <= 2056 }),
+                  Set(blocked).isDisjoint(with: custom.map(\.id)) else {
+                throw NeoYOAuthRedirectError.invalidConfiguration
+            }
+            let shadowed = Set(blocked + custom.map(\.id))
+            return try NeoYOAuthRedirectStore.validate(Document(rules:
+                defaults.filter { !shadowed.contains($0.id) } + custom))
         }
-        return try validate(JSONDecoder().decode(Document.self, from: Data(contentsOf: url)))
+    }
+
+    func ruleSources() throws -> (rules: [Rule], sources: [String: String]) {
+        Self.fileLock.lock(); defer { Self.fileLock.unlock() }
+        let snapshot = try read()
+        let defaults = snapshot.policy.defaults
+        let sources = Dictionary(uniqueKeysWithValues: snapshot.document.rules.map { rule in
+            let isOverride = snapshot.policy.overrides?.contains(where: { $0.id == rule.id }) == true
+            let source = defaults.contains(rule) && !isOverride ? "builtin" :
+                (defaults.contains { $0.id == rule.id } ? "override" : "custom")
+            return (rule.id, source)
+        })
+        return (snapshot.document.rules, sources)
     }
 
     private static func validate(_ doc: Document) throws -> Document {
@@ -159,31 +192,36 @@ struct NeoYOAuthRedirectStore: Sendable {
         return doc
     }
 
-    private func read() throws -> Document {
-        if let rules = try sharedRules() {
-            let doc = try Self.validate(Document(rules: rules))
+    private func read() throws -> (document: Document, policy: Policy) {
+        let policy = try sharedPolicy()
+        let effective = try policy.effective()
+        if policy.legacy != nil {
+            let updated = try replace(expected: policy, document: effective)
             retireLegacy()
-            return doc
+            return (try updated.effective(), updated)
         }
-        // Only an absent callback section permits migration or default seeding.
-        // An invalid TOML, unsupported helper or explicit empty array never does.
-        let doc = try readLegacy()
-        try replace(expected: nil, document: doc)
+        // Only a genuinely absent policy permits import of an active legacy JSON.
+        // A migrated archive is never a source; a clean install reads defaults
+        // without writing them into the user's config.
+        if policy.overrides == nil, policy.disabled == nil,
+           try NeoWorkspaceConfiguration.canonicalConfigurationExists(at: file) {
+            let doc = try readLegacy(defaults: policy.defaults)
+            let updated = try replace(expected: policy, document: doc)
+            retireLegacy()
+            return (try updated.effective(), updated)
+        }
         retireLegacy()
-        return doc
+        return (effective, policy)
     }
 
-    private func readLegacy() throws -> Document {
-        guard try NeoWorkspaceConfiguration.canonicalConfigurationExists(at: file) else {
-            return try Self.defaults()
-        }
+    private func readLegacy(defaults: [Rule]) throws -> Document {
         let data = try Data(contentsOf: file)
         if let legacy = try? JSONDecoder().decode(Legacy.self, from: data), legacy.version == 1 {
             guard legacy.redirects.count <= 64, Set(legacy.redirects).count == legacy.redirects.count,
                   legacy.redirects.allSatisfy(Self.validExact) else {
                 throw NeoYOAuthRedirectError.invalidConfiguration
             }
-            var doc = try Self.defaults()
+            var doc = try Self.validate(Document(rules: defaults))
             for uri in legacy.redirects {
                 if let index = doc.rules.firstIndex(where: { $0.url == uri }) {
                     doc.rules[index].consentOrigin = true
@@ -218,35 +256,58 @@ struct NeoYOAuthRedirectStore: Sendable {
         return Data(result.stdout.utf8)
     }
 
-    private func decodeShared(_ data: Data) throws -> [Rule]? {
+    private func decodeShared(_ data: Data) throws -> Policy {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode([Rule]?.self, from: data)
+        return try decoder.decode(Policy.self, from: data)
     }
 
-    private func sharedRules() throws -> [Rule]? {
-        try decodeShared(sharedCommand(["get"]))
+    private func sharedPolicy() throws -> Policy {
+        try decodeShared(sharedCommand(["policy"]))
     }
 
     private struct Change: Encodable {
-        let expected: [Rule]?
-        let replacement: [Rule]
+        let expected: Policy
+        let overrides: [Rule]
+        let disabled: [String]
     }
 
-    private func replace(expected: [Rule]?, document: Document) throws {
+    @discardableResult
+    private func replace(expected: Policy, document: Document) throws -> Policy {
         let doc = try Self.validate(document)
+        let ids = Set(doc.rules.map(\.id))
+        let defaultIDs = Set(expected.defaults.map(\.id))
+        let overrides = doc.rules.filter { rule in
+            !expected.defaults.contains(rule) || expected.overrides?.contains(rule) == true
+        }
+        // Preserve disabled IDs from past releases, even if the current
+        // release no longer ships those IDs.
+        let disabled = Set(expected.defaults.map(\.id).filter { !ids.contains($0) })
+            .union((expected.disabled ?? []).filter { !defaultIDs.contains($0) && !ids.contains($0) })
+            .sorted()
+        let proposed = Policy(defaults: expected.defaults, legacy: nil,
+                              overrides: overrides, disabled: disabled)
+        let resolved = try proposed.effective()
+        guard Set(resolved.rules.map(\.id)) == ids,
+              resolved.rules.allSatisfy({ doc.rules.contains($0) }) else {
+            throw NeoYOAuthRedirectError.invalidConfiguration
+        }
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("neo-callback-change-\(UUID())")
         guard FileManager.default.createFile(atPath: input.path,
-            contents: try encoder.encode(Change(expected: expected, replacement: doc.rules)),
+            contents: try encoder.encode(Change(expected: expected, overrides: overrides, disabled: disabled)),
             attributes: [.posixPermissions: 0o600]) else {
             throw NeoYOAuthRedirectError.invalidConfiguration
         }
         defer { try? FileManager.default.removeItem(at: input) }
-        guard try decodeShared(sharedCommand(["replace", input.path])) == doc.rules else {
+        let updated = try decodeShared(sharedCommand(["policy-replace", input.path]))
+        guard updated.legacy == nil, updated.defaults == expected.defaults,
+              updated.overrides ?? [] == overrides, updated.disabled ?? [] == disabled,
+              try updated.effective().rules == resolved.rules else {
             throw NeoYOAuthRedirectError.invalidConfiguration
         }
+        return updated
     }
 
     static func validExact(_ value: String) -> Bool {
