@@ -148,10 +148,11 @@ textarea:focus-visible {
   overflow: hidden;
   background: #fffdfa;
 }
-.card canvas {
+.card img {
   display: block;
   width: 100%;
-  height: auto;
+  aspect-ratio: 16/9;
+  object-fit: cover;
   border-radius: 2px;
 }
 .card b,
@@ -309,4 +310,34 @@ button:disabled {
   #cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+#lookExamples {
+  display: flex;
+  gap: 8px;
+}
+#lookExamples button {
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+}
+#lookExamples img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+}
+#example {
+  display: block;
+  width: 100%;
+  border: 1px solid #b9b8ac;
+  border-radius: 5px;
+  background: white;
+  padding: 8px;
+  font: inherit;
+  color: inherit;
+}
+#catalogError {
+  color: #a13c2c;
+  font-weight: 650;
 }

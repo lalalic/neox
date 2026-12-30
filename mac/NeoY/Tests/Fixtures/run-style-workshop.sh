@@ -2,11 +2,16 @@
 # Build, do not install. Never launch the Neo.app application delegate, never use
 # real auth files, API workers or image providers. No npm install in this script.
 set -euo pipefail
-: "${NEO_REPO:?path to the matching checkout of Neo with Style Workshop backend}"
+: "${NEO_ATLAS_CACHE:?path to the private validated FrameAtlas cache}"
+if [[ -z "${NEO_BIN_DIR:-}" ]]; then : "${NEO_REPO:?path to matching Neo checkout or set NEO_BIN_DIR}"; fi
 here="$(cd "$(dirname "$0")" && pwd)"; mac="$(cd "$here/../.." && pwd)"
 : "${NEO_STYLE_DERIVED:=$TMPDIR/neo-style-derived}"
-cd "$NEO_REPO"; cargo build --locked -p neo-neos-store --bins
-bin="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"]+"/debug")')"
+if [[ -n "${NEO_BIN_DIR:-}" ]]; then
+  bin="$NEO_BIN_DIR"
+else
+  cd "$NEO_REPO"; cargo build --locked -p neo-neos-store --bins
+  bin="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"]+"/debug")')"
+fi
 cd "$mac"; xcodegen generate --spec project.yml; xcodebuild -quiet -project NeoY.xcodeproj -scheme NeoY -configuration Debug -derivedDataPath "$NEO_STYLE_DERIVED" CODE_SIGNING_ALLOWED=NO build
 bd="$NEO_STYLE_DERIVED/Build/Products/Debug"; native="$bd/NeoY.app/Contents"; tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
 app="$tmp/StyleWorkshopFixture.app/Contents"; mkdir -p "$app/MacOS" "$app/Resources"

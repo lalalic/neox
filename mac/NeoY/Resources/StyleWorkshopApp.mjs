@@ -1,10 +1,11 @@
-import { looks, painting } from "./looks.mjs";
-const $ = (s) => document.getElementById(s),
-  groups = [...new Set(looks.map((x) => x.group))];
-let style = looks[0],
+import { loadCatalog } from "./looks.mjs";
+const $ = (s) => document.getElementById(s);
+let looks = [],
+  groups = [];
+let style = null,
   photo = null,
   revision = 0,
-  group = style.group,
+  group = null,
   custom = false,
   attempt = null,
   strictBusy = false,
@@ -16,21 +17,70 @@ function saveKey(k) {
     k ? sessionStorage.setItem(hold, k) : sessionStorage.removeItem(hold);
   } catch {}
 }
-const base = () =>
-  [style.recipe, $("scene").value.trim() || (photo ? "保留参考照片的主体、构图和关键特征。" : "")]
+const base = () => {
+  if (!style) return "";
+  const example = $("example").value;
+  return [
+    example === "" ? style.recipe : style.scenes[Number(example)],
+    $("scene").value.trim() || (photo ? "保留参考照片的主体、构图和关键特征。" : ""),
+    style.negative ? "避免：" + style.negative : "",
+  ]
     .filter(Boolean)
     .join("\n");
+};
 function syncPrompt() {
   if (!custom) $("prompt").value = base();
-  $("chosen").textContent = style.name;
+  $("chosen").textContent = style?.name ?? "图鉴未加载";
   buttons();
 }
+function selectedLook() {
+  $("lookNote").textContent = style.note;
+  $("example").replaceChildren(
+    new Option("通用画风（输入自己的场景）", ""),
+    ...style.scenes.map((_, i) => new Option(`样片场景 ${i + 1} · ${style.caption}`, String(i))),
+  );
+  $("lookExamples").replaceChildren(
+    ...style.images.map((im, i) => {
+      const button = document.createElement("button"),
+        img = document.createElement("img");
+      button.type = "button";
+      button.title = "套用这张样片的原始提示词";
+      img.src = "./thumb/" + im.name;
+      img.onerror = () => {
+        $("catalogError").hidden = false;
+        $("catalogError").textContent = "FrameAtlas 样片缓存不完整，请修复图鉴。";
+      };
+      img.alt = style.name + " · 样片 " + (i + 1);
+      button.append(img);
+      button.onclick = () => {
+        $("example").value = String(i);
+        custom = false;
+        syncPrompt();
+      };
+      return button;
+    }),
+  );
+  syncPrompt();
+}
+$("example").onchange = () => {
+  custom = false;
+  syncPrompt();
+};
 function buttons() {
+  const tooLong = new TextEncoder().encode($("prompt").value).length > 6000;
+  $("promptLimit").hidden = !tooLong;
   $("generate").disabled =
+    !style ||
     reading ||
     strictBusy ||
-    !($("scene").value.trim() || photo || (custom && $("prompt").value.trim())) ||
-    !$("prompt").value.trim();
+    !(
+      $("scene").value.trim() ||
+      photo ||
+      $("example").value !== "" ||
+      (custom && $("prompt").value.trim())
+    ) ||
+    !$("prompt").value.trim() ||
+    tooLong;
 }
 function render() {
   $("tabs").replaceChildren(
@@ -51,22 +101,27 @@ function render() {
       .filter((x) => x.group === group)
       .map((l) => {
         const b = document.createElement("button"),
-          c = document.createElement("canvas"),
+          c = document.createElement("img"),
           n = document.createElement("small"),
           t = document.createElement("b");
         b.type = "button";
         b.className = "card";
-        b.setAttribute("aria-label", l.name + "，原创风格示意");
+        b.setAttribute("aria-label", l.name + "，FrameAtlas 原始样片");
         b.setAttribute("aria-pressed", String(style === l));
-        c.setAttribute("aria-hidden", "true");
-        n.textContent = "STUDY " + String(l.id).padStart(2, "0");
+        c.alt = l.name + " · FrameAtlas";
+        c.src = "./thumb/" + l.images[0].name;
+        c.onerror = () => {
+          $("catalogError").hidden = false;
+          $("catalogError").textContent = "FrameAtlas 样片缓存不完整，请修复图鉴。";
+        };
+        c.loading = "lazy";
+        n.textContent = l.sourceID + " · " + l.group;
         t.textContent = l.name;
         b.append(c, n, t);
-        painting(c, l);
         b.onclick = () => {
           style = l;
           custom = false;
-          syncPrompt();
+          selectedLook();
           render();
         };
         return b;
@@ -291,8 +346,19 @@ $("generate").onclick = () => {
 $("retry").onclick = () => {
   if (attempt) run(attempt, !attempt.accepted);
 };
-render();
-syncPrompt();
+try {
+  looks = await loadCatalog();
+  groups = [...new Set(looks.map((x) => x.group))];
+  style = looks[0];
+  group = style.group;
+  selectedLook();
+  render();
+} catch (e) {
+  $("catalogError").hidden = false;
+  $("catalogError").textContent = e.message;
+  $("chosen").textContent = "图鉴不可用";
+  buttons();
+}
 try {
   const key = sessionStorage.getItem(hold);
   if (key && /^[a-f0-9-]{36}$/.test(key)) run({ key, accepted: true }, false);

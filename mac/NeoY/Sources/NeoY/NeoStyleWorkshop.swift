@@ -21,7 +21,7 @@ enum NeoStyleWorkshop {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy":
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src \(NeoPersonalBrowser.origin)\(entry)api/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src \(NeoPersonalBrowser.origin)\(entry)api/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'",
   ]
   static func owns(_ p: String) -> Bool { p == alias || p.hasPrefix(entry) }
   static func action(_ p: String) -> String? {
@@ -32,6 +32,9 @@ enum NeoStyleWorkshop {
     _ p: String, _ method: String, _ h: [String: String],
     _ auth: (Bool) -> NeoPersonalBrowser.Proof?
   ) -> Reply {
+    if p == entry + "api/catalog" || p.hasPrefix(entry + "thumb/") {
+      return atlasAsset(p, method, h, auth)
+    }
     let urls: [String: (String, String, String, String)] = [
       entry: ("StyleWorkshop", "html", "text/html", "document"),
       entry + "style.css": ("StyleWorkshop", "css", "text/css", "style"),
@@ -71,6 +74,106 @@ enum NeoStyleWorkshop {
     }
     return r
   }
+  // Pinned external source, cached privately (not under File Server mounts).
+  // Never evaluate atlas.js or serve its source code; only the validated
+  // data manifest and bounded image blobs are visible to the signed owner.
+  static let atlasRevision = "fbaf6a9cb6c64d39ffa0eb869817445d5b25f379"
+  static let atlasSource = "https://github.com/lhlGitHub/frame-atlas"
+  static var atlasRoot: URL {
+    NeoYPaths.supportDirectory.appendingPathComponent("style-workshop-atlas", isDirectory: true)
+  }
+  private static func privateBytes(_ name: String, max: Int) -> Data? {
+    let root = atlasRoot
+    let manager = FileManager.default
+    guard let directory = try? manager.attributesOfItem(atPath: root.path),
+      directory[.type] as? FileAttributeType == .typeDirectory,
+      let owner = directory[.ownerAccountID] as? NSNumber, owner.uint32Value == getuid(),
+      let mode = directory[.posixPermissions] as? NSNumber, mode.intValue & 0o077 == 0
+    else { return nil }
+    let url = root.appendingPathComponent(name)
+    guard let a = try? manager.attributesOfItem(atPath: url.path),
+      a[.type] as? FileAttributeType == .typeRegular,
+      let fileOwner = a[.ownerAccountID] as? NSNumber, fileOwner.uint32Value == getuid(),
+      let permissions = a[.posixPermissions] as? NSNumber, permissions.intValue & 0o077 == 0,
+      let size = a[.size] as? NSNumber, (1...max).contains(size.intValue),
+      let bytes = try? Data(contentsOf: url), bytes.count == size.intValue
+    else { return nil }
+    return bytes
+  }
+  private struct Catalog: Decodable {
+    struct Look: Decodable {
+      struct Thumbnail: Decodable {
+        let name: String
+        let sha256: String
+      }
+      let id: Int
+      let sourceID: String
+      let name: String
+      let group: String
+      let recipe: String
+      let scenes: [String]
+      let images: [Thumbnail]
+    }
+    let source: String
+    let revision: String
+    let styles: [Look]
+  }
+  private static func catalog() -> (Data, Catalog)? {
+    guard let raw = privateBytes("catalog.json", max: 160_000),
+      let data = try? JSONDecoder().decode(Catalog.self, from: raw),
+      data.source == atlasSource, data.revision == atlasRevision, data.styles.count == 32
+    else { return nil }
+    let expected = Array(101...113) + Array(201...219)
+    var n = 0
+    for (i, look) in data.styles.enumerated() {
+      guard look.id == i + 1, look.sourceID == String(expected[i]),
+        !look.name.isEmpty, !look.group.isEmpty, !look.recipe.isEmpty,
+        look.recipe.utf8.count <= 2000, (1...2).contains(look.images.count),
+        look.scenes.count == look.images.count, look.scenes.allSatisfy({ $0.utf8.count <= 3500 })
+      else { return nil }
+      for (j, thumb) in look.images.enumerated() {
+        guard thumb.name == "\(i+1)-\(j+1).webp", thumb.sha256.count == 64,
+          thumb.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+      }
+      n += look.images.count
+    }
+    guard n == 33 else { return nil }
+    return (raw, data)
+  }
+  static func atlasReady() -> Bool { catalog() != nil }
+  private static func atlasAsset(
+    _ p: String, _ method: String, _ h: [String: String],
+    _ auth: (Bool) -> NeoPersonalBrowser.Proof?
+  ) -> Reply {
+    guard ["GET", "HEAD"].contains(method) else { return Reply(status: 405) }
+    let manifest = p == entry + "api/catalog"
+    guard h["service-worker"] == nil, h["sec-fetch-site"] == "same-origin",
+      manifest
+        ? (h["sec-fetch-dest"] == "empty" && h["x-neo-style"] == "art-v1")
+        : h["sec-fetch-dest"] == "image"
+    else { return Reply(status: 403) }
+    guard auth(false) != nil else { return Reply(status: 401) }
+    guard let (raw, data) = catalog() else { return Reply(status: 503) }
+    if manifest { return Reply(status: 200, body: method == "HEAD" ? nil : raw) }
+    let name = String(p.dropFirst((entry + "thumb/").count))
+    guard let thumb = data.styles.flatMap({ $0.images }).first(where: { $0.name == name }) else {
+      return Reply(status: 404)
+    }
+    guard let bytes = privateBytes(name, max: 262_144), bytes.count >= 12,
+      bytes.prefix(4) == Data("RIFF".utf8), Data(bytes[8..<12]) == Data("WEBP".utf8),
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == thumb.sha256,
+      let src = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(src) == 1,
+      CGImageSourceGetStatus(src) == .statusComplete,
+      let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
+      let w = properties[kCGImagePropertyPixelWidth as String] as? Int,
+      let h = properties[kCGImagePropertyPixelHeight as String] as? Int,
+      (1...1536).contains(w), (1...1536).contains(h),
+      CGImageSourceCreateImageAtIndex(src, 0, nil) != nil
+    else { return Reply(status: 503) }
+    return Reply(status: 200, body: method == "HEAD" ? nil : bytes, contentType: "image/webp")
+  }
+
   static func reject(
     _ op: String, _ method: String, _ h: [String: String], _ body: Data?, _ signed: () -> Bool
   ) -> Int? {
@@ -82,6 +185,7 @@ enum NeoStyleWorkshop {
     guard signed() else { return 401 }
     guard h["content-type"] == "application/json" else { return 415 }
     guard let b = body, !b.isEmpty else { return 400 }
+    if op == "generate", !atlasReady() { return 503 }
     return b.count <= (op == "generate" ? limit : 512) ? nil : 413
   }
   /// Read only complete, decodable PNG; reject trailing/polyglot files and images

@@ -14,11 +14,21 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 const req = createRequire(import.meta.url);
 const { chromium } = req(process.env.NEO_PLAYWRIGHT || "playwright");
+assert(process.env.NEO_ATLAS_CACHE, "validated private FrameAtlas cache required");
 const [fixture, bin] = process.argv.slice(2);
 assert.equal(path.basename(fixture || ""), "StyleWorkshopFixture");
 assert(path.isAbsolute(bin));
 const host = "my.neo.qili2.com";
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "neo-art-qa-")));
+const home = path.join(temp, "neo-home"),
+  support = path.join(home, "data", "app");
+fs.mkdirSync(support, { recursive: true, mode: 0o700 });
+fs.writeFileSync(path.join(home, "layout-v1"), "1\n", { mode: 0o600 });
+const atlas = path.join(support, "style-workshop-atlas");
+fs.cpSync(process.env.NEO_ATLAS_CACHE, atlas, { recursive: true });
+fs.chmodSync(atlas, 0o700);
+for (const file of fs.readdirSync(atlas)) fs.chmodSync(path.join(atlas, file), 0o600);
+const original = JSON.parse(fs.readFileSync(path.join(atlas, "catalog.json")));
 const wait = (t) => new Promise((r) => setTimeout(r, t));
 let children = [],
   proxy,
@@ -44,7 +54,7 @@ async function until(fn, label) {
   throw Error("Timed out: " + label + (last ? " " + last.message : ""));
 }
 function start(exe, args) {
-  let p = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"] });
+  let p = spawn(exe, args, { env: { ...process.env, NEO_HOME: home }, stdio: ["ignore", "ignore", "pipe"] });
   p.stderr.on("data", () => {});
   children.push(p);
   return p;
@@ -242,19 +252,44 @@ try {
   await page.locator("input[name=code]").fill(code);
   await page.locator("input[name=code]").evaluate((e) => e.form.requestSubmit());
   await page.locator(".card").first().waitFor();
-  assert.equal(await page.locator(".card").count(), 8);
-  let titles = new Set();
-  for (const tab of await page.locator("#tabs button").all()) {
-    await tab.click();
+  assert.equal(await page.locator("#tabs button").count(), 6);
+  let titles = new Set(),
+    seenThumbnails = new Set();
+  for (const name of await page.locator("#tabs button").allTextContents()) {
+    await page.getByRole("button", { name, exact: true }).click();
     for (const t of await page.locator(".card b").allTextContents()) titles.add(t);
+    const images = await page.locator(".card img").evaluateAll(async (imgs) => {
+      for (const img of imgs) {
+        img.loading = "eager";
+        await img.decode();
+      }
+      return imgs.map((img) => ({ src: img.src, width: img.naturalWidth }));
+    });
+    assert(images.every((i) => i.width > 0));
+    images.forEach((i) => seenThumbnails.add(i.src));
   }
   assert.equal(titles.size, 32);
+  assert.equal(seenThumbnails.size, 32);
+  assert.deepEqual([...titles].sort(), original.styles.map((x) => x.name).sort());
+  const double = original.styles.find((x) => x.images.length === 2);
+  await page.getByRole("button", { name: double.group, exact: true }).click();
+  await page.getByRole("button", { name: double.name + "，FrameAtlas 原始样片", exact: true }).click();
+  assert.equal(await page.locator("#lookExamples img").count(), 2);
+  await page.locator("#lookExamples img").evaluateAll(async (imgs) => {
+    for (const img of imgs) await img.decode();
+  });
+  await page.locator("#example").selectOption("1");
+  assert((await page.locator("#prompt").inputValue()).startsWith(double.scenes[1]));
+  assert(await page.locator("#generate").isEnabled());
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.getByRole("button", { name: "纸上绘", exact: true }).click();
-  await page.getByRole("button", { name: /晨雾水彩，/ }).click();
+  await page.getByRole("button", { name: original.styles[0].group, exact: true }).click();
+  await page
+    .getByRole("button", { name: original.styles[0].name + "，FrameAtlas 原始样片", exact: true })
+    .click();
   assert(await page.locator("#generate").isDisabled());
   await page.locator("#scene").fill("一只戴绿围巾的猫坐在木桥上。");
   assert((await page.locator("#prompt").inputValue()).includes("木桥"));
+  assert((await page.locator("#prompt").inputValue()).startsWith(original.styles[0].recipe));
   assert.equal(records.filter((r) => r[1].endsWith("/api/generate")).length, 0);
   const policy = await page.evaluate(async () => {
     const r = await fetch("./api/generate", {
@@ -320,7 +355,7 @@ try {
   loseNext = true;
   await page.locator("#generate").click();
   await page.locator("#retry").waitFor();
-  assert(lost);
+  assert(lost, JSON.stringify({post:records.filter(r=>r[1].endsWith("/api/generate")),message:await page.locator("#msg").textContent()}));
   assert.equal(count(), 1);
   await page.locator("#retry").click();
   await until(() => records.some((r) => r[1].endsWith("/api/status") && r[2] === 200), "admission readback");
@@ -364,10 +399,32 @@ try {
   assert(await page.locator("#retry").isHidden());
   assert.equal(records.filter((r) => r[1].endsWith("/api/generate")).length, generates);
   assert.equal(count(), 4);
+  assert.equal(
+    await gate("/style-workshop/thumb/1-1.webp", "GET", {
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-dest": "image",
+    }),
+    401,
+  );
+  assert.equal(
+    await gate("/style-workshop/api/catalog", "GET", {
+      "sec-fetch-site": "cross-site",
+      "sec-fetch-dest": "empty",
+      "x-neo-style": "art-v1",
+    }),
+    403,
+  );
+  fs.renameSync(atlas, atlas + "-withheld");
+  await page.reload();
+  await page.locator("#catalogError").waitFor();
+  assert(await page.locator("#generate").isDisabled());
+  assert.equal(await page.locator(".card").count(), 0);
+  assert((await page.locator("#catalogError").textContent()).includes("FrameAtlas"));
+  fs.renameSync(atlas + "-withheld", atlas);
   assert.equal(errors.length, 0, errors.join("; "));
   assert(!records.some((x) => x[1].includes("/files/")));
   console.log(
-    "PASS 390×844 Chromium: actual bundled route + Neo Personal login + Rust + synthetic seat; all 32; text, photo, scoped files, cross-origin/unsigned rejection, lost receipt retry -> one admission, valid PNG download, invalid result rejected, expired retry issues no second POST. No provider call.",
+    "PASS 390×844 Chromium: actual bundled route + Neo Personal login + Rust + synthetic seat; actual FrameAtlas 32 names/33 decoded thumbnails, scene prompts, missing cache denied; text, photo, scoped files, cross-origin/unsigned rejection, lost receipt retry -> one admission, valid PNG download, invalid result rejected, expired retry issues no second POST. No provider call.",
   );
 } finally {
   await browser?.close();

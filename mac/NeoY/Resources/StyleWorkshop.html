@@ -20,13 +20,20 @@
         <section class="shelf">
           <p class="eyebrow">01 &nbsp; / &nbsp; 图鉴</p>
           <h2>选择画风</h2>
-          <p class="note">32 种原创配方 · 小图是程序绘制的风格示意，不是模型样片。</p>
+          <p class="note">FrameAtlas 原版 32 种画风与真实示例 · 私人离线图鉴。</p>
+          <p id="catalogError" role="alert" hidden></p>
           <div id="tabs" role="group" aria-label="画风分类"></div>
           <div id="cards"></div>
         </section>
         <section class="bench">
           <p class="eyebrow">02 &nbsp; / &nbsp; 工作台</p>
-          <h2 id="chosen">晨雾水彩</h2>
+          <h2 id="chosen">正在加载画风…</h2>
+          <p id="lookNote" class="note"></p>
+          <div id="lookExamples"></div>
+          <label for="example">提示词模板</label>
+          <select id="example">
+            <option value="">通用画风（输入自己的场景）</option>
+          </select>
           <label for="scene">想画什么？</label
           ><textarea
             id="scene"
@@ -43,13 +50,14 @@
           </div>
           <p id="fileMessage" role="status"></p>
           <label for="prompt">生成提示词 <small>可编辑</small></label
-          ><textarea id="prompt" maxlength="1600" rows="4"></textarea
-          ><button type="button" id="reset">恢复此画风配方</button>
+          ><textarea id="prompt" maxlength="6000" rows="5"></textarea>
+          <p class="note" id="promptLimit" hidden>提示词超过 6000 字节，请缩短后生成。</p>
+          <button type="button" id="reset">恢复此画风配方</button>
           <p class="hint">
             点击生成才会把提示词和所选照片提交给 OpenAI 图像生成工具；照片不会进入公共素材库。结果保留 24
             小时，请及时保存。
           </p>
-          <button type="button" id="generate" class="primary">生成图片 ↗</button
+          <button type="button" id="generate" disabled class="primary">生成图片 ↗</button
           ><button type="button" id="retry" hidden>重试这次提交</button>
           <p id="msg" role="status" aria-live="polite"></p>
           <figure id="output" hidden>
@@ -59,6 +67,11 @@
         </section>
       </div>
     </main>
-    <footer>NEO STUDIO &nbsp; / &nbsp; ORIGINAL STYLE STUDIES</footer>
+    <footer>
+      NEO STUDIO · 画风与样片来源
+      <a href="https://github.com/lhlGitHub/frame-atlas" target="_blank" rel="noopener noreferrer"
+        >FrameAtlas</a
+      >（原作者，仅私人使用）
+    </footer>
   </body>
 </html>
