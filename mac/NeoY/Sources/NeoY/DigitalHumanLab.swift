@@ -393,7 +393,7 @@ final class DigitalHumanLab {
             vd = try await Self.inspect(vu, video: true, audio: false)
         }
         let ad = try await Self.inspect(au, video: false, audio: true)
-        guard vd >= 0.1, vd <= 120, ad >= 0.1, ad <= 120 else { throw DigitalHumanError.message("参考视频和声音需为 0.1–120 秒的有效素材") }
+        guard vd.isFinite, vd >= 0.1, ad >= 0.1, ad <= 120 else { throw DigitalHumanError.message("参考视频需有效；声音需为 0.1–120 秒") }
         if let max = method.maxVoiceS, ad > max { throw DigitalHumanError.message("\(method.name) 一次最多 \(Int(max)) 秒声音") }
         // Actor awaits above can interleave with another browser or agent submission.
         try requireWritable()
@@ -706,6 +706,21 @@ final class DigitalHumanLab {
         }
     }
 
+    private func retalkNotSubmittedOrTerminal(_ id: String) -> Bool {
+        let path = runDirectory(id).appendingPathComponent("videoretalk-receipt.json")
+        if !FileManager.default.fileExists(atPath: path.path) {
+            // A dangling symlink or inaccessible file is not proof of absence.
+            do { _ = try FileManager.default.attributesOfItem(atPath: path.path); return false }
+            catch let e as NSError { return e.domain == NSCocoaErrorDomain && e.code == NSFileNoSuchFileError }
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let bytes = try? Data(contentsOf: path), bytes.count <= 4096,
+              let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let state = obj["state"] as? String else { return false }
+        return ["FAILED", "CANCELED"].contains(state)
+    }
+
     private func finish(_ id: String, code: Int32, killed: Bool) async {
         guard let initial = run(id), ["running", "stopping"].contains(initial.status) else { return }
         let end = Date()
@@ -729,7 +744,13 @@ final class DigitalHumanLab {
                   r.expectedVoiceS.map({ abs(d - $0) <= (r.method == "happywan-r2v" ? 1.9 : 0.35) }) ?? true {
             r.status = "done"; r.outputDurationS = d
         } else {
-            r.status = code != 0 && (m?.free == false || (code == 75 && hasWorknodeReceipt(r))) ? "interrupted" : "failed"
+            // A new supervised Retalk run writes its receipt BEFORE creating
+            // any paid task. Missing receipt therefore proves it failed only
+            // during local preparation/free temporary uploads. A provider's
+            // terminal failure also proves the original task is no longer live.
+            let safeRetalkFailure = r.localAttempt != nil && r.method == "videoretalk-bailian"
+                && retalkNotSubmittedOrTerminal(r.id)
+            r.status = code != 0 && ((m?.free == false && !safeRetalkFailure) || (code == 75 && hasWorknodeReceipt(r))) ? "interrupted" : "failed"
             r.error = code == 0 ? "成品缺失、损坏或音视频时长不完整，未标记完成。" : Self.tail(dir.appendingPathComponent("run.log"))
             if r.status == "interrupted" { r.error = (r.error ?? "") + "\n远端状态及实际费用未确认，不会自动重新提交。" }
         }
