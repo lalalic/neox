@@ -22,6 +22,7 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertEqual(DigitalHumanSite.route("/digital-human/"), .page)
         XCTAssertEqual(DigitalHumanSite.route("/digital-human"), .page)
         XCTAssertEqual(DigitalHumanSite.route("/digital-human/app.mjs"), .page)
+        XCTAssertEqual(DigitalHumanSite.route("/digital-human/model-viewer.mjs"), .page)
         XCTAssertEqual(DigitalHumanSite.route("/digital-human/style.css"), .page)
         XCTAssertEqual(DigitalHumanSite.route("/digital-human/api/status"), .status)
         XCTAssertEqual(DigitalHumanSite.route("/digital-human/api/command"), .command)
@@ -121,6 +122,39 @@ final class DigitalHumanSiteTests: XCTestCase {
         XCTAssertEqual(method("paid").estimate(voiceS: 5, videoS: nil), 0.05, accuracy: 0.0001)
         do { _ = try lab.start(method: "external-none", video: v.id, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("unknown method") } catch {}
         do { _ = try lab.start(method: "free", video: nil, voice: a.id, prompt: nil, confirmUSD: nil); XCTFail("missing video") } catch {}
+    }
+
+    func testModelSourceIsPrivateAndNotAVideoInput() async throws {
+        let (lab, root) = try tempLab(methods: [method("free", free: true)])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = root.appendingPathComponent("head.glb")
+        var bin = [Float](arrayLiteral: 0,0,0, 1,0,0, 0,1,0).withUnsafeBufferPointer { Data(buffer: $0) }
+        bin.append([UInt32](arrayLiteral: 0,1,2).withUnsafeBufferPointer { Data(buffer: $0) })
+        let doc: [String: Any] = [
+            "asset": ["version": "2.0"], "buffers": [["byteLength": bin.count]],
+            "bufferViews": [["buffer":0,"byteOffset":0,"byteLength":36],["buffer":0,"byteOffset":36,"byteLength":12]],
+            "accessors": [["bufferView":0,"componentType":5126,"count":3,"type":"VEC3"],
+                          ["bufferView":1,"componentType":5125,"count":3,"type":"SCALAR"]],
+            "meshes": [["primitives": [["attributes":["POSITION":0],"indices":1]]]]
+        ]
+        var json = try JSONSerialization.data(withJSONObject: doc)
+        while json.count % 4 != 0 { json.append(32) }
+        var glb = Data()
+        func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { glb.append(contentsOf: $0) } }
+        u32(0x46546c67); u32(2); u32(28+json.count+bin.count)
+        u32(json.count); u32(0x4e4f534a); glb.append(json)
+        u32(bin.count); u32(0x004e4942); glb.append(bin)
+        try glb.write(to: f)
+        let asset = try await lab.addSource(path: f.path, kind: "model", label: "GNM head")
+        XCTAssertEqual(asset.kind, "model"); XCTAssertNil(asset.durationS)
+        XCTAssertEqual(lab.mediaURL("s/\(asset.id)")?.path, f.resolvingSymlinksInPath().path)
+        XCTAssertThrowsError(try lab.start(method: "free", video: asset.id, voice: nil, prompt: nil, confirmUSD: nil))
+        let headers = ["sec-fetch-site":"same-origin", "sec-fetch-dest":"empty"]
+        XCTAssertNil(DigitalHumanSite.rejection(.media("s/\(asset.id)"), method: "GET", headers: headers, body: nil) { true })
+        XCTAssertEqual(DigitalHumanSite.rejection(.media("s/\(asset.id)"), method: "GET", headers: headers, body: nil) { false }?.status, 401)
+        let invalid = root.appendingPathComponent("invalid.glb")
+        try Data("invalid".utf8).write(to: invalid)
+        do { _ = try await lab.addSource(path: invalid.path, kind: "model", label: nil); XCTFail("invalid model accepted") } catch {}
     }
 
     func testRatingsSummaryAndImport() async throws {

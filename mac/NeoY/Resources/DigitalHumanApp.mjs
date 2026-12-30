@@ -5,6 +5,8 @@
 // (digital_human_*), and window.neoDigitalHuman offers the same calls to
 // browsers without native WebMCP (WebHelm JS).
 
+import { parseGLB, viewer } from './model-viewer.mjs';
+
 const API = '/digital-human/api/';
 const HEADERS = { 'x-neo-digital-human': 'v1' };
 const FAMILY = { lip_sync: '只改嘴型', regenerate: '重画画面', external: '外部服务', avatar_3d: '3D 重建与驱动' };
@@ -146,15 +148,43 @@ function renderMethods() {
   $('methods').replaceChildren(h('thead', {}, head), h('tbody', {}, rows));
 }
 
+const activeModelViewers = new Map();
+function modelPreview(source) {
+  const panel = h('div', { class: 'model-preview' });
+  const canvas = h('canvas', { 'aria-label': '3D 模型', hidden: true });
+  const yaw = h('input', {type:'range', min:-180, max:180, value:0, 'aria-label':'旋转模型', hidden:true});
+  const detail = h('span',{class:'note', text:'GLB · 可旋转查看'});
+  const button = h('button',{text:'查看 3D 模型', onclick: async () => {
+    button.disabled = true;
+    try {
+      const response = await fetch(source.media_url, {credentials:'same-origin',cache:'no-store'});
+      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'model/gltf-binary') throw Error('模型读取失败');
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength > 24*1024*1024) throw Error('模型太大');
+      const asset = parseGLB(buffer);
+      if (!panel.isConnected) return;
+      const render = await viewer(asset,{canvas,yaw,still:true});
+      if (!panel.isConnected) {render.dispose();return;}
+      activeModelViewers.set(source.id,render);
+      canvas.hidden = yaw.hidden = false;
+      detail.textContent = `${asset.vertices.toLocaleString()} 顶点 · ${asset.triangles.toLocaleString()} 三角面 · 拖动或滑动旋转`;
+      button.hidden = true;
+    } catch(e) {detail.textContent = String(e.message || e); button.disabled = false;}
+  }});
+  panel.append(button,canvas,yaw,detail); return panel;
+}
 function renderSources() {
   const key = JSON.stringify(state.sources);
   if ($('sources').dataset.key === key) return;
   $('sources').dataset.key = key;
+  for (const render of activeModelViewers.values()) render.dispose();
+  activeModelViewers.clear();
   $('sources').replaceChildren(...(state.sources.length ? state.sources.map(s => h('div', { class: 'source' },
     h('div', { class: 'head' }, h('b', { text: s.label }),
-      h('span', { class: 'badge', text: `${s.kind === 'voice' ? '声音' : s.kind === 'image' ? '照片' : '视频'}${s.duration_s ? ' ' + secs(s.duration_s) : ''}` })),
+      h('span', { class: 'badge', text: `${s.kind === 'voice' ? '声音' : s.kind === 'image' ? '照片' : s.kind === 'model' ? '3D 模型' : '视频'}${s.duration_s ? ' ' + secs(s.duration_s) : ''}` })),
     s.kind === 'voice' ? h('audio', { controls: true, preload: 'none', src: s.media_url })
       : s.kind === 'image' ? h('img', { src: s.media_url, alt: s.label })
+      : s.kind === 'model' ? modelPreview(s)
       : h('video', { controls: true, preload: 'metadata', playsinline: true, src: s.media_url }),
     s.note ? h('div', { class: 'note', text: s.note }) : null,
     h('div', { class: 'path', text: s.path }),
@@ -353,7 +383,7 @@ const big = { readOnlyHint: false, consequentialHint: true };
 const TOOLS = [
   ['get_state', 'Read the digital-human playground: sources (your footage and voices with local paths and durations), every run (method, status, wall time, GPU time, cost, USD per output minute, ratings 1-5 for lip sync, realism, identity, background and overall, notes, error), the best-quality and best-value picks, the run form and the side-by-side view.', obj(), read],
   ['list_methods', 'List the talking-head methods with family (lip_sync keeps the original frames, regenerate redraws the picture, external is imported), where they run, price, limits, pros and cons, and the estimate for a video and voice (defaults to the ones picked in the page).', obj({ video: str('Source id of the video'), voice: str('Source id of the voice') }), read],
-  ['add_source', 'Add a video, voice or image file on this Mac to the playground by its full path.', obj({ path: str('Full path on this Mac'), kind: { type: 'string', enum: ['video', 'voice', 'image'] }, label: str('Short name'), note: str('Note') }, ['path']), act_],
+  ['add_source', 'Add a video, voice, image or GLB model file on this Mac to the playground by its full path.', obj({ path: str('Full path on this Mac'), kind: { type: 'string', enum: ['video', 'voice', 'image', 'model'] }, label: str('Short name'), note: str('Note') }, ['path']), act_],
   ['remove_source', 'Take a source off the playground (the file stays).', obj({ source_id: str('Source id') }, ['source_id']), act_],
   ['start_run', 'Start a runnable method on a video and voice. It uploads the footage to that method\'s service; a paid method spends money: pass confirm_cost_usd at least the estimate from list_methods, after the owner agreed to that amount. Kaggle runs one at a time and puts the footage in a private Kaggle dataset.', obj({ method: str('Method id'), video: str('Source id of the video'), voice: str('Source id of the voice'), prompt: str('Scene description for regenerate methods (video1 is the video, Audio 1 the voice)'), confirm_cost_usd: num('USD the owner agreed to spend') }, ['method', 'video', 'voice']), big],
   ['cancel_run', 'Stop a running run.', obj({ run_id: str('Run id') }, ['run_id']), act_],

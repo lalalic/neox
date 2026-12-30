@@ -801,7 +801,7 @@ public final class MCPServer {
                     let ext = url.pathExtension.lowercased()
                     self.serveStaticFile(relativePath: url.lastPathComponent, root: url.deletingLastPathComponent(),
                                          rangeHeader: range, headOnly: method == "HEAD", connection: connection,
-                                         mimeOverride: ext == "mov" || ext == "m4v" ? "video/mp4" : nil)
+                                         mimeOverride: ext == "glb" ? "model/gltf-binary" : (ext == "mov" || ext == "m4v" ? "video/mp4" : nil))
                 case .page:
                     break
                 }

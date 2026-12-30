@@ -131,3 +131,11 @@ checksum, audio/video verification and authenticated media routes apply.
 Optionally the bundled compositing engine accepts a verified neutral GNM
 mesh array of the matching shape/topology via --neutral-head; the original
 photographic frames outside the mouth remain unchanged.
+
+### Model assets
+
+The Sources tab accepts verified compact GLB 2.0 models (up to 24 MiB)
+through the existing private source API. They remain separate from video and
+voice inputs, and are viewable as rotatable 3D geometry using the shared local
+WebGL viewer. A GNM geometry-only fit is an untextured neutral head, not a
+photorealistic avatar or a complete animation rig.

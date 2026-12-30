@@ -181,8 +181,8 @@ export function performer(asset){
  };
 }
 
-export async function viewer(asset,{still=matchMedia('(prefers-reduced-motion: reduce)').matches}={}){
- const canvas=el('gnm-mesh'),gl=canvas.getContext('webgl2',{preserveDrawingBuffer:true,antialias:true});
+export async function viewer(asset,{still=matchMedia('(prefers-reduced-motion: reduce)').matches, canvas=el('gnm-mesh'), yaw=el('gnm-yaw')}={}){
+ const gl=canvas.getContext('webgl2',{preserveDrawingBuffer:true,antialias:true});
  if(!gl)throw Error('WebGL2 unavailable');
  const ratio=Math.min(2,window.devicePixelRatio||1);canvas.width=canvas.height=Math.round(512*ratio);
  function shader(type,src){const x=gl.createShader(type);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x}
@@ -230,7 +230,7 @@ void main(){vec3 n=normalize(gl_FrontFacing?nrm:-nrm);
  gl.uniform1f(gl.getUniformLocation(pg,'scale'),1.7/extent);
  const textured=gl.getUniformLocation(pg,'textured');
  gl.uniform1i(gl.getUniformLocation(pg,'map'),0);
- const turn=gl.getUniformLocation(pg,'turn'),yaw=el('gnm-yaw');
+ const turn=gl.getUniformLocation(pg,'turn');
  let pitch=0;
  function draw(){
   const a=Number(yaw.value)*Math.PI/180,c=Math.cos(a),s=Math.sin(a),cp=Math.cos(pitch),sp=Math.sin(pitch);

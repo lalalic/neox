@@ -70,7 +70,7 @@ struct NeoSpriteModelAsset: Equatable, Sendable {
             guard (int(view["buffer"]) ?? 0) == 0, view["byteStride"] == nil,
                   let length = int(view["byteLength"]), length >= 0 else { throw Failure.malformed }
             let offset = int(view["byteOffset"]) ?? 0
-            guard offset >= 0, offset + length <= binLength else { throw Failure.malformed }
+            guard offset >= 0, offset <= binLength, length <= binLength - offset else { throw Failure.malformed }
             return (bin + offset)..<(bin + offset + length)
         }
         let components = ["SCALAR": 1, "VEC2": 2, "VEC3": 3]
@@ -80,11 +80,12 @@ struct NeoSpriteModelAsset: Equatable, Sendable {
             let accessor = accessors[index]
             guard accessor["type"] as? String == type, let kind = int(accessor["componentType"]),
                   allowed.contains(kind), accessor["sparse"] == nil,
-                  let count = int(accessor["count"]), count > 0 else { throw Failure.malformed }
+                  let count = int(accessor["count"]), count > 0,
+                  count <= (type == "SCALAR" ? Self.maxTriangles * 3 : Self.maxVertices) else { throw Failure.malformed }
             let range = try slice(int(accessor["bufferView"]))
             let offset = int(accessor["byteOffset"]) ?? 0
             let size = count * components[type]! * widths[kind]!
-            guard offset >= 0, offset + size <= range.count else { throw Failure.malformed }
+            guard offset >= 0, offset <= range.count, size <= range.count - offset else { throw Failure.malformed }
             let start = range.lowerBound + offset
             return (data.subdata(in: start..<(start + size)), count, widths[kind]!)
         }

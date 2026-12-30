@@ -29,6 +29,7 @@ enum DigitalHumanSite {
         entry: Asset(name: "DigitalHuman", ext: "html", mime: "text/html; charset=utf-8", destination: "document"),
         entry + "style.css": Asset(name: "DigitalHumanStyle", ext: "css", mime: "text/css; charset=utf-8", destination: "style"),
         entry + "app.mjs": Asset(name: "DigitalHumanApp", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
+        entry + "model-viewer.mjs": Asset(name: "SpriteStudioGNM", ext: "mjs", mime: "text/javascript; charset=utf-8", destination: "script"),
     ]
 
     static let security = RecordingPlanSite.security

@@ -110,3 +110,7 @@ dialog pre { white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow:
   #runs { grid-template-columns: 1fr; }
   .run video { height: 60vh; }
 }
+
+.model-preview { display: grid; gap: 5px; }
+.model-preview canvas { width: 100%; aspect-ratio: 1; border-radius: 6px; background: #102027; touch-action: none; cursor: grab; }
+.model-preview input { width: 100%; }

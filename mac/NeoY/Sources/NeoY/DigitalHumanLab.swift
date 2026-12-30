@@ -63,7 +63,7 @@ struct DigitalHumanMethod: Codable, Equatable {
 
 struct DigitalHumanSource: Codable, Equatable {
     var id: String
-    var kind: String              // video | voice | image
+    var kind: String              // video | voice | image | model
     var label: String
     var path: String
     var durationS: Double?
@@ -131,6 +131,7 @@ final class DigitalHumanLab {
         "mp4": "video", "mov": "video", "m4v": "video", "webm": "video",
         "wav": "voice", "mp3": "voice", "m4a": "voice", "aac": "voice", "flac": "voice",
         "png": "image", "jpg": "image", "jpeg": "image", "webp": "image",
+        "glb": "model",
     ]
 
     let directory: URL
@@ -218,9 +219,16 @@ final class DigitalHumanLab {
             throw DigitalHumanError.message("找不到文件 \(url.path)")
         }
         guard let found = mediaExtensions[url.pathExtension.lowercased()] else {
-            throw DigitalHumanError.message("只支持视频、音频和图片文件")
+            throw DigitalHumanError.message("只支持视频、音频、图片和 GLB 3D 模型")
         }
         if let kind, kind != found { throw DigitalHumanError.message("这个文件是\(found)，不是\(kind)") }
+        if found == "model" {
+            let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
+            guard (28...NeoSpriteModelAsset.maxBytes).contains(size),
+                  let bytes = try? Data(contentsOf: url),
+                  (try? NeoSpriteModelAsset(sha256: NeoSpriteModelAsset.digest(bytes), glb: bytes).inspect()) != nil
+            else { throw DigitalHumanError.message("无效或不支持的 GLB 模型（最大 24 MiB）") }
+        }
         return (url, found)
     }
 
@@ -239,9 +247,9 @@ final class DigitalHumanLab {
     func addSource(path: String, kind: String?, label: String?, note: String? = nil) async throws -> DigitalHumanSource {
         let (url, found) = try Self.checkedMedia(path, kind: kind)
         if let existing = lab.sources.first(where: { $0.path == url.path }) { return existing }
-        let item = DigitalHumanSource(id: Self.newID(found == "voice" ? "a" : found == "image" ? "i" : "v"), kind: found,
+        let item = DigitalHumanSource(id: Self.newID(found == "voice" ? "a" : found == "image" ? "i" : found == "model" ? "m" : "v"), kind: found,
                                       label: (label?.isEmpty == false ? label! : url.lastPathComponent),
-                                      path: url.path, durationS: found == "image" ? nil : await Self.duration(url), note: note)
+                                      path: url.path, durationS: ["image", "model"].contains(found) ? nil : await Self.duration(url), note: note)
         lab.sources.append(item)
         save()
         return item
