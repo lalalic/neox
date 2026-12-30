@@ -199,6 +199,20 @@ async function showResult(key) {
 }
 async function run(a, send) {
   if (strictBusy) return;
+  // The server reaps idempotency records after 24h. Never replay an
+  // unacknowledged upload near that boundary; a new drawing needs a new click.
+  if (send) {
+    const wallAge = Date.now() - a.wall,
+      monoAge = performance.now() - a.monotonic;
+    if (![wallAge, monoAge].every((n) => Number.isFinite(n) && n >= 0 && n < 23 * 3600_000)) {
+      attempt = null;
+      saveKey(null);
+      $("retry").hidden = true;
+      $("msg").textContent = "这次提交的重试期限已过，不会重新提交。如需再画，请点击生成。";
+      buttons();
+      return;
+    }
+  }
   attempt = a;
   strictBusy = true;
   buttons();
@@ -272,7 +286,7 @@ $("generate").onclick = () => {
   }
   const key = crypto.randomUUID();
   const payload = { key, style: style.id, prompt: $("prompt").value.trim(), png: photo };
-  run({ key, payload, accepted: false }, true);
+  run({ key, payload, accepted: false, wall: Date.now(), monotonic: performance.now() }, true);
 };
 $("retry").onclick = () => {
   if (attempt) run(attempt, !attempt.accepted);

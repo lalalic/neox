@@ -347,10 +347,27 @@ try {
   await drive(true);
   await page.locator("#output").waitFor();
   assert.equal(count(), 3);
+  // Unacknowledged accepted request, still-open suspended tab, server TTL passed.
+  // A stale retry must never issue generate again, even if the server no longer remembers this key.
+  loseNext = true;
+  await page.locator("#generate").click();
+  await page.locator("#retry").waitFor();
+  assert.equal(count(), 4);
+  await drive(true);
+  const generates = records.filter((r) => r[1].endsWith("/api/generate")).length;
+  await page.evaluate(() => {
+    const old = Date.now.bind(Date);
+    Date.now = () => old() + 25 * 3600_000;
+  });
+  await page.locator("#retry").click();
+  await page.waitForFunction(() => document.querySelector("#msg").textContent.includes("重试期限已过"));
+  assert(await page.locator("#retry").isHidden());
+  assert.equal(records.filter((r) => r[1].endsWith("/api/generate")).length, generates);
+  assert.equal(count(), 4);
   assert.equal(errors.length, 0, errors.join("; "));
   assert(!records.some((x) => x[1].includes("/files/")));
   console.log(
-    "PASS 390×844 Chromium: actual bundled route + Neo Personal login + Rust + synthetic seat; all 32; text, photo, scoped files, cross-origin/unsigned rejection, lost receipt retry -> one admission, valid PNG download, invalid result rejected. No provider call.",
+    "PASS 390×844 Chromium: actual bundled route + Neo Personal login + Rust + synthetic seat; all 32; text, photo, scoped files, cross-origin/unsigned rejection, lost receipt retry -> one admission, valid PNG download, invalid result rejected, expired retry issues no second POST. No provider call.",
   );
 } finally {
   await browser?.close();

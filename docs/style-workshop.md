@@ -3,7 +3,7 @@ Open **Neo.app → 画风图片生成器…**, or open `/style-workshop/` on the
 
 1. Pick a look, type a subject or select a photo, and optionally edit the final visual description. Changing looks resets the edited prompt; tapping Generate is always required.
 2. JPEG/PNG/WebP photos are resized and re-encoded in the browser before submission. Choosing a file, changing a card, and typing never upload anything. Generate sends the chosen picture and prompt to OpenAI imagegen through the owner's existing `neo/dots` API pool. No paid alternate renderer or public gallery.
-3. Progress and a downloadable PNG appear on the same page. A reload resumes the last submission in that tab. A lost response retries the same request, not another drawing. A terminal failure requires an explicit new Generate action.
+3. Progress and a downloadable PNG appear on the same page. A reload resumes the last submission in that tab. A lost response retries the same request, not another drawing. Unacknowledged submissions older than 23 hours are never replayed. A terminal failure requires an explicit new Generate action.
 
 ## Boundaries
 - Only the signed gateway owns sign-in, exact asset paths, cookie checking, per-action intent/origin checks, and the menu item. No new MCP tool, DNS name, port, generic CLI, direct browser model API, public mount or credentials in JavaScript.
