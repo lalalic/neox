@@ -521,7 +521,7 @@ public final class MCPServer {
                 if let target = headerLines.first?.split(separator: " ").dropFirst().first,
                    let path = target.split(separator: "?", maxSplits: 1).first {
                     let detail = String(path)
-                    let bound = (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
+                    let bound = NeoStyleWorkshop.maxBytes(detail) ?? (NeoSpriteStudioAppearance.action(detail) != nil ? NeoSpriteStudioAppearance.maxBytes : nil)
                         ?? (NeoSpriteStudioGNM.action(detail) != nil ? NeoSpriteStudioGNM.maxBytes : nil)
                         ?? NeoSpriteStudioConcepts.action(detail)?.maxBytes ??
                         (NeoSpriteStudioWeb.processesStill(detail) ? NeoSpriteStill.maxBytes : nil)
@@ -757,6 +757,29 @@ public final class MCPServer {
                 }
             }
             UnifiedGatewayInFlight.shared.install(task, for: connection)
+            return
+        }
+        if personalHost && NeoStyleWorkshop.owns(path) {
+            func deliver(_ r: NeoStyleWorkshop.Reply) {
+                self.sendHTTP(connection: connection, status:r.status, body:r.body, contentType:r.contentType, extraHeaders:r.headers)
+            }
+            guard personalPolicy != nil, requestTarget == path else { deliver(.init(status:404)); return }
+            guard let action = NeoStyleWorkshop.action(path) else {
+                deliver(NeoStyleWorkshop.page(path,method,headers) { refresh in
+                    personalBrowser.proof(cookie:headers["cookie"],refresh:refresh)
+                })
+                return
+            }
+            if let code = NeoStyleWorkshop.reject(action,method,headers,body,{
+                personalBrowser.proof(cookie:headers["cookie"],refresh:false) != nil
+            }) {deliver(.init(status:code));return}
+            guard let body, let command = NeoStyleWorkshop.command(action,body) else {deliver(.init(status:422));return}
+            guard let bridge=personalBrowser.bridgeKey() else {deliver(.init(status:503));return}
+            let task = Task.detached(priority:.userInitiated) {
+                defer {UnifiedGatewayInFlight.shared.clear(for:connection)}
+                deliver(await NeoStyleWorkshop.forward(action,command,bridge,self.personalAdapterPort))
+            }
+            UnifiedGatewayInFlight.shared.install(task,for:connection)
             return
         }
         if personalHost && DigitalHumanSite.owns(path) {

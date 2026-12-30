@@ -30,6 +30,14 @@ targets:
         buildPhase: resources
       - path: Resources/RecordingPlanApp.mjs
         buildPhase: resources
+      - path: Resources/StyleWorkshop.html
+        buildPhase: resources
+      - path: Resources/StyleWorkshop.css
+        buildPhase: resources
+      - path: Resources/StyleWorkshopApp.mjs
+        buildPhase: resources
+      - path: Resources/StyleWorkshopLooks.mjs
+        buildPhase: resources
       - path: Resources/DigitalHuman.html
         buildPhase: resources
       - path: Resources/DigitalHumanStyle.css

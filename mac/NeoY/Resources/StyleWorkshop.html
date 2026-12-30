@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#f7f4ed" />
+    <title>画风工坊 · Neo</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header><span class="seal">画</span><span>NEO / 影像实验室</span></header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">STYLE WORKSHOP &nbsp; · &nbsp; NO. 01</p>
+        <h1>画风工坊<span>。</span></h1>
+        <p>一张照片，或一句画面描述。挑一种笔触，让它成为一幅画。</p>
+      </section>
+      <div class="body">
+        <section class="shelf">
+          <p class="eyebrow">01 &nbsp; / &nbsp; 图鉴</p>
+          <h2>选择画风</h2>
+          <p class="note">32 种原创配方 · 小图是程序绘制的风格示意，不是模型样片。</p>
+          <div id="tabs" role="group" aria-label="画风分类"></div>
+          <div id="cards"></div>
+        </section>
+        <section class="bench">
+          <p class="eyebrow">02 &nbsp; / &nbsp; 工作台</p>
+          <h2 id="chosen">晨雾水彩</h2>
+          <label for="scene">想画什么？</label
+          ><textarea
+            id="scene"
+            rows="3"
+            maxlength="900"
+            placeholder="例如：一只橘猫坐在雨后的窗边，看着温暖的街灯。"
+          ></textarea
+          ><label class="upload" for="photo"
+            ><span>＋ &nbsp; 参考照片 <small>可选</small></span
+            ><input id="photo" type="file" accept="image/jpeg,image/png,image/webp"
+          /></label>
+          <div id="photoBox" hidden>
+            <img id="thumb" alt="选中的参考照片" /><button type="button" id="remove">移除照片</button>
+          </div>
+          <p id="fileMessage" role="status"></p>
+          <label for="prompt">生成提示词 <small>可编辑</small></label
+          ><textarea id="prompt" maxlength="1600" rows="4"></textarea
+          ><button type="button" id="reset">恢复此画风配方</button>
+          <p class="hint">
+            点击生成才会把提示词和所选照片提交给 OpenAI 图像生成工具；照片不会进入公共素材库。结果保留 24
+            小时，请及时保存。
+          </p>
+          <button type="button" id="generate" class="primary">生成图片 ↗</button
+          ><button type="button" id="retry" hidden>重试这次提交</button>
+          <p id="msg" role="status" aria-live="polite"></p>
+          <figure id="output" hidden>
+            <img id="image" alt="本次生成的插画" />
+            <figcaption><a id="save" download="neo-style.png">保存 PNG ↓</a></figcaption>
+          </figure>
+        </section>
+      </div>
+    </main>
+    <footer>NEO STUDIO &nbsp; / &nbsp; ORIGINAL STYLE STUDIES</footer>
+  </body>
+</html>
