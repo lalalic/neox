@@ -27,7 +27,8 @@ class VideoRetalkTests(unittest.TestCase):
             (self.d / name).write_bytes(b"fixture")
 
     def process(self, **kw):
-        return retalk.process(self.d, self.out, poll_interval=0, wait_seconds=1, **kw)
+        with patch.object(retalk, "prepare_upload", return_value=(self.d / "video.mp4", self.d / "voice.mp3")):
+            return retalk.process(self.d, self.out, poll_interval=0, wait_seconds=1, **kw)
 
     def test_submit_once_poll_retry_download_retry(self):
         self.sources()
@@ -40,7 +41,7 @@ class VideoRetalkTests(unittest.TestCase):
                 return 0, {"url":"oss://fixture/" + Path(args[args.index("--file")+1]).name,"model":"videoretalk"}
             if args[1] == "retalk":
                 self.assertEqual(args[args.index("--video")+1], "oss://fixture/video.mp4")
-                self.assertEqual(args[args.index("--audio")+1], "oss://fixture/voice.wav")
+                self.assertEqual(args[args.index("--audio")+1], "oss://fixture/voice.mp3")
                 self.assertEqual(retalk.read(self.d / retalk.RECEIPT)["state"], "submitting")
                 self.assertIn("--async", args)
                 return 0, {"task_id": TASK}
@@ -167,7 +168,7 @@ if args[0]=='file':
 elif args[1]=='retalk':
  assert '--async' in args and '--timeout' in args
  assert args[args.index('--video')+1]=='oss://fixture/video.mp4'
- assert args[args.index('--audio')+1]=='oss://fixture/voice.wav'
+ assert args[args.index('--audio')+1]=='oss://fixture/voice.mp3'
  print(json.dumps({'task_id':os.environ['FIXTURE_TASK']}))
 elif args[1]=='task':
  assert args[args.index('--task-id')+1]==os.environ['FIXTURE_TASK']

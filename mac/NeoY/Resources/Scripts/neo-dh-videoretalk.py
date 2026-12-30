@@ -86,6 +86,44 @@ def verify(path):
         return False
 
 
+def media_info(path, kind):
+    raw = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+         "-show_streams", "-show_format", "-of", "json", str(path)], timeout=30)
+    data = json.loads(raw)
+    stream = next((x for x in data["streams"] if x.get("codec_type") == kind), None)
+    seconds = float(data["format"]["duration"])
+    if stream is None or not math.isfinite(seconds) or seconds <= 0:
+        raise RunError("Invalid prepared upload media")
+    return stream, seconds
+
+
+def prepare_upload(directory, staging):
+    """Compress for transfer, never truncate, reframe or overwrite source media."""
+    source, audio = directory / "video.mp4", directory / "voice.wav"
+    video, mp3 = staging / "video.mp4", staging / "voice.mp3"
+    old, old_seconds = media_info(source, "video")
+    _, voice_seconds = media_info(audio, "audio")
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(source),
+                    "-map", "0:v:0", "-an", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+                    "-preset", "fast", "-crf", "28", "-movflags", "+faststart", str(video)],
+                   check=True, timeout=180)
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(audio),
+                    "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                    "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)], check=True, timeout=60)
+    new, new_seconds = media_info(video, "video")
+    new_audio, new_voice_seconds = media_info(mp3, "audio")
+    if (any(old.get(k) != new.get(k) for k in ("width", "height", "nb_frames"))
+            or abs(old_seconds - new_seconds) > .08
+            or new_audio.get("codec_name") != "mp3" or abs(voice_seconds - new_voice_seconds) > .10):
+        raise RunError("Upload compression changed media dimensions, frame count or speech duration; no generation submitted")
+    # Some already-compressed videos are smaller than the CRF28 version.
+    if video.stat().st_size >= source.stat().st_size:
+        video = source
+    print(f"Prepared upload: video {video.stat().st_size} bytes; MP3 {mp3.stat().st_size} bytes; original durations preserved", flush=True)
+    return video, mp3
+
+
 def upload_media(path, label):
     # DashScope's temporary upload endpoint is independent of model billing.
     # Do not cross the paid submit boundary until both uploads are acknowledged.
@@ -137,8 +175,10 @@ def process(directory, output, resume_only=False, poll_interval=15, wait_seconds
                 if not p.is_file() or p.is_symlink() or p.stat().st_size <= 0:
                     raise RunError("Missing prepared source media")
             # Isolate slow uploads from the non-idempotent model creation.
-            video_url = upload_media(directory / "video.mp4", "Video")
-            audio_url = upload_media(directory / "voice.wav", "Audio")
+            with tempfile.TemporaryDirectory(prefix=".retalk-uploads-", dir=directory) as tmp:
+                video, audio = prepare_upload(directory, Path(tmp))
+                video_url = upload_media(video, "Video")
+                audio_url = upload_media(audio, "Audio")
             # Persist before the paid request. A lost receipt or interrupted
             # submission is ambiguous, so this run must never submit again.
             receipt = {"state": "submitting", "created_at": time.time()}
