@@ -86,6 +86,28 @@ def verify(path):
         return False
 
 
+def upload_media(path, label):
+    # DashScope's temporary upload endpoint is independent of model billing.
+    # Do not cross the paid submit boundary until both uploads are acknowledged.
+    # Retries create no generation tasks. No provider URL is logged.
+    for attempt in range(2):
+        print(f"Uploading {label} to temporary model storage ({attempt + 1}/2)", flush=True)
+        code, data = invoke(["file", "upload", "--file", str(path),
+                             "--model", "videoretalk", "--timeout", "90"], 105)
+        url = data.get("url")
+        if (code == 0 and data.get("model") == "videoretalk"
+                and isinstance(url, str) and len(url) <= 2048
+                and re.fullmatch(r"oss://[A-Za-z0-9._/-]+", url)):
+            print(f"{label} upload confirmed; no generation submitted yet", flush=True)
+            return url
+        if data.get("safe_error") in {"Arrearage", "InvalidApiKey", "DataInspectionFailed"}:
+            raise RunError(f"{label} upload rejected ({data['safe_error']}); no generation submitted")
+        if attempt == 0:
+            time.sleep(2)
+    raise RunError(f"{label} upload failed before paid submission; no generation submitted")
+
+
+
 def process(directory, output, resume_only=False, poll_interval=15, wait_seconds=1800):
     receipt_file = directory / RECEIPT
     lockfile = directory / ".videoretalk.lock"
@@ -114,14 +136,17 @@ def process(directory, output, resume_only=False, poll_interval=15, wait_seconds
                 p = directory / name
                 if not p.is_file() or p.is_symlink() or p.stat().st_size <= 0:
                     raise RunError("Missing prepared source media")
+            # Isolate slow uploads from the non-idempotent model creation.
+            video_url = upload_media(directory / "video.mp4", "Video")
+            audio_url = upload_media(directory / "voice.wav", "Audio")
             # Persist before the paid request. A lost receipt or interrupted
             # submission is ambiguous, so this run must never submit again.
             receipt = {"state": "submitting", "created_at": time.time()}
             save(receipt_file, receipt)
             code, accepted = invoke(
-                ["video", "retalk", "--video", str(directory / "video.mp4"),
-                 "--audio", str(directory / "voice.wav"), "--video-extension", "true",
-                 "--async", "--timeout", "900"], 930)
+                ["video", "retalk", "--video", video_url,
+                 "--audio", audio_url, "--video-extension", "true",
+                 "--async", "--timeout", "90"], 105)
             task_id = accepted.get("task_id")
             if not isinstance(task_id, str) or not TASK.fullmatch(task_id):
                 detail = accepted.get("safe_error")
