@@ -248,10 +248,28 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(base + "/style-workshop/");
+  // The domain root is a browser-only launcher; machine GET / remains MCP discovery.
+  await page.goto(base + "/");
+  assert(page.url().includes("/personal/login"));
+  assert.equal(await page.locator("input[name=return]").inputValue(), "/apps/");
   await page.locator("input[name=code]").fill(code);
   await page.locator("input[name=code]").evaluate((e) => e.form.requestSubmit());
+  await page.getByRole("heading", { name: "Neo 小程序" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/apps/");
+  const cards = await page.locator("a.app").evaluateAll((els) => els.map(x=>x.getAttribute("href")));
+  assert.deepEqual(cards, ["/style-workshop/","/digital-human/","/sprite-studio/","/sprite-studio/live/","/recording-plan/","/dots","/dashboard/"]);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const root = await page.evaluate(async () => {
+    const r = await fetch("/");
+    return {status:r.status,data:await r.json(),forbidden:(await fetch("/apps/")).status};
+  });
+  assert.equal(root.status, 200);
+  assert.equal(root.data.mcp_endpoint, "/mcp");
+  assert.equal(root.forbidden, 403);
+  assert.equal(await page.locator("a.app").first().evaluate(el=>getComputedStyle(el).display),"grid");
+  await page.locator('a.app[href="/style-workshop/"]').click();
   await page.locator(".card").first().waitFor();
+  console.log("PASS domain home signed in, seven app cards, responsive CSS, existing MCP discovery, no extra login");
   assert.equal(await page.locator("#tabs button").count(), 6);
   let titles = new Set(),
     seenThumbnails = new Set();

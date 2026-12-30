@@ -85,6 +85,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem(title: "Get A Sign-In Code",
                                 action: #selector(copyPersonalCodeFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Show Sprite", action: #selector(showSpriteFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Neo 小程序…", action: #selector(showMiniAppsFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "录制计划…", action: #selector(showRecordingPlansFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "画风图片生成器…", action: #selector(showStyleWorkshopFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "数字人 Playground…", action: #selector(showDigitalHumanFromMenu), keyEquivalent: ""))
@@ -134,6 +135,7 @@ final class NeoYAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
     @objc private func showSpriteFromMenu() { spriteController.setEnabled(true) }
+    @objc private func showMiniAppsFromMenu() { RecordingPlanDesignMode.open(NeoMiniAppsPage.pageURL, sessionKey: "NeoMiniAppsSession") }
     @objc private func showRecordingPlansFromMenu() { showTourWindow() }
     @objc private func showStyleWorkshopFromMenu() { RecordingPlanDesignMode.open(NeoStyleWorkshop.pageURL, sessionKey:"NeoStyleWorkshopSession") }
     @objc private func showDigitalHumanFromMenu() {

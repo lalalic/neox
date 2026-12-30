@@ -700,6 +700,20 @@ public final class MCPServer {
         // Opt-in owner-browser routes. Machine auth and OAuth retain their original paths.
         let personalHost = headers["host"] == NeoPersonalBrowser.host
         let personalPolicy = personalHost ? personalBrowser.policy() : nil
+        // Browser navigation to the personal domain opens the launcher.
+        // The machine-readable GET / MCP discovery response is unchanged.
+        if personalHost && (path != "/" || personalPolicy != nil) && NeoMiniAppsPage.owns(path, method: method, headers: headers) {
+            guard requestTarget == path else {
+                sendHTTP(connection: connection, status: 404, body: nil, extraHeaders: NeoMiniAppsPage.security)
+                return
+            }
+            let reply = NeoMiniAppsPage.page(path, method: method, headers: headers, enabled: personalPolicy != nil) { refresh in
+                personalBrowser.proof(cookie: headers["cookie"], refresh: refresh)
+            }
+            sendHTTP(connection: connection, status: reply.status, body: reply.body,
+                     contentType: "text/html; charset=utf-8", extraHeaders: reply.headers)
+            return
+        }
         if personalHost && NeoSpriteStudioLive.owns(path) {
             let page = NeoSpriteStudioLive.reply(method: method, path: path, target: requestTarget,
                 headers: headers, enabled: personalPolicy != nil, root: studioLiveRoot) { refresh in
