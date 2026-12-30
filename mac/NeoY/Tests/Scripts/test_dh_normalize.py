@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
+import wave
+import math
 import subprocess
 import sys
 import tempfile
@@ -82,6 +85,74 @@ class NormalizationTest(unittest.TestCase):
         _,_,r=media.normalize(still,self.voice,self.run)
         self.assertEqual((r["video"]["width"],r["video"]["height"],r["video"]["frames"]),(128,96,125))
         self.assertTrue(r["source"]["still_image"])
+
+    def _streaming_fixture(self, frames=24_013):
+        with wave.open(str(self.voice),"wb") as wav:
+            wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24_000)
+            wav.writeframes(b"".join(struct.pack("<h",int(8000*math.sin(i*.04))) for i in range(frames)))
+        raw = bytearray(self.voice.read_bytes())
+        self.assertEqual(raw[36:40], b"data")
+        struct.pack_into("<I", raw, 4, media.STREAMING_RIFF)
+        struct.pack_into("<I", raw, 40, media.STREAMING_DATA)
+        self.voice.write_bytes(raw)
+        return bytes(raw)
+
+    def test_real_streaming_pcm_sentinel_copy_and_mp3(self):
+        raw = self._streaming_fixture()
+        before = subprocess.run([self.ff,"-nostdin","-v","error","-xerror","-i",str(self.voice),
+                                 "-map","0:a:0","-f","null","-"],capture_output=True,timeout=30)
+        self.assertNotEqual(before.returncode,0,"streaming placeholder must reproduce strict-decoder failure")
+        fixed, proof = media.prepare_voice_input(self.voice,self.d)
+        repaired = fixed.read_bytes()
+        expected = bytearray(raw)
+        struct.pack_into("<I", expected, 4, len(raw)-8)
+        struct.pack_into("<I", expected, 40, len(raw)-44)
+        self.assertEqual(repaired, bytes(expected))
+        self.assertEqual(raw, self.voice.read_bytes())
+        self.assertEqual(proof["samples"],24_013)
+        self.assertEqual(proof["pcm_sha256"],hashlib.sha256(raw[44:]).hexdigest())
+        self.assertEqual(fixed.stat().st_mode&0o777,0o600)
+        self.shot("96x64",25,1.2)
+        _,_,r=media.normalize(self.video,self.voice,self.run)
+        self.assertEqual(r["source"]["streaming_pcm_header_repair"]["samples"],24_013)
+        self.assertAlmostEqual(r["source"]["voice_duration_s"],24_013/24_000,places=6)
+        self.assertLess(abs(r["voice"]["duration_s"]-24_013/24_000),.10)
+        self.assertEqual(raw, self.voice.read_bytes())
+        self.assertFalse((self.run/"normalized"/"speech-fixed.wav").exists())
+
+    def test_ordinary_truncated_riff_rejected_before_upload(self):
+        raw = self.voice.read_bytes()
+        self.voice.write_bytes(raw[:-4])
+        with self.assertRaisesRegex(media.MediaError, "truncated"):
+            media.prepare_voice_input(self.voice,self.d)
+        self.shot("96x64",25,1)
+        with self.assertRaises(media.MediaError):
+            media.normalize(self.video,self.voice,self.run)
+        self.assertFalse((self.run/"normalized").exists())
+
+    def test_corrupt_ordinary_data_length_with_matching_riff_size_rejected(self):
+        raw = bytearray(self._streaming_fixture())
+        struct.pack_into("<I",raw,4,len(raw)-8)
+        struct.pack_into("<I",raw,40,len(raw)-44+16)
+        self.voice.write_bytes(raw)
+        with self.assertRaisesRegex(media.MediaError,"Truncated ordinary RIFF chunk"):
+            media.prepare_voice_input(self.voice,self.d)
+
+    def test_streaming_sentinel_requires_strict_pcm_and_alignment(self):
+        raw=self._streaming_fixture()
+        self.voice.write_bytes(raw[:-1])
+        with self.assertRaisesRegex(media.MediaError,"block-misaligned"):
+            media.prepare_voice_input(self.voice,self.d)
+        broken=bytearray(raw)
+        struct.pack_into("<H",broken,32,3)
+        self.voice.write_bytes(broken)
+        with self.assertRaises(media.MediaError):
+            media.prepare_voice_input(self.voice,self.d)
+        broken=bytearray(raw)
+        struct.pack_into("<I",broken,40,media.STREAMING_DATA+2)
+        self.voice.write_bytes(broken)
+        with self.assertRaisesRegex(media.MediaError,"Unsupported streaming"):
+            media.prepare_voice_input(self.voice,self.d)
 
     def test_invalid_source_no_published_pair(self):
         self.video.write_bytes(b"not media")

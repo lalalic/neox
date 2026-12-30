@@ -115,3 +115,37 @@ UI shows the actual original → normalized media sizes.
   Additional tests verify 30→25fps conversion, smaller non-upscaled inputs,
   rotated/anamorphic geometry, stills, digest tampering and invalid-input
   rejection. These measurements are synthetic, not claims about all footage.
+
+### Unfinalized streaming PCM WAV headers (regression)
+Some voice-generation writers produce an ordinary RIFF WAV with exactly
+`0x7fffffbf` RIFF and `0x7fffff9b` data size placeholders. The frames are
+present but FFmpeg's strict decoder rejects the corrupt header. The canonical
+preprocessor now recognizes **only** that known 44-byte PCM16 envelope,
+validates channel/sample/byte rates, block alignment, and the entire available
+final PCM payload, then repairs the two length words in a 0600 temporary
+copy. The original remains unchanged; the copied PCM hash and actual sample
+count are checked and recorded privately. The exact sample duration must
+match the repaired stream; normal strict `-xerror` decode and output
+verification remain enabled. No arbitrary truncated regular RIFF/WAV,
+malformed placeholder, incomplete data chunk or partial PCM frame is accepted.
+
+A real local regression (authorized source, no upload): 784,649 PCM frames,
+24kHz mono, 32.693708s, header-only repair and original fingerprint unchanged.
+The strict complete normalization yielded MP3 197,036 bytes (32.693750s),
+and H.264 720×1280, 820 frames, 32.8s, 2,582,153 bytes. Added synthetic
+regressions expressly reproduce strict failure with a streaming header and
+verify byte-for-byte sample preservation and ordinary truncation rejection.
+
+An interrupted Retalk run with a genuinely absent pre-submission receipt is
+eligible for a **fresh explicitly authorized** submission only after its
+exact local attempt has a terminal receipt. A known exact provider
+FAILED/CANCELED receipt also permits a fresh explicit retry, without implying
+zero cost. Missing directories, dangling links, permissions, unknown/invalid
+receipt content and an unresolved local watcher fail closed. Same request UUID
+still returns its original run. The standalone real POSIX gate fixture can be
+run without launching the app:
+```sh
+swiftc -parse-as-library mac/NeoY/Sources/NeoY/DigitalHumanRetalkReceipt.swift \
+  mac/NeoY/Tests/Fixtures/run-retalk-receipt-gate.swift -o /tmp/retalk-receipt-check
+/tmp/retalk-receipt-check
+```

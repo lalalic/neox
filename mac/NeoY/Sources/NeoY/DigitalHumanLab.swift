@@ -405,9 +405,13 @@ final class DigitalHumanLab {
         if method.provider == "kaggle", lab.runs.contains(where: { $0.method == id && (busy($0) || providerReceipt($0) != nil) }) {
             throw DigitalHumanError.message("Kaggle 有运行尚未确认结束，可恢复原任务；不要重传素材。")
         }
-        if lab.runs.contains(where: {
-            $0.method == id && $0.video == video && $0.voice == voice && $0.status == "interrupted"
-                && (!method.free || hasWorknodeReceipt($0))
+        if lab.runs.contains(where: { prior in
+            guard prior.method == id, prior.video == video, prior.voice == voice else { return false }
+            if prior.method == "videoretalk-bailian",
+               ["interrupted", "cancelled"].contains(prior.status) {
+                return !retalkNotSubmittedOrTerminal(prior.id, requireLocalEnd: true)
+            }
+            return prior.status == "interrupted" && (!method.free || hasWorknodeReceipt(prior))
         }) { throw DigitalHumanError.message("先核对中断的旧任务；不能确认费用和状态时勿重复生成。") }
         let estimate = method.estimate(voiceS: ad, videoS: vd)
         let budget: Double
@@ -706,19 +710,13 @@ final class DigitalHumanLab {
         }
     }
 
-    private func retalkNotSubmittedOrTerminal(_ id: String) -> Bool {
-        let path = runDirectory(id).appendingPathComponent("videoretalk-receipt.json")
-        if !FileManager.default.fileExists(atPath: path.path) {
-            // A dangling symlink or inaccessible file is not proof of absence.
-            do { _ = try FileManager.default.attributesOfItem(atPath: path.path); return false }
-            catch let e as NSError { return e.domain == NSCocoaErrorDomain && e.code == NSFileNoSuchFileError }
-        }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
-              attrs[.type] as? FileAttributeType == .typeRegular,
-              let bytes = try? Data(contentsOf: path), bytes.count <= 4096,
-              let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let state = obj["state"] as? String else { return false }
-        return ["FAILED", "CANCELED"].contains(state)
+    func retalkNotSubmittedOrTerminal(_ id: String, requireLocalEnd: Bool = false) -> Bool {
+        guard id.range(of: "^r-[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$", options: .regularExpression) != nil else { return false }
+        let disposition = DigitalHumanRetalkReceipt.disposition(directory: runDirectory(id))
+        let ended = run(id).map { prior in
+            !busy(prior) && receipt(prior).map { ["done", "failed", "stopped", "timeout"].contains($0.state) } == true
+        } ?? false
+        return DigitalHumanRetalkReceipt.permitsFreshRetry(disposition, requireLocalEnd: requireLocalEnd, localEnded: ended)
     }
 
     private func finish(_ id: String, code: Int32, killed: Bool) async {

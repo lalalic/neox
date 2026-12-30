@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import tempfile
 from fractions import Fraction
@@ -204,6 +205,90 @@ def checked_pair(directory):
         raise MediaError("Invalid normalization receipt") from None
 
 
+# Some streaming PCM writers finalize neither RIFF length nor data length:
+# their exact placeholder pair is 0x7fffffbf / 0x7fffff9b. This is not a
+# general truncated-WAV repair. Only the known minimal, unambiguous 44-byte
+# PCM16 envelope is recognized; all samples must be present and block aligned.
+STREAMING_RIFF = 0x7fffffbf
+STREAMING_DATA = 0x7fffff9b
+
+
+def prepare_voice_input(original, scratch):
+    size = original.stat().st_size
+    with original.open("rb") as source:
+        header = source.read(44)
+        if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            return original, None
+        if len(header) < 12:
+            raise MediaError("Invalid RIFF/WAVE header")
+        declared = struct.unpack_from("<I", header, 4)[0]
+        if declared != STREAMING_RIFF:
+            # Check ordinary RIFF length and every bounded chunk. Never pardon
+            # incomplete packets/truncation just because FFmpeg can decode part.
+            end = declared + 8
+            if end != size or end < 12:
+                raise MediaError("Ordinary RIFF/WAV has an inconsistent or truncated length")
+            offset = 12
+            while offset < end:
+                if end - offset < 8:
+                    raise MediaError("Truncated ordinary RIFF chunk")
+                source.seek(offset)
+                chunk = source.read(8)
+                if len(chunk) != 8:
+                    raise MediaError("Truncated ordinary RIFF chunk")
+                length = struct.unpack_from("<I", chunk, 4)[0]
+                offset += 8 + length + (length & 1)
+                if offset > end:
+                    raise MediaError("Truncated ordinary RIFF chunk")
+            return original, None
+
+        if (len(header) != 44 or header[12:20] != b"fmt " + struct.pack("<I", 16)
+                or header[36:44] != b"data" + struct.pack("<I", STREAMING_DATA)):
+            raise MediaError("Unsupported streaming WAV header; no samples guessed")
+        pcm, channels, sample_rate, byte_rate, align, bits = struct.unpack_from("<HHIIHH", header, 20)
+        payload = size - 44
+        if (pcm != 1 or bits != 16 or not 1 <= channels <= 8 or not 8000 <= sample_rate <= 192000
+                or align != channels * 2 or byte_rate != sample_rate * align
+                or not 0 < payload < STREAMING_DATA or payload % align != 0):
+            raise MediaError("Invalid or block-misaligned streaming PCM; no samples guessed")
+
+        repaired = Path(scratch) / "speech-fixed.wav"
+        fixed = bytearray(header)
+        struct.pack_into("<I", fixed, 4, size - 8)
+        struct.pack_into("<I", fixed, 40, payload)
+        count = 0
+        digest = hashlib.sha256()
+        with repaired.open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(fixed)
+            while True:
+                block = source.read(1024 * 1024)
+                if not block:
+                    break
+                count += len(block)
+                digest.update(block)
+                output.write(block)
+            output.flush()
+            os.fsync(output.fileno())
+        if count != payload or repaired.stat().st_size != size:
+            raise MediaError("Streaming PCM changed during private repair")
+        # Confirm the private copy differs solely in the two size words.
+        copied = hashlib.sha256()
+        with repaired.open("rb") as f:
+            if f.read(44) != bytes(fixed):
+                raise MediaError("Private WAV header validation failed")
+            while True:
+                block = f.read(1024 * 1024)
+                if not block:
+                    break
+                copied.update(block)
+        if copied.digest() != digest.digest():
+            raise MediaError("Private WAV sample validation failed")
+        return repaired, {"samples": payload // align, "sample_rate": sample_rate,
+                          "channels": channels, "pcm_bytes": payload,
+                          "pcm_sha256": digest.hexdigest(), "header_only": True}
+
+
 def normalize(video, voice, directory):
     video = Path(video).resolve(strict=True)
     voice = Path(voice).resolve(strict=True)
@@ -216,18 +301,27 @@ def normalize(video, voice, directory):
             raise MediaError("This run's normalized inputs belong to different source files")
         return v, a, receipt
 
-    vid, snd = metadata(video), metadata(voice)
+    vid = metadata(video)
     source = stream(vid, "video")
     tw, th = target_size(source)
     still = video.suffix.lower() in IMAGE_EXTENSIONS
     dur = 5.0 if still else seconds(vid, "video")  # still images have no timeline
-    speech_dur = seconds(snd, "audio")
-    if not (0 < speech_dur <= 120.000001):
-        raise MediaError("Narration must be no longer than 120 seconds")
     source_fps = rational(source.get("avg_frame_rate"))
     exact_source_frames = frame_count(source) if not still and source_fps == 25 and rational(source.get("r_frame_rate")) == 25 else None
 
     with tempfile.TemporaryDirectory(prefix=".normalize-", dir=directory) as temp:
+        voice_input, repair = prepare_voice_input(voice, temp)
+        snd = metadata(voice_input)
+        speech_dur = seconds(snd, "audio")
+        if repair is not None:
+            expected_pcm = repair["samples"] / repair["sample_rate"]
+            if abs(speech_dur - expected_pcm) > 1 / repair["sample_rate"]:
+                raise MediaError("Repaired PCM duration does not match the exact sample count")
+            speech_dur = expected_pcm
+            print(f"Recognized streaming WAV header; private header-only repair preserved "
+                  f"{repair['samples']} PCM frames at {repair['sample_rate']} Hz", flush=True)
+        if not (0 < speech_dur <= 120.000001):
+            raise MediaError("Narration must be no longer than 120 seconds")
         dest = Path(temp) / "ready"
         dest.mkdir(mode=0o700)
         visual = dest / "video.mp4"
@@ -255,7 +349,7 @@ def normalize(video, voice, directory):
             if copy.exists():
                 copy.unlink()
 
-        run(common + ["-i", voice, "-map", f"0:{stream(snd, 'audio')['index']}", "-vn", "-map_metadata", "-1", "-map_chapters", "-1",
+        run(common + ["-i", voice_input, "-map", f"0:{stream(snd, 'audio')['index']}", "-vn", "-map_metadata", "-1", "-map_chapters", "-1",
                       "-ar", "16000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "48k", audio], 120)
 
         # Validate actual output; a successful ffmpeg exit alone is not enough.
@@ -271,6 +365,8 @@ def normalize(video, voice, directory):
                        "video_display_size": display_size(source), "video_fps": str(source_fps), "still_image": still},
             "video": record(visual, v), "voice": record(audio, a),
         }
+        if repair is not None:
+            receipt["source"]["streaming_pcm_header_repair"] = repair
         for path in [visual, audio]:
             path.chmod(0o600)
         with (dest / "receipt.json").open("x", encoding="utf-8") as f:
