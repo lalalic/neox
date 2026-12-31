@@ -131,6 +131,17 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         let dashboard = UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/", browserAuthorized: true, bearerAuthorized: false)
         XCTAssertEqual(dashboard?.path, "/")
         XCTAssertEqual(dashboard?.port, 8787)
+        // The shared chart engine and the Job chart read behind the Workflow tab and the JEL.
+        for asset in ["project-chart.js", "project-chart.css"] {
+            XCTAssertEqual(UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/" + asset,
+                browserAuthorized: true, bearerAuthorized: false)?.path, "/" + asset)
+            XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/" + asset,
+                browserAuthorized: false, bearerAuthorized: false))
+        }
+        XCTAssertEqual(UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/job-chart",
+            browserAuthorized: true, bearerAuthorized: false)?.path, "/api/job-chart")
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: "/relay/api/job-chart",
+            browserAuthorized: true, bearerAuthorized: false))
         let relay = UnifiedGatewayRoute.match(method: "POST", path: "/relay/api/mobile/job-cancel", browserAuthorized: false, bearerAuthorized: true)
         XCTAssertEqual(relay?.path, "/api/mobile/job-cancel")
         XCTAssertFalse(relay?.requiresModelToken == true)

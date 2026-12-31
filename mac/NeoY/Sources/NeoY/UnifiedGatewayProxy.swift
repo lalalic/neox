@@ -28,11 +28,12 @@ enum UnifiedGatewayRoute {
     static let dashboardAssets: Set<String> = [
         "", "index.html", "dashboard.css", "dashboard.js", "dashboard-config.js",
         "pwa.js", "service-worker.js", "manifest.webmanifest",
-        "vendor/markdown-it.min.js", "icons/icon-180.png",
+        "vendor/markdown-it.min.js", "project-chart.js", "project-chart.css",
+        "icons/icon-180.png",
         "icons/icon-192.png", "icons/icon-512.png"
     ]
     private static let relayReads: Set<String> = [
-        "version", "jobs", "job", "events", "runtime-summary", "status", "usage",
+        "version", "jobs", "job", "job-chart", "events", "runtime-summary", "status", "usage",
         "graphs", "graph-symbol", "decision-audit", "execution-router-rules",
         "troubleshooter-qa"
     ]
