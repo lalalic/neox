@@ -152,6 +152,10 @@ final class NeoPersonalBrowserTests: XCTestCase {
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("https://host.example",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("//host.example",policy:p),"/dots")
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/files/private/a%20b",policy:p),"/files/private/a%20b")
+        GatewayMountRegistry.shared.install(nil)
+        XCTAssertEqual(NeoPersonalBrowser.loginTarget("/dashboard/#/jel/example%7Ctest",policy:p),"/dots",
+                       "Job links exist only while a service publishes them")
+        GatewayMountRegistry.shared.install(GatewayMount.parse(Data(relayGatewayRoutes.utf8), port: 8787))
         XCTAssertEqual(NeoPersonalBrowser.loginTarget("/dashboard/#/jel/example%7Ctest",policy:p),"/dashboard/#/jel/example%7Ctest")
     }
     @MainActor

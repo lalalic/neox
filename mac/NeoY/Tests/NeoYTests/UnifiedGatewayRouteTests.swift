@@ -7,7 +7,99 @@ private final class DashboardNoRedirect: NSObject, URLSessionTaskDelegate, @unch
         newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){completionHandler(nil)}
 }
 
+/// Agents Relay's own `/gateway-routes.json` (agents-relay rust/src/gateway_routes.rs).
+let relayGatewayRoutes = #"""
+{"schemaVersion":1,"service":"agents-relay",
+ "ui":{"prefix":"/dashboard/","upstream":"/","jobLink":"/dashboard/#/jel/{scope}",
+   "assets":["","index.html","dashboard.css","dashboard.js","dashboard-config.js","pwa.js","service-worker.js",
+     "manifest.webmanifest","vendor/markdown-it.min.js","project-chart.js","project-chart.css",
+     "icons/icon-180.png","icons/icon-192.png","icons/icon-512.png"]},
+ "api":{"prefix":"/relay/api/","upstream":"/api/",
+   "browser":{"GET":["version","jobs","job","job-chart","events","runtime-summary","status","usage","graphs",
+       "graph-symbol","decision-audit","execution-router-rules","troubleshooter-qa"],
+     "POST":["job-action","task-action","job-state","task-state","control","task-command","execution-report","router-test"],
+     "PUT":["execution-router-rules","troubleshooter-qa"]},
+   "bearer":{"GET":["events","mobile/jobs","mobile/job-jel","mobile/job-tasks","mobile/job-activity","mobile/events"],
+     "POST":["mobile/job-cancel","mobile/job-pause","mobile/job-resume"]},
+   "bearerRewrite":{"events":"mobile/job-history"},"historyOnly":["events"],
+   "csrfAlways":["execution-report"],"streaming":["mobile/events"]},
+ "events":{"path":"/relay/events","upstream":"/events"}}
+"""#
+
 final class UnifiedGatewayRouteTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        GatewayMountRegistry.shared.install(GatewayMount.parse(Data(relayGatewayRoutes.utf8), port: 8787))
+    }
+
+    func testRelayRouteListParsesAndBadListsFailClosed() throws {
+        let mount = try XCTUnwrap(GatewayMount.parse(Data(relayGatewayRoutes.utf8), port: 8787))
+        XCTAssertEqual(mount.jobLink, "/dashboard/#/jel/{scope}")
+        XCTAssertTrue(mount.assets.contains("project-chart.js"))
+        func mutated(_ change: (inout [String: Any]) -> Void) -> Data {
+            var root = try! JSONSerialization.jsonObject(with: Data(relayGatewayRoutes.utf8)) as! [String: Any]
+            change(&root); return try! JSONSerialization.data(withJSONObject: root)
+        }
+        func api(_ key: String, _ value: Any) -> Data {
+            mutated { root in var api = root["api"] as! [String: Any]; api[key] = value; root["api"] = api }
+        }
+        func ui(_ key: String, _ value: Any) -> Data {
+            mutated { root in var ui = root["ui"] as! [String: Any]; ui[key] = value; root["ui"] = ui }
+        }
+        for bad in [ui("prefix", "/"), ui("assets", ["../secret"]), ui("assets", ["/etc/passwd"]),
+                    ui("jobLink", "https://evil.example/{scope}"), ui("jobLink", "/dashboard/{scope}/x"),
+                    ui("upstream", "/../"), api("prefix", "/neo-model/"), api("upstream", "/admin"),
+                    api("browser", ["GET": ["../admin"]]), api("bearer", ["PATCH": ["jobs"]]),
+                    api("bearerRewrite", ["events": "../x"]),
+                    mutated { $0["schemaVersion"] = 2 }, mutated { $0["events"] = ["path": "/orchestrator-chat/events", "upstream": "/events"] },
+                    Data("not json".utf8)] {
+            XCTAssertNil(GatewayMount.parse(bad, port: 8787))
+        }
+        XCTAssertNil(GatewayMount.parse(Data(relayGatewayRoutes.utf8), port: 0))
+    }
+
+    func testMissingOrBadMountConfigPublishesNothing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("gateway-mounts-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent("gateway-mounts.json")
+        let fixture = GatewayMount.parse(Data(relayGatewayRoutes.utf8), port: 8787)
+        let missing = GatewayMountRegistry(config: config, mount: fixture)
+        await missing.refresh()
+        XCTAssertNil(missing.current, "Removing the config unpublishes the dashboard")
+        for bad in [#"{"mounts":[{"port":0,"routes":"/gateway-routes.json"}]}"#,
+                    #"{"mounts":[{"port":8787,"routes":"/../x"}]}"#,
+                    #"{"mounts":[{"port":8787,"routes":"@evil.example/x"}]}"#, "nope"] {
+            try Data(bad.utf8).write(to: config)
+            let registry = GatewayMountRegistry(config: config, mount: fixture)
+            await registry.refresh()
+            XCTAssertNil(registry.current, bad)
+        }
+    }
+
+    func testWithoutAMountNoDashboardRouteExistsButNeoRoutesDo() {
+        for (method, path, browser, bearer) in [("GET", "/dashboard/", true, false), ("GET", "/relay/api/jobs", true, false),
+                                                ("GET", "/relay/api/mobile/jobs", false, true), ("GET", "/relay/events", true, false)] {
+            XCTAssertNil(UnifiedGatewayRoute.match(method: method, path: path, browserAuthorized: browser,
+                                                   bearerAuthorized: bearer, mount: nil), path)
+        }
+        XCTAssertNil(UnifiedGatewayRoute.dashboardHandoffDestination(repo: "owner/neox", id: "767", mount: nil))
+        XCTAssertEqual(UnifiedGatewayRoute.match(method: "POST", path: "/orchestrator-chat/messages", browserAuthorized: false,
+                                                 bearerAuthorized: true, mount: nil)?.port, 8769)
+    }
+
+    func testAnotherPortAndAssetListComeFromTheServiceAlone() throws {
+        let mount = try XCTUnwrap(GatewayMount.parse(Data(relayGatewayRoutes.replacingOccurrences(
+            of: "\"icons/icon-512.png\"", with: "\"icons/icon-512.png\",\"new-panel.js\"").utf8), port: 9911))
+        let route = UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/new-panel.js", browserAuthorized: true,
+                                              bearerAuthorized: false, mount: mount)
+        XCTAssertEqual(route?.port, 9911)
+        XCTAssertEqual(route?.path, "/new-panel.js")
+        XCTAssertNil(UnifiedGatewayRoute.match(method: "GET", path: "/dashboard/new-panel.js", browserAuthorized: true,
+                                               bearerAuthorized: false))
+        XCTAssertEqual(UnifiedGatewayRoute.match(method: "GET", path: "/relay/events", browserAuthorized: true,
+                                                 bearerAuthorized: false, mount: mount)?.path, "/events")
+    }
     func testNeosModelPoolsUseOneHostNeutralRoute() throws {
         let post = { (model: String) -> Data? in
             NeoDotsResponsesRoute.command(method: "POST", path: NeoDotsResponsesRoute.base,
@@ -40,7 +132,9 @@ final class UnifiedGatewayRouteTests: XCTestCase {
 
     func testExecutionReportIsBrowserPostOnly() {
         let path = "/relay/api/execution-report"
-        XCTAssertEqual(UnifiedGatewayRoute.match(method: "POST", path: path, browserAuthorized: true, bearerAuthorized: false)?.path, "/api/execution-report")
+        let report = UnifiedGatewayRoute.match(method: "POST", path: path, browserAuthorized: true, bearerAuthorized: false)
+        XCTAssertEqual(report?.path, "/api/execution-report")
+        XCTAssertTrue(report?.csrfAlways == true)
         XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: path, browserAuthorized: false, bearerAuthorized: true))
         XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: path, browserAuthorized: false, bearerAuthorized: false))
         for method in ["GET", "PUT", "DELETE"] {
@@ -170,18 +264,17 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         XCTAssertNil(store.csrf(cookieHeader: ""))
     }
 
-    func testCanonicalMobileHistoryRouteAndStrictScope() throws {
-        let route = UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/events",
-            browserAuthorized: false, bearerAuthorized: true)
-        XCTAssertEqual(route?.path, "/api/events")
+    func testCanonicalMobileHistoryRouteGoesToTheServiceRedactedHistory() throws {
+        let route = try XCTUnwrap(UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/events",
+            browserAuthorized: false, bearerAuthorized: true))
+        XCTAssertEqual(route.path, "/api/mobile/job-history", "Relay scopes and redacts device history")
+        XCTAssertTrue(route.historyOnly)
         XCTAssertNil(UnifiedGatewayRoute.match(method: "POST", path: "/relay/api/events",
             browserAuthorized: false, bearerAuthorized: true))
-        let valid = [URLQueryItem(name: "job", value: "763"), URLQueryItem(name: "repo", value: "owner/neox"),
-                     URLQueryItem(name: "limit", value: "60")]
-        XCTAssertEqual(UnifiedGatewayMobileHistory.query(valid)?.job, "763")
-        XCTAssertEqual(UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/events",
-            browserAuthorized: true, bearerAuthorized: false)?.path, "/api/events",
-            "Existing browser session routing remains available")
+        let browser = UnifiedGatewayRoute.match(method: "GET", path: "/relay/api/events",
+            browserAuthorized: true, bearerAuthorized: false)
+        XCTAssertEqual(browser?.path, "/api/events", "Existing browser session routing remains available")
+        XCTAssertFalse(browser?.historyOnly == true)
         XCTAssertTrue(UnifiedGatewayMobileHistory.canReadCanonicalHistory("owner-token", masterToken: "owner-token", enrolledMobile: false))
         XCTAssertTrue(UnifiedGatewayMobileHistory.canReadCanonicalHistory("registered-mobile", masterToken: "owner-token", enrolledMobile: true))
         XCTAssertFalse(UnifiedGatewayMobileHistory.canReadCanonicalHistory("generic-oauth", masterToken: "owner-token", enrolledMobile: false))
@@ -190,40 +283,6 @@ final class UnifiedGatewayRouteTests: XCTestCase {
         XCTAssertTrue(UnifiedGatewayMobileHistory.isMasterOwnerBearer("owner-token", masterToken: "owner-token"))
         XCTAssertFalse(UnifiedGatewayMobileHistory.isMasterOwnerBearer("oauth-token", masterToken: "owner-token"))
         XCTAssertFalse(UnifiedGatewayMobileHistory.isMasterOwnerBearer(nil, masterToken: "owner-token"))
-        XCTAssertTrue(UnifiedGatewayMobileHistory.matchesJob(["id": "763", "repository": "owner/neox"],
-                                                               job: "763", repository: "owner/neox"))
-        XCTAssertFalse(UnifiedGatewayMobileHistory.matchesJob(["id": "763", "repository": "other/neox"],
-                                                                job: "763", repository: "owner/neox"))
-        for invalid in [
-            Array(valid.dropLast()), valid + [URLQueryItem(name: "job", value: "763")],
-            [URLQueryItem(name: "job", value: "0763"), valid[1], valid[2]],
-            [valid[0], valid[1], URLQueryItem(name: "limit", value: "61")],
-            [valid[0], URLQueryItem(name: "repo", value: "owner//neox"), valid[2]],
-            valid + [URLQueryItem(name: "task", value: "1")]
-        ] {
-            XCTAssertNil(UnifiedGatewayMobileHistory.query(invalid))
-        }
-    }
-
-    func testMobileHistoryProjectionRedactsNestedCredentialsAndRejectsForeignScope() throws {
-        let row: [String: Any] = [
-            "event_id": "evt-1", "job_id": "763", "task_id": "2443", "type": "task.completed",
-            "timestamp": "2026-11-27T22:29:41.770Z",
-            "message": "Bearer abc.def token=hidden password='two secret words'\n-----BEGIN RSA PRIVATE KEY-----\nprivate bytes\n-----END RSA PRIVATE KEY-----",
-            "data": ["summary": "safe", "nested": ["refreshToken": "hidden"]], "transport": "drop"
-        ]
-        let projected = try XCTUnwrap(UnifiedGatewayMobileHistory.project([row], job: "763"))
-        let output = try XCTUnwrap(projected.first)
-        XCTAssertNil(output["transport"])
-        XCTAssertTrue((output["message"] as? String)?.contains("[REDACTED]") == true)
-        XCTAssertFalse((output["message"] as? String)?.contains("two secret words") == true)
-        XCTAssertFalse((output["message"] as? String)?.contains("private bytes") == true)
-        let data = try XCTUnwrap(output["data"] as? [String: Any])
-        let nested = try XCTUnwrap(data["nested"] as? [String: Any])
-        XCTAssertEqual(nested["refreshToken"] as? String, "[REDACTED]")
-        XCTAssertNil(UnifiedGatewayMobileHistory.project([["event_id": "foreign", "job_id": "764",
-            "type": "task.started", "timestamp": "2026-11-27T22:29:41Z"]], job: "763"))
-        XCTAssertEqual(UnifiedGatewayMobileHistory.project([row, ["type": "missing-id"]], job: "763")?.count, 1)
     }
 
     func testPersistedCookieAndOneUseTicketSurviveOnlyAuthorizedGrant() throws {

@@ -118,6 +118,13 @@ codesign --verify --deep --strict "$APP"
 "$HERE/Resources/Scripts/prepare-native-layout.sh" --apply
 # Stage the candidate and install a rollback watchdog before touching the working app.
 mkdir -p "$APP_DATA/bin" "$LOG_ROOT" "$LAUNCH_LOG_ROOT"
+# The dashboard gateway publishes whatever the local Relay lists in its own
+# route file; Neo keeps only the port. Never overwrite the owner's edits.
+GATEWAY_MOUNTS="$NEO_HOME/data/service-config/gateway-mounts.json"
+if [[ ! -f "$GATEWAY_MOUNTS" ]]; then
+  mkdir -p "${GATEWAY_MOUNTS:h}"
+  print '{"mounts":[{"port":8787,"routes":"/gateway-routes.json"}]}' > "$GATEWAY_MOUNTS"
+fi
 cp "$HERE/Resources/Scripts/upgrade-watchdog.sh" "$WATCHDOG"
 chmod 755 "$WATCHDOG"
 rm -rf "$DEST.new"

@@ -12,41 +12,24 @@ enum UnifiedGatewayRoute {
         let path: String
         let requiresModelToken: Bool
         let streaming: Bool
+        /// Bearer callers may read it only as a master or enrolled device (Job history).
+        var historyOnly = false
+        /// Always needs browser CSRF, even with a valid device Bearer.
+        var csrfAlways = false
     }
 
-    /// A browser ticket may target only a validated Job JEL on this Dashboard.
-    /// Never accept arbitrary return URLs or paths from the client.
-    static func dashboardHandoffDestination(repo: String?, id: String?) -> String? {
-        if repo == nil && id == nil { return "/dashboard/" }
-        guard let repo, let id, repo.utf8.count <= 200,
+    /// A browser ticket may target only a validated Job link on the dashboard
+    /// mount. Never accept arbitrary return URLs or paths from the client.
+    static func dashboardHandoffDestination(repo: String?, id: String?,
+                                            mount: GatewayMount? = GatewayMountRegistry.shared.current) -> String? {
+        if repo == nil && id == nil { return GatewayMount.uiPrefix }
+        guard let repo, let id, repo.utf8.count <= 200, let link = mount?.jobLink,
               repo.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,3}$"#, options: .regularExpression) != nil,
               id.range(of: #"^[A-Za-z0-9_.-]{1,100}$"#, options: .regularExpression) != nil,
               let scope = (repo + "|" + id).addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")) else { return nil }
-        return "/dashboard/#/jel/" + scope
+        return link.replacingOccurrences(of: "{scope}", with: scope)
     }
 
-    static let dashboardAssets: Set<String> = [
-        "", "index.html", "dashboard.css", "dashboard.js", "dashboard-config.js",
-        "pwa.js", "service-worker.js", "manifest.webmanifest",
-        "vendor/markdown-it.min.js", "project-chart.js", "project-chart.css",
-        "icons/icon-180.png",
-        "icons/icon-192.png", "icons/icon-512.png"
-    ]
-    private static let relayReads: Set<String> = [
-        "version", "jobs", "job", "job-chart", "events", "runtime-summary", "status", "usage",
-        "graphs", "graph-symbol", "decision-audit", "execution-router-rules",
-        "troubleshooter-qa"
-    ]
-    private static let relayWrites: [String: Set<String>] = [
-        "job-action": ["POST"], "task-action": ["POST"],
-        "job-state": ["POST"], "task-state": ["POST"],
-        "control": ["POST"], "task-command": ["POST"],
-        "execution-report": ["POST"],
-        "router-test": ["POST"], "execution-router-rules": ["PUT"],
-        "troubleshooter-qa": ["PUT"]
-    ]
-    private static let mobileWrites: Set<String> = ["mobile/job-cancel", "mobile/job-pause", "mobile/job-resume"]
-    private static let mobileReads: Set<String> = ["events", "mobile/jobs", "mobile/job-jel", "mobile/job-tasks", "mobile/job-activity", "mobile/events"]
     private static let orchestratorMethods: [String: String] = [
         "messages": "POST", "events": "GET", "pending": "GET",
         "ack": "POST", "attachments": "POST", "health": "GET",
@@ -58,33 +41,38 @@ enum UnifiedGatewayRoute {
     static func needsDashboardLogin(method: String, path: String,
                                     browserAuthorized: Bool, bearerAuthorized: Bool) -> Bool {
         method == "GET" && !browserAuthorized && !bearerAuthorized &&
-            (path == "/dashboard/" || path == "/dashboard/index.html")
+            (path == GatewayMount.uiPrefix || path == GatewayMount.uiPrefix + "index.html")
     }
 
-    static func match(method: String, path: String, browserAuthorized: Bool, bearerAuthorized: Bool) -> Target? {
+    /// Dashboard and Relay-namespace routes come only from the mounted
+    /// service's own route list; Neo's own routes stay here.
+    static func match(method: String, path: String, browserAuthorized: Bool, bearerAuthorized: Bool,
+                      mount: GatewayMount? = GatewayMountRegistry.shared.current) -> Target? {
         guard !path.contains("%"), !path.contains(".."), !path.contains("//"),
               method == method.uppercased() else { return nil }
-        if path.hasPrefix("/dashboard/") {
-            guard browserAuthorized, method == "GET" else { return nil }
-            let asset = String(path.dropFirst("/dashboard/".count))
-            guard dashboardAssets.contains(asset) else { return nil }
-            return Target(port: 8787, path: asset.isEmpty ? "/" : "/" + asset,
+        if path.hasPrefix(GatewayMount.uiPrefix) {
+            guard browserAuthorized, method == "GET", let mount else { return nil }
+            let asset = String(path.dropFirst(GatewayMount.uiPrefix.count))
+            guard mount.assets.contains(asset) else { return nil }
+            return Target(port: mount.port, path: asset.isEmpty ? mount.uiUpstream : mount.uiUpstream + asset,
                           requiresModelToken: false, streaming: false)
         }
-        if path == "/relay/events" {
-            guard browserAuthorized, method == "GET" else { return nil }
-            return Target(port: 8787, path: "/events", requiresModelToken: false, streaming: true)
+        if path == GatewayMount.eventsPath {
+            guard browserAuthorized, method == "GET", let mount, let upstream = mount.eventsUpstream else { return nil }
+            return Target(port: mount.port, path: upstream, requiresModelToken: false, streaming: true)
         }
-        if path.hasPrefix("/relay/api/") {
-            let name=String(path.dropFirst("/relay/api/".count))
-            if browserAuthorized && (method == "GET" && relayReads.contains(name)
-                || relayWrites[name]?.contains(method) == true) {
-                return Target(port: 8787, path: "/api/" + name, requiresModelToken: false, streaming: false)
+        if path.hasPrefix(GatewayMount.apiPrefix) {
+            guard let mount else { return nil }
+            let name = String(path.dropFirst(GatewayMount.apiPrefix.count))
+            if browserAuthorized && mount.browser[method]?.contains(name) == true {
+                return Target(port: mount.port, path: mount.apiUpstream + name, requiresModelToken: false,
+                              streaming: mount.streaming.contains(name), csrfAlways: mount.csrfAlways.contains(name))
             }
-            if bearerAuthorized && (method == "GET" && mobileReads.contains(name)
-                || method == "POST" && mobileWrites.contains(name)) {
-                return Target(port: 8787, path: "/api/" + name, requiresModelToken: false,
-                              streaming: name == "mobile/events")
+            if bearerAuthorized && mount.bearer[method]?.contains(name) == true {
+                let history = mount.historyOnly.contains(name)
+                return Target(port: mount.port, path: mount.apiUpstream + (mount.bearerRewrite[name] ?? name),
+                              requiresModelToken: false, streaming: mount.streaming.contains(name),
+                              historyOnly: history, csrfAlways: mount.csrfAlways.contains(name))
             }
             return nil
         }
@@ -114,70 +102,6 @@ enum UnifiedGatewayMobileHistory {
             (bearer?.isEmpty == false && enrolledMobile)
     }
 
-    static func matchesJob(_ response: [String: Any], job: String, repository: String) -> Bool {
-        response["id"] as? String == job && response["repository"] as? String == repository
-    }
-
-    static func query(_ items: [URLQueryItem]) -> (job: String, repository: String)? {
-        guard items.count == 3,
-              items.filter({ $0.name == "job" }).count == 1,
-              items.filter({ $0.name == "repo" }).count == 1,
-              items.filter({ $0.name == "limit" }).count == 1,
-              let job = items.first(where: { $0.name == "job" })?.value,
-              job.range(of: "^[1-9][0-9]*$", options: .regularExpression) != nil,
-              let repository = items.first(where: { $0.name == "repo" })?.value,
-              repository.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,3}$", options: .regularExpression) != nil,
-              items.first(where: { $0.name == "limit" })?.value == "60" else { return nil }
-        return (job, repository)
-    }
-
-    static func project(_ rows: [[String: Any]], job: String) -> [[String: Any]]? {
-        let fields: Set<String> = ["event_id", "job_id", "task_id", "type", "timestamp", "level", "status", "message", "data"]
-        var output: [[String: Any]] = []
-        for row in rows {
-            guard let id = row["event_id"] as? String, !id.isEmpty,
-                  let type = row["type"] as? String, !type.isEmpty,
-                  let timestamp = row["timestamp"] as? String,
-                  Self.validTimestamp(timestamp) else { continue }
-            guard let eventJob = row["job_id"] as? String else { continue }
-            guard eventJob == job else { return nil }
-            guard let sanitized = redact(row.filter { fields.contains($0.key) }) as? [String: Any] else { return nil }
-            output.append(sanitized)
-        }
-        return output
-    }
-
-    private static func validTimestamp(_ value: String) -> Bool {
-        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]] {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = options
-            if formatter.date(from: value) != nil { return true }
-        }
-        return false
-    }
-
-    private static let credentialKeys: Set<String> = ["password", "passwd", "secret", "token", "accesstoken", "refreshtoken", "apikey", "authorization", "cookie", "privatekey", "credential"]
-
-    private static func redact(_ value: Any) -> Any {
-        if let object = value as? [String: Any] {
-            var result: [String: Any] = [:]
-            for (key, item) in object {
-                let normalized = key.lowercased().filter { $0.isLetter || $0.isNumber }
-                result[key] = credentialKeys.contains(normalized) ? "[REDACTED]" : redact(item)
-            }
-            return result
-        }
-        if let values = value as? [Any] { return values.map(redact) }
-        guard let text = value as? String else { return value }
-        let patterns = [
-            "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*",
-            "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-            "(?i)\\b(password|passwd|secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|authorization|cookie|private[_-]?key|credential)\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|[^\\s,;]+)"
-        ]
-        return patterns.reduce(text) { result, pattern in
-            result.replacingOccurrences(of: pattern, with: "[REDACTED]", options: .regularExpression)
-        }
-    }
 }
 
 /// Cookie authentication is never inferred from an MCP token in the URL.

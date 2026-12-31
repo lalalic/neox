@@ -61,9 +61,10 @@ final class NeoPersonalBrowser: @unchecked Sendable {
         if value == NeoMiniAppsPage.entry || value == NeoMiniAppsPage.alias { return NeoMiniAppsPage.entry }
         if let app = NeoMiniAppHost.loginTarget(value, home: NeoYPaths.layout.home) { return app }
         if let app = value.flatMap({ NeoMiniApp.moved(from: $0, home: NeoYPaths.layout.home) }) { return app.entry }
-        if value == "/dashboard/" || value == "/dashboard/index.html" { return "/dashboard/" }
-        if let value, value.hasPrefix("/dashboard/#/jel/"),
-           let decoded=String(value.dropFirst("/dashboard/#/jel/".count)).removingPercentEncoding,
+        if value == GatewayMount.uiPrefix || value == GatewayMount.uiPrefix + "index.html" { return GatewayMount.uiPrefix }
+        if let value, let link = GatewayMountRegistry.shared.current?.jobLink,
+           let jobs = link.components(separatedBy: "{scope}").first, value.hasPrefix(jobs),
+           let decoded=String(value.dropFirst(jobs.count)).removingPercentEncoding,
            let pipe=decoded.lastIndex(of:"|"),
            let safe=UnifiedGatewayRoute.dashboardHandoffDestination(repo:String(decoded[..<pipe]), id:String(decoded[decoded.index(after:pipe)...])) { return safe }
         guard let value, value.count <= 512,
