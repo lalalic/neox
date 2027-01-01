@@ -49,6 +49,10 @@ struct CaptureTourSession: Codable, Sendable, Equatable {
 /// A plan folder is `<Neo data>/recording-plans/<tour_id>/` unless the plan
 /// was opened from a plan.json somewhere else, such as a product's material
 /// library next to its automatic captures; `links.json` remembers where.
+///
+/// A plan file `<name>.rp.json` (the recording plan 小程序's own kind of
+/// file in a Neo project) stays where it is and owns `<name>.progress.json`
+/// and `<name>.takes/` beside it, so several plans can share one folder.
 @MainActor
 final class CaptureTourStore: ObservableObject {
     static let shared = CaptureTourStore()
@@ -80,7 +84,19 @@ final class CaptureTourStore: ObservableObject {
 
     // MARK: locations
 
+    nonisolated static let planFileSuffix = ".rp.json"
+    /// The `.rp.json` file a plan was opened from, if it was.
+    private func planFile(_ tourID: String) -> URL? {
+        guard let path = links[tourID], path.lowercased().hasSuffix(Self.planFileSuffix) else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+    /// `<name>` of `<name>.rp.json`.
+    private func planStem(_ file: URL) -> String { String(file.lastPathComponent.dropLast(Self.planFileSuffix.count)) }
+    /// Where the takes of a plan go, relative to its folder.
+    func takesFolder(_ tourID: String) -> String { planFile(tourID).map { planStem($0) + ".takes" } ?? "takes" }
+
     func directory(_ tourID: String) -> URL {
+        if let file = planFile(tourID) { return file.deletingLastPathComponent() }
         if let path = links[tourID] { return URL(fileURLWithPath: path, isDirectory: true) }
         return root.appendingPathComponent(tourID, isDirectory: true)
     }
@@ -99,8 +115,11 @@ final class CaptureTourStore: ObservableObject {
         if path.hasPrefix("/") || path.hasPrefix("~") { return URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
         return directory(plan.tourID).appendingPathComponent(path).standardizedFileURL
     }
-    func planURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("plan.json") }
-    private func progressURL(_ tourID: String) -> URL { directory(tourID).appendingPathComponent("progress.json") }
+    func planURL(_ tourID: String) -> URL { planFile(tourID) ?? directory(tourID).appendingPathComponent("plan.json") }
+    private func progressURL(_ tourID: String) -> URL {
+        if let file = planFile(tourID) { return directory(tourID).appendingPathComponent(planStem(file) + ".progress.json") }
+        return directory(tourID).appendingPathComponent("progress.json")
+    }
     func url(forRelative path: String) -> URL? {
         guard let plan, !path.contains(".."), !path.hasPrefix("/") else { return nil }
         return directory(plan.tourID).appendingPathComponent(path)
@@ -110,10 +129,11 @@ final class CaptureTourStore: ObservableObject {
     func nextTakeFiles(for shot: CaptureShot) throws -> (number: Int, main: URL, camera: URL?, relative: [String]) {
         guard let plan else { throw RecordingPlanError.invalid("No recording plan is open") }
         let number = (session?.takes.filter { $0.shotID == shot.id }.map(\.number).max() ?? 0) + 1
-        let folder = directory(plan.tourID).appendingPathComponent("takes/\(shot.id)", isDirectory: true)
+        let takes = takesFolder(plan.tourID)
+        let folder = directory(plan.tourID).appendingPathComponent("\(takes)/\(shot.id)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let main = "takes/\(shot.id)/take-\(number).mov"
-        let camera = shot.captureKind == "screen_camera" ? "takes/\(shot.id)/take-\(number)-camera.mov" : nil
+        let main = "\(takes)/\(shot.id)/take-\(number).mov"
+        let camera = shot.captureKind == "screen_camera" ? "\(takes)/\(shot.id)/take-\(number)-camera.mov" : nil
         let dir = directory(plan.tourID)
         return (number, dir.appendingPathComponent(main), camera.map { dir.appendingPathComponent($0) }, [main] + (camera.map { [$0] } ?? []))
     }
@@ -136,6 +156,27 @@ final class CaptureTourStore: ObservableObject {
         if value.currentShotID == nil || !valid.shots.contains(where: { $0.id == value.currentShotID }) {
             value.currentShotID = nextUndecided(after: nil, in: valid, value) ?? valid.shots.first?.id
         }
+        commit(value)
+        NotificationCenter.default.post(name: .captureTourStarted, object: nil, userInfo: ["session_id": value.sessionID])
+        return value
+    }
+
+    /// Open a `<name>.rp.json` plan file where it is. The file is not rewritten
+    /// until the plan is edited; takes and progress go beside it.
+    @discardableResult
+    func openFile(_ url: URL) throws -> CaptureTourSession {
+        let file = url.standardizedFileURL
+        guard file.lastPathComponent.lowercased().hasSuffix(Self.planFileSuffix), file.lastPathComponent.count > Self.planFileSuffix.count
+        else { throw RecordingPlanError.invalid("a plan file must end in .rp.json") }
+        let manifest = try decoder.decode(CaptureTourManifest.self, from: Data(contentsOf: file)).validated()
+        if let type = manifest.type, type != "record-plan" { throw RecordingPlanError.invalid("this file's type is \(type), not record-plan") }
+        setLink(manifest.tourID, folder: file)
+        try open(tourID: manifest.tourID, notify: false)
+        guard var value = session, let plan else { throw RecordingPlanError.invalid("Could not open the plan") }
+        if value.currentShotID == nil || !plan.shots.contains(where: { $0.id == value.currentShotID }) {
+            value.currentShotID = nextUndecided(after: nil, in: plan, value) ?? plan.shots.first?.id
+        }
+        value.state = nextUndecided(after: nil, in: plan, value) == nil ? "completed" : (value.state == "completed" ? "ready" : value.state)
         commit(value)
         NotificationCenter.default.post(name: .captureTourStarted, object: nil, userInfo: ["session_id": value.sessionID])
         return value
@@ -270,7 +311,7 @@ final class CaptureTourStore: ObservableObject {
         guard let plan, let shot = plan.shots.first(where: { $0.id == shotID }),
               let index = session?.takes.firstIndex(where: { $0.shotID == shotID && $0.number == number }),
               let take = session?.takes[index], let main = take.files.first, let url = url(forRelative: main) else { return nil }
-        let recordURL = directory(plan.tourID).appendingPathComponent("takes/\(shotID)/take-\(number).json")
+        let recordURL = directory(plan.tourID).appendingPathComponent("\(takesFolder(plan.tourID))/\(shotID)/take-\(number).json")
         let stored = (try? Data(contentsOf: recordURL))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["measurement"]
             .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
@@ -302,7 +343,7 @@ final class CaptureTourStore: ObservableObject {
             "evaluation": (try? JSONSerialization.jsonObject(with: encoder.encode(evaluation))) ?? [:],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: directory(plan.tourID).appendingPathComponent("takes/\(shot.id)/take-\(take.number).json"), options: .atomic)
+            try? data.write(to: directory(plan.tourID).appendingPathComponent("\(takesFolder(plan.tourID))/\(shot.id)/take-\(take.number).json"), options: .atomic)
         }
     }
 
@@ -372,6 +413,7 @@ final class CaptureTourStore: ObservableObject {
     func statusJSON() -> String {
         guard let plan, let value = session else { return "{\"state\":\"idle\"}" }
         let dir = directory(plan.tourID)
+        let takesDir = takesFolder(plan.tourID)
         let shots: [[String: Any]] = plan.shots.enumerated().map { index, shot in
             let takes = self.takes(for: shot.id)
             let decision = value.decisions[shot.id]
@@ -380,7 +422,7 @@ final class CaptureTourStore: ObservableObject {
                 var object: [String: Any] = [
                     "take": take.number, "duration_s": (take.durationS * 10).rounded() / 10,
                     "files": take.files.map { dir.appendingPathComponent($0).path },
-                    "record": dir.appendingPathComponent("takes/\(shot.id)/take-\(take.number).json").path,
+                    "record": dir.appendingPathComponent("\(takesDir)/\(shot.id)/take-\(take.number).json").path,
                 ]
                 if let e = take.evaluation {
                     object["verdict"] = e.verdict
@@ -434,9 +476,9 @@ enum CaptureTourTools {
         let commands: [ToolDefinition] = [
             ToolDefinition(
                 name: "tour.start",
-                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. It opens the plan workshop page on the owner's Neo site (page_url, https://my.neo.qili2.com/recording-plan/), which shows the plan, existing footage, takes and evaluation and registers WebMCP tools (recording_plan_*) for an agent in WebHelm Design Mode; Neo.app records natively with a floating prompt panel left out of screen recordings. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes. A plan_path named plan.json keeps its folder, so takes are saved next to it (for example a product's .market/recording next to .market/capture). A shot's existing list links footage that already exists (an automatic capture's preview, picture video and Markcut MD); the owner watches it in the panel and either uses it (status existing) or records a take.",
+                description: "Open a recording plan (录制计划) in Neo.app and show its panel. Pass plan_path (a <name>.rp.json plan file, opened where it is with <name>.progress.json and <name>.takes/ beside it; or a plan.json file), manifest (the plan JSON as a string) or tour_id (a plan saved earlier). Version 2 shots have kind screen|camera|screen_camera|voice, script lines, actions and target_duration_s. It opens the plan workshop page on the owner's Neo site (page_url, https://my.neo.qili2.com/recording-plan/), which shows the plan, existing footage, takes and evaluation and registers WebMCP tools (recording_plan_*) for an agent in WebHelm Design Mode; Neo.app records natively with a floating prompt panel left out of screen recordings. The owner records shot by shot; takes, their evaluation and feedback stay in the plan folder and in tour.status. Starting a plan with the same tour_id again keeps its takes. A plan_path named plan.json keeps its folder, so takes are saved next to it (for example a product's .market/recording next to .market/capture). A shot's existing list links footage that already exists (an automatic capture's preview, picture video and Markcut MD); the owner watches it in the panel and either uses it (status existing) or records a take.",
                 parameters: schema([
-                    "plan_path": stringProp("Absolute path to a plan.json file on this Mac"),
+                    "plan_path": stringProp("Absolute path to a .rp.json or plan.json file on this Mac"),
                     "manifest": stringProp("JSON-encoded plan"),
                     "tour_id": stringProp("ID of a plan saved earlier"),
                 ])
@@ -453,6 +495,11 @@ enum CaptureTourTools {
                     else if case .string(let path)? = object["plan_path"] {
                         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
                         guard url.pathExtension == "json" else { return "Error: plan_path must be a .json file" }
+                        // A .rp.json plan file stays where it is, with its takes beside it.
+                        if url.lastPathComponent.lowercased().hasSuffix(CaptureTourStore.planFileSuffix) {
+                            _ = try await MainActor.run { try CaptureTourStore.shared.openFile(url) }
+                            return await MainActor.run { CaptureTourStore.shared.statusJSON() }
+                        }
                         data = try Data(contentsOf: url)
                         // A plan.json keeps its folder: takes go beside it.
                         if url.lastPathComponent == "plan.json" { folder = url.deletingLastPathComponent() }

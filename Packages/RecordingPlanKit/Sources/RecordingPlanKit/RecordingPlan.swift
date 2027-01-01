@@ -5,6 +5,9 @@ import Foundation
 /// version 2 adds screen recording, spoken script lines and on-screen steps.
 /// Keys are snake_case JSON so agents can write plans by hand.
 public struct CaptureTourManifest: Codable, Sendable, Equatable {
+    /// "record-plan" in a `.rp.json` file: a light check that the file is a
+    /// recording plan. Kept when the plan is saved again.
+    public var type: String?
     public var version: Int
     public var tourID: String
     public var title: String
@@ -13,7 +16,8 @@ public struct CaptureTourManifest: Codable, Sendable, Equatable {
     public var shots: [CaptureShot]
 
     public init(version: Int = 2, tourID: String, title: String, language: String? = "zh",
-                source: CaptureTourSource? = nil, shots: [CaptureShot]) {
+                source: CaptureTourSource? = nil, shots: [CaptureShot], type: String? = nil) {
+        self.type = type
         self.version = version
         self.tourID = tourID
         self.title = title
@@ -22,10 +26,11 @@ public struct CaptureTourManifest: Codable, Sendable, Equatable {
         self.shots = shots
     }
 
-    enum CodingKeys: String, CodingKey { case version, tourID = "tour_id", title, language, source, shots }
+    enum CodingKeys: String, CodingKey { case type, version, tourID = "tour_id", title, language, source, shots }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         tourID = try c.decode(String.self, forKey: .tourID)
         title = try c.decode(String.self, forKey: .title)

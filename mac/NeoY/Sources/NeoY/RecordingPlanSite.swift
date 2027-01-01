@@ -146,7 +146,13 @@ enum RecordingPlanSite {
             return nil
         }
         if command == "open_plan" {
-            guard let id = args["tour_id"] as? String else { return fail("tour_id is required") }
+            // A .rp.json file the recording plan 小程序 collected from a Neo project, or a plan opened before.
+            if let path = args["plan_path"] as? String {
+                guard path.hasPrefix("/") else { return fail("plan_path must be absolute") }
+                do { try store.openFile(URL(fileURLWithPath: path)) } catch { return fail(error.localizedDescription) }
+                return json(["ok": true, "status": statusObject(store: store, controller: controller)])
+            }
+            guard let id = args["tour_id"] as? String else { return fail("tour_id or plan_path is required") }
             do { try store.open(tourID: id, notify: false) } catch { return fail(error.localizedDescription) }
             return json(["ok": true, "status": statusObject(store: store, controller: controller)])
         }

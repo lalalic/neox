@@ -67,6 +67,46 @@ final class RecordingPlanStoreTests: XCTestCase {
         XCTAssertEqual(reopened.listPlans().first?.id, "demo-plan")
     }
 
+    func testPlanFileOpensWhereItIsAndOwnsItsTakes() throws {
+        // A <name>.rp.json in a Neo project is opened in place: progress and
+        // takes go beside it under its own name, and its type is kept.
+        let folder = root.appendingPathComponent("project/.market/recording", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("demo.rp.json")
+        let a = CaptureShot(id: "a", title: "A", kind: "screen"), b = CaptureShot(id: "b", title: "B", kind: "voice")
+        var manifest = plan([a, b]); manifest.type = "record-plan"
+        try JSONEncoder().encode(manifest).write(to: file)
+        let before = try Data(contentsOf: file)
+
+        let store = CaptureTourStore(root: root.appendingPathComponent("neo"), defaults: defaults)
+        try store.openFile(file)
+        XCTAssertEqual(try Data(contentsOf: file), before, "opening does not rewrite the file")
+        XCTAssertEqual(store.planURL("demo-plan").standardizedFileURL.path, file.standardizedFileURL.path)
+        XCTAssertEqual(store.directory("demo-plan").standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(store.session?.currentShotID, "a")
+        let take = try store.nextTakeFiles(for: a)
+        XCTAssertEqual(take.relative, ["demo.takes/a/take-1.mov"])
+        store.skip(shotID: "b")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("demo.progress.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("progress.json").path))
+
+        // An edit saves the same file and keeps its type.
+        store.updateShot(CaptureShot(id: "a", title: "A2", kind: "screen"))
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        XCTAssertEqual(saved?["type"] as? String, "record-plan")
+        XCTAssertEqual(((saved?["shots"] as? [[String: Any]])?.first)?["title"] as? String, "A2")
+
+        // A new store finds it again; other kinds of file are refused.
+        let reopened = CaptureTourStore(root: root.appendingPathComponent("neo"), defaults: defaults)
+        XCTAssertEqual(reopened.session?.decisions["b"]?.status, "skipped")
+        XCTAssertEqual(reopened.listPlans().map(\.id), ["demo-plan"])
+        manifest.type = "markcut"
+        let wrong = folder.appendingPathComponent("wrong.rp.json")
+        try JSONEncoder().encode(manifest).write(to: wrong)
+        XCTAssertThrowsError(try reopened.openFile(wrong))
+        XCTAssertThrowsError(try reopened.openFile(folder.appendingPathComponent("plan.json")))
+    }
+
     func testPlanInLibraryFolderWithExistingFootage() throws {
         // A plan.json in a product library keeps its folder; existing
         // footage resolves relative to it and can stand in for a take.
