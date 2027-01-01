@@ -51,6 +51,15 @@ npm update poll, Node interpreter dependency or switchable Node fallback.
 
 ## Private retention
 
+Each shell job has independent stdout and stderr logs capped at 5 MiB each.
+When a stream would exceed the cap, Core atomically replaces its log with
+the recent half and continues appending; no unbounded archives are retained.
+A private truncation marker survives provider restart and is reflected in
+job status and exec's truncation flags. Capture helpers drain output even if
+the MCP connection closes. If log writing fails, they drain and discard rather
+than terminating the command. No minimum free-space threshold is imposed.
+Existing historical logs are governed by the existing job GC.
+
 The Rust Core job GC runs hourly, retaining the newest 2,000 completed jobs or
 72 hours, whichever preserves more. Each automatic pass removes at most 1,000
 verified stale records. It never kills a process, checks live PIDs/process

@@ -1,5 +1,6 @@
 use crate::context::{unix_ms, Context};
 use crate::error::{ToolError, ToolResult, UnitResult};
+use crate::job_log::{self, LogCapture};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -187,36 +188,29 @@ fn random_id() -> String {
 }
 
 fn tail(path: &str, max_bytes: u64) -> Value {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(_) => return json!({ "text": "", "size": 0, "returnedBytes": 0, "truncated": false }),
-    };
-    let size = metadata.len();
-    let returned = size.min(max_bytes);
     let mut file = match File::open(path) {
         Ok(file) => file,
-        Err(_) => {
-            return json!({ "text": "", "size": size, "returnedBytes": 0, "truncated": false })
-        }
+        Err(_) => return json!({ "text": "", "size": 0, "returnedBytes": 0, "truncated": false }),
     };
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let returned = size.min(max_bytes);
     let _ = file.seek(SeekFrom::Start(size - returned));
     let mut bytes = Vec::with_capacity(returned as usize);
     let _ = file.take(returned).read_to_end(&mut bytes);
     json!({
         "text": String::from_utf8_lossy(&bytes),
         "size": size,
-        "returnedBytes": returned,
-        "truncated": size > max_bytes
+        "returnedBytes": bytes.len(),
+        "truncated": size > max_bytes || job_log::was_truncated(path)
     })
 }
 
 fn output_snapshot(path: &str, max_bytes: u64) -> ToolResult {
-    let metadata = std::fs::metadata(path).map_err(|error| ToolError::new(error.to_string()))?;
-    let size = metadata.len();
+    let mut file = File::open(path).map_err(|error| ToolError::new(error.to_string()))?;
+    let size = file.metadata().map_err(|error| ToolError::new(error.to_string()))?.len();
     let returned = size.min(max_bytes);
-    let file = File::open(path).map_err(|error| ToolError::new(error.to_string()))?;
     let mut bytes = Vec::with_capacity(returned as usize);
-    file.take(returned)
+    (&mut file).take(returned)
         .read_to_end(&mut bytes)
         .map_err(|error| ToolError::new(error.to_string()))?;
     // Node returns a private immutable copy rather than the mutable durable-job log.
@@ -231,7 +225,11 @@ fn output_snapshot(path: &str, max_bytes: u64) -> ToolResult {
             .map_err(|error| ToolError::new(error.to_string()))?;
         let name = std::path::Path::new(path).file_name().unwrap_or_default();
         let destination = directory.join(name);
-        std::fs::copy(path, &destination).map_err(|error| ToolError::new(error.to_string()))?;
+        // Copy the same open inode: rotation may replace the path concurrently.
+        file.seek(SeekFrom::Start(0)).map_err(|error| ToolError::new(error.to_string()))?;
+        let mut copy = OpenOptions::new().create_new(true).write(true).mode(0o600)
+            .open(&destination).map_err(|error| ToolError::new(error.to_string()))?;
+        std::io::copy(&mut file.take(size), &mut copy).map_err(|error| ToolError::new(error.to_string()))?;
         std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600))
             .map_err(|error| ToolError::new(error.to_string()))?;
         Some(destination)
@@ -241,7 +239,8 @@ fn output_snapshot(path: &str, max_bytes: u64) -> ToolResult {
     Ok(json!({
         "text": String::from_utf8_lossy(&bytes),
         "file": output_file,
-        "bytes": size
+        "bytes": size,
+        "truncated": job_log::was_truncated(path)
     }))
 }
 
@@ -301,17 +300,9 @@ impl JobManager {
         let env_values = child_env(&self.context, &env)?;
         let stdout_path = directory.join(format!("{job_id}.stdout.log"));
         let stderr_path = directory.join(format!("{job_id}.stderr.log"));
-        let stdout = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&stdout_path)
+        let (stdout, mut stdout_capture) = LogCapture::start(&stdout_path)
             .map_err(|error| ToolError::new(error.to_string()))?;
-        let stderr = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&stderr_path)
+        let (stderr, mut stderr_capture) = LogCapture::start(&stderr_path)
             .map_err(|error| ToolError::new(error.to_string()))?;
         let stdin = if let Some(input) = stdin {
             let path = directory.join(format!("{job_id}.stdin"));
@@ -406,7 +397,7 @@ impl JobManager {
             }
         }
         drop(exec_gate);
-        std::mem::forget(child);
+        drop(child);
         self.jobs
             .lock()
             .unwrap()
@@ -428,6 +419,13 @@ impl JobManager {
                 return;
             }
             let status = unsafe { status.assume_init() };
+            // For normal jobs, EOF guarantees the logs are flushed before
+            // completion. Descendants may intentionally retain the descriptors;
+            // do not wait indefinitely for them to close.
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !(stdout_capture.finished() & stderr_capture.finished()) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let mut finished = watched;
             if libc::WIFEXITED(status) {
                 finished.exit_code = Some(libc::WEXITSTATUS(status));
@@ -499,8 +497,8 @@ impl JobManager {
                     "stderr": stderr["text"],
                     "stdoutFile": stdout["file"],
                     "stderrFile": stderr["file"],
-                    "stdoutTruncated": false,
-                    "stderrTruncated": false,
+                    "stdoutTruncated": stdout["truncated"],
+                    "stderrTruncated": stderr["truncated"],
                     "capturedStdoutBytes": stdout["bytes"],
                     "capturedStderrBytes": stderr["bytes"]
                 }));

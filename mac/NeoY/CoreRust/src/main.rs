@@ -5,6 +5,7 @@ mod gc;
 mod gui;
 mod handlers;
 mod jobs;
+mod job_log;
 mod pty;
 mod tools;
 
@@ -32,6 +33,11 @@ fn cleanup(handlers: &Handlers) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--job-log-capture")) {
+        let Some(path) = std::env::args_os().nth(2) else { std::process::exit(2); };
+        job_log::capture(std::path::Path::new(&path));
+        return;
+    }
     // Native upgrade/bootstrap identity; no npm manifest or Node runtime.
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", env!("CARGO_PKG_VERSION"));

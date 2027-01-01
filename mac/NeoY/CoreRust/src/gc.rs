@@ -270,7 +270,11 @@ fn remove_candidate(
     }
     for (field, suffix) in [("stdoutPath", "stdout.log"), ("stderrPath", "stderr.log")] {
         if let Some(log) = expected_log(root, &candidate.id, &doc[field], suffix) {
-            remove_regular(&log)
+            remove_regular(&log);
+            if !candidate.pty {
+                remove_regular(&crate::job_log::sidecar(&log, "truncated"));
+                remove_regular(&crate::job_log::sidecar(&log, "rotating"));
+            }
         }
     }
     remove_regular(&root.join(format!("{}.stdin", candidate.id)));
@@ -469,7 +473,17 @@ mod integration {
             Some(now - MAX_COMPLETED_AGE_MS - 5000),
             None,
         );
+        for stream in ["stdout", "stderr"] {
+            for suffix in ["truncated", "rotating"] {
+                fs::write(fixture.0.join(format!("ancient.{stream}.log.{suffix}")), "").unwrap();
+            }
+        }
         let report = sweep(&fixture.0, 10000).unwrap();
+        for stream in ["stdout", "stderr"] {
+            for suffix in ["truncated", "rotating"] {
+                assert!(!fixture.0.join(format!("ancient.{stream}.log.{suffix}")).exists());
+            }
+        }
         assert_eq!(report.scanned, 2006);
         assert_eq!(report.eligible, 6);
         assert_eq!(report.verified, 6);

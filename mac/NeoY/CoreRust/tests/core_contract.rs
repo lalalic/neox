@@ -944,6 +944,90 @@ fn shell_exec_stdin_output_limit_and_timeout() {
 }
 
 #[test]
+fn shell_job_logs_rotate_independently_and_survive_core_restart() {
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    let root = std::env::temp_dir().join(format!("neoy-log-cap-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let gate = root.join("continue");
+    let mut server = Server::start_with_data_dir(true, root.clone());
+    server.initialize();
+    let command = format!(
+        "printf OLD-OUT; printf OLD-ERR >&2; head -c 12582912 /dev/zero | tr '\\000' A; head -c 12582912 /dev/zero | tr '\\000' B >&2; printf READY; printf READY >&2; while [ ! -f {} ]; do sleep 0.05; done; printf AFTER-OUT; printf AFTER-ERR >&2",
+        gate.display());
+    let started = server.call(2, "shell", json!({"command":"start","args":{"command":command}}));
+    let job = &started["result"]["structuredContent"];
+    let id = job["id"].as_str().unwrap();
+    let stdout = std::path::PathBuf::from(job["stdoutPath"].as_str().unwrap());
+    let stderr = std::path::PathBuf::from(job["stderrPath"].as_str().unwrap());
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        for path in [&stdout, &stderr] {
+            assert!(std::fs::metadata(path).unwrap().len() <= LIMIT);
+        }
+        if [&stdout, &stderr].iter().all(|path| std::fs::read(path).unwrap().ends_with(b"READY")) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "capture did not drain");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let status = server.call(3, "shell", json!({"command":"job.status","args":{"job_id":id,"max_log_bytes":1024}}));
+    let state = &status["result"]["structuredContent"];
+    assert_eq!(state["running"], true);
+    for stream in ["stdout", "stderr"] {
+        assert_eq!(state[stream]["truncated"], true);
+        assert!(state[stream]["text"].as_str().unwrap().ends_with("READY"));
+    }
+    // Kill the provider before allowing more output; capture must keep running.
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    std::fs::write(&gate, b"go").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if std::fs::read(&stdout).unwrap().ends_with(b"AFTER-OUT")
+            && std::fs::read(&stderr).unwrap().ends_with(b"AFTER-ERR") { break; }
+        assert!(std::time::Instant::now() < deadline, "capture did not survive restart");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut next = Server::start_with_data_dir(true, root.clone());
+    next.initialize();
+    let status = next.call(4, "shell", json!({"command":"job.status","args":{"job_id":id}}));
+    let state = &status["result"]["structuredContent"];
+    for (stream, path, old, last) in [("stdout", &stdout, b"OLD-OUT", b"AFTER-OUT"),
+                                    ("stderr", &stderr, b"OLD-ERR", b"AFTER-ERR")] {
+        let bytes = std::fs::read(path).unwrap();
+        assert!(bytes.len() as u64 <= LIMIT);
+        assert!(!bytes.starts_with(old));
+        assert!(bytes.ends_with(last));
+        assert_eq!(state[stream]["truncated"], true);
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = next.child.kill();
+    let _ = next.child.wait();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn shell_exec_large_output_returns_bounded_snapshot_and_truncation() {
+    let mut server = Server::start(true);
+    server.initialize();
+    let response = server.call(2, "shell", json!({"command":"exec","args":{
+        "command":"head -c 10485760 /dev/zero | tr '\\000' X; printf LAST; head -c 10485760 /dev/zero | tr '\\000' Y >&2; printf ERRORLAST >&2",
+        "timeout":10000,"max_output_bytes":16}}));
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["exitCode"], 0, "{response}");
+    for (stream, last) in [("stdout", "LAST"), ("stderr", "ERRORLAST")] {
+        assert_eq!(result[format!("{stream}Truncated")], true, "{response}");
+        let snapshot = result[format!("{stream}File")].as_str().unwrap();
+        let bytes = std::fs::read(snapshot).unwrap();
+        assert!(bytes.len() <= 5 * 1024 * 1024);
+        assert!(bytes.ends_with(last.as_bytes()));
+        let _ = std::fs::remove_dir_all(std::path::Path::new(snapshot).parent().unwrap());
+    }
+    let _ = server.child.kill();
+    let _ = server.child.wait();
+}
+
+#[test]
 fn background_job_metadata_survives_core_restart() {
     let temp = std::env::temp_dir().join(format!(
         "neoy-rust-job-restart-{}-{}",
